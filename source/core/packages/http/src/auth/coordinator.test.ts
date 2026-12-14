@@ -1267,6 +1267,26 @@ describe("createTokenCoordinator across tabs", () => {
     expect(a.events).toEqual([]);
     expect(tabs.bus.sent).toHaveLength(sent);
   });
+
+  test("an ask started after a sign-out and a resume still wakes on a sibling's token once the earlier ask has ended", async () => {
+    const tabs = createTabs();
+    const a = tabs.open(scriptedSource({ accessToken: "unused" }));
+    const abandoned = failureOf(() => a.coordinator.token(request()));
+    await until(() => tabs.time.pendingSleeps === 1);
+    await a.coordinator.signOut();
+    await tabs.time.advance(100);
+    a.coordinator.resume();
+    const asked = a.coordinator.token(request());
+    await until(() => tabs.time.pendingSleeps === 2);
+    await tabs.time.advance(400);
+    expect(isOAuth2SignedOutError(await abandoned)).toBe(true);
+
+    tabs.bus.inject({ type: "token", tab: "sibling", generation: 5, token: { accessToken: "sibling-token" } });
+    await settle();
+
+    expect(tabs.time.pendingSleeps).toBe(0);
+    expect(await asked).toEqual({ token: { accessToken: "sibling-token" }, generation: 5 });
+  });
 });
 
 describe("createTokenCoordinator without a lock or a channel", () => {
@@ -1350,7 +1370,7 @@ describe("createTokenCoordinator handles", () => {
     expect((await b.coordinator.token(request())).token.accessToken).toBe("a1");
   });
 
-  test("coordinators for one scope and one source in a realm share its state and the first one's options, and its channel until the last closes", async () => {
+  test("coordinators for one scope and one source in a realm share its state and the first one's options, and its channel and state until the last closes", async () => {
     const time = createManualTime(START);
     const bus = createBus();
     const source = scriptedSource({ accessToken: "first" });
@@ -1370,7 +1390,7 @@ describe("createTokenCoordinator handles", () => {
     expect(bus.openChannels()).toBe(0);
     const three = createTokenCoordinator(options);
     expect(bus.openChannels()).toBe(1);
-    expect(three.current()).toEqual({ token: { accessToken: "first" }, generation: 1 });
+    expect(three.current()).toBeUndefined();
     three.close();
   });
 
@@ -1398,7 +1418,7 @@ describe("createTokenCoordinator handles", () => {
     expect(bus.openChannels()).toBe(0);
   });
 
-  test("a coordinator with a new source, created once every handle for the scope is closed, rebinds the scope and never sees the old source's token", async () => {
+  test("a coordinator with a new source, created once every handle for the scope is closed, starts on a fresh state and never sees the old one's token", async () => {
     const time = createManualTime(START);
     const old = scriptedSource({ accessToken: "old-token" });
     const fresh = scriptedSource({ accessToken: "new-token" });
@@ -1410,76 +1430,85 @@ describe("createTokenCoordinator handles", () => {
     const two = createTokenCoordinator({ ...options, source: fresh });
 
     expect(two.current()).toBeUndefined();
-    expect(await two.token(request())).toEqual({ token: { accessToken: "new-token" }, generation: 3 });
+    expect(await two.token(request())).toEqual({ token: { accessToken: "new-token" }, generation: 1 });
     expect(reasons(fresh)).toEqual(["initial"]);
     expect(old.requests).toHaveLength(1);
+    expect(one.current()).toEqual({ token: { accessToken: "old-token" }, generation: 1 });
     expect(() => createTokenCoordinator({ ...options, source: old })).toThrowError(/open coordinator/);
     two.close();
   });
 
-  test("a rebind leaves the signed-out state, and signOut calls the new source", async () => {
+  test("listeners registered through a closed handle never fire on a later coordinator's sign-out or resume", async () => {
     const time = createManualTime(START);
+    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: null };
+    const one = createTokenCoordinator({ ...options, source: scriptedSource({ accessToken: "old-token" }) });
+    const stale: unknown[] = [];
+    one.signedOut.on((event) => stale.push(event));
+    one.resumed.on((event) => stale.push(event));
+    one.close();
+
+    const two = createTokenCoordinator({ ...options, source: scriptedSource({ accessToken: "new-token" }) });
+    const events: unknown[] = [];
+    two.signedOut.on((event) => events.push(event));
+    two.resumed.on((event) => events.push(event));
+    await two.signOut();
+    two.resume();
+
+    expect(events).toEqual([{ reason: "requested", generation: 1 }, { generation: 1 }]);
+    expect(stale).toEqual([]);
+    two.close();
+  });
+
+  test("a closed handle's token() and signOut() never call a later coordinator's source or reach its state", async () => {
+    const time = createManualTime(START);
+    const bus = createBus();
     const oldSignOut = vi.fn(async () => {});
     const newSignOut = vi.fn(async () => {});
     const old = Object.assign(scriptedSource({ accessToken: "old-token" }), { signOut: oldSignOut });
     const fresh = Object.assign(scriptedSource({ accessToken: "new-token" }), { signOut: newSignOut });
-    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: null };
+    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: bus.open, askTimeoutMs: 0 };
     const one = createTokenCoordinator({ ...options, source: old });
-    await one.token(request());
+    one.close();
+    const two = createTokenCoordinator({ ...options, source: fresh });
+    const events: SignedOutEvent[] = [];
+    two.signedOut.on((event) => events.push(event));
+
+    expect((await one.token(request())).token.accessToken).toBe("old-token");
     await one.signOut();
-    one.close();
-
-    const two = createTokenCoordinator({ ...options, source: fresh });
-
-    expect((await two.token(request())).token.accessToken).toBe("new-token");
-    await two.signOut();
-    expect(oldSignOut).toHaveBeenCalledTimes(1);
-    expect(newSignOut).toHaveBeenCalledTimes(1);
-    two.close();
-  });
-
-  test("a refresh the old source started before the rebind installs nothing and rejects its waiter", async () => {
-    const time = createManualTime(START);
-    const gate = deferred<OAuth2Token>();
-    const old = scriptedSource(() => gate.promise);
-    const fresh = scriptedSource({ accessToken: "new-token" });
-    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: null };
-    const one = createTokenCoordinator({ ...options, source: old });
-    const stranded = failureOf(() => one.token(request()));
-    one.close();
-
-    const two = createTokenCoordinator({ ...options, source: fresh });
-    const granted = await two.token(request());
-    gate.resolve({ accessToken: "old-token" });
-
-    expect(isOAuth2TokenError(await stranded)).toBe(true);
-    expect(granted.token.accessToken).toBe("new-token");
-    expect(two.current()).toEqual(granted);
-    expect(await two.token(request())).toEqual(granted);
-    expect(fresh.requests).toHaveLength(1);
-    two.close();
-  });
-
-  test("an ask the old source started before the rebind ends, and the new source's ask still wakes on a sibling's token", async () => {
-    const time = createManualTime(START);
-    const bus = createBus();
-    const old = scriptedSource({ accessToken: "old-token" });
-    const fresh = scriptedSource({ accessToken: "new-token" });
-    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: bus.open };
-    const one = createTokenCoordinator({ ...options, source: old });
-    const stranded = failureOf(() => one.token(request()));
-    one.close();
-
-    const two = createTokenCoordinator({ ...options, source: fresh });
-    const asked = two.token(request());
-    expect(isOAuth2TokenError(await stranded)).toBe(true);
-    bus.inject({ type: "token", tab: "sibling", generation: 5, token: { accessToken: "sibling-token" } });
     await settle();
 
-    expect(time.pendingSleeps).toBe(0);
-    expect(await asked).toEqual({ token: { accessToken: "sibling-token" }, generation: 5 });
-    expect(old.requests).toHaveLength(0);
+    expect(oldSignOut).toHaveBeenCalledTimes(1);
+    expect(newSignOut).not.toHaveBeenCalled();
     expect(fresh.requests).toHaveLength(0);
+    expect(two.current()).toBeUndefined();
+    expect(events).toEqual([]);
+    expect(await two.token(request())).toEqual({ token: { accessToken: "new-token" }, generation: 1 });
+    two.close();
+  });
+
+  test("a coordinator closed and created again with the same source starts as a fresh tab, asking its siblings before refreshing", async () => {
+    const time = createManualTime(START);
+    const bus = createBus();
+    const source = scriptedSource({ accessToken: "t1" }, { accessToken: "t2" });
+    const options = { scope: "api", source, clock: time.clock, scheduler: time.scheduler, locks: null, channel: bus.open };
+    const first = async (coordinator: { token(r: ReturnType<typeof request>): Promise<unknown> }) => {
+      const pending = coordinator.token(request());
+      await until(() => time.pendingSleeps === 1);
+      await time.advance(500);
+      return pending;
+    };
+    const one = createTokenCoordinator(options);
+    expect(await first(one)).toEqual({ token: { accessToken: "t1" }, generation: 1 });
+    one.close();
+
+    const two = createTokenCoordinator(options);
+
+    expect(two.current()).toBeUndefined();
+    expect(await first(two)).toEqual({ token: { accessToken: "t2" }, generation: 1 });
+    expect(reasons(source)).toEqual(["initial", "initial"]);
+    const asks = bus.of("ask");
+    expect(asks).toHaveLength(2);
+    expect(asks[0]?.tab).not.toBe(asks[1]?.tab);
     two.close();
   });
 

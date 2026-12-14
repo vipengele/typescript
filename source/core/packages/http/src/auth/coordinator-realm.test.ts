@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { resetCoordinatorRealm, scopeState } from "./coordinator-realm";
+import { releaseScopeState, resetCoordinatorRealm, scopeState } from "./coordinator-realm";
 
 afterEach(() => {
   resetCoordinatorRealm();
@@ -40,6 +40,31 @@ describe("scopeState", () => {
     expect(copy.scopeState("api", () => ({ name: "copy" }))).toBe(state);
     copy.resetCoordinatorRealm();
     expect(scopeState("api", () => ({ name: "after reset" }))).toEqual({ name: "after reset" });
+  });
+
+  test("releasing the scope's current state removes it, so the next call creates afresh", () => {
+    const state = scopeState("api", () => ({ name: "first" }));
+    const admin = scopeState("admin", () => ({ name: "admin" }));
+
+    releaseScopeState("api", state);
+
+    expect(scopeState("api", () => ({ name: "second" }))).toEqual({ name: "second" });
+    expect(scopeState("admin", () => ({ name: "other" }))).toBe(admin);
+  });
+
+  test("releasing a state already replaced leaves its replacement in place", () => {
+    const old = scopeState("api", () => ({ name: "old" }));
+    releaseScopeState("api", old);
+    const replacement = scopeState("api", () => ({ name: "replacement" }));
+
+    releaseScopeState("api", old);
+
+    expect(scopeState("api", () => ({ name: "other" }))).toBe(replacement);
+  });
+
+  test("releasing in a realm that never held a scope does nothing", () => {
+    expect(() => releaseScopeState("api", {})).not.toThrow();
+    expect(scopeState("api", () => ({ name: "first" }))).toEqual({ name: "first" });
   });
 
   test("lives behind the Symbol.for key", () => {

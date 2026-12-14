@@ -32,12 +32,14 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
    `HttpConfigError` naming the scope and no token, before any handle registers. A scope keyed by
    name alone would otherwise hand one source's token to another source's requests: a per-user
    source in a server-rendering realm, or two micro-frontends with different issuers in one page.
-   Once every coordinator for the scope is closed, a coordinator created with another source
-   rebinds the state to it: the held token, its rejection, the refresh and ask in flight and the
-   signed-out state are dropped, a refresh the old source started installs nothing, and the
-   generation moves on so a sibling's copy of the old token is never adopted. A source rebuilt by a
-   hot reload, a component mounting again or a re-login then works without a page reload, and the
-   state stays one per scope.
+   Once every coordinator for the scope is closed its state is released from the slot, and the next
+   coordinator for the scope starts as a fresh tab of the scope: a new tab id, generation 0, its own
+   source, listeners and channel. It asks its siblings and may adopt a sibling's token, since a scope
+   is one issuer's session across the origin; an account switch goes through `signOut()`, which ends
+   every tab's session. A source rebuilt by a hot reload or a component mounting again then works
+   without a page reload. A closed handle keeps only the state it was created on, which no later
+   coordinator is handed, so its listeners, its `token()` and its `signOut()` never reach a later
+   coordinator's state or source.
    Because the `BroadcastChannel` is origin-wide, a scope names one issuer's session and is unique
    per issuer across the origin; a coordinator is one session per realm, not per-user state in a
    server realm many users share.
@@ -45,6 +47,10 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
    *Rejected: keying the realm state by scope and source.* Two sources under one scope name would
    still share its lock and channel across tabs, so a mismatch is a configuration error to surface,
    not a second state to create silently.
+
+   *Rejected: rebinding a closed scope's state to a new source.* One state outliving its handles
+   keeps the listeners registered through a closed handle, lets that handle drive the new source,
+   and carries generations heard while detached into the new session.
 
 3. **A generation is one monotonic number shared by every tab of a scope, and every token carries
    it.** A refresh sets it to `max(own, highest seen) + 1` and broadcasts it with the token. A tab

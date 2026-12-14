@@ -118,10 +118,11 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ 
   coordinator for a scope in one page shares one state, whichever copy of the package created it.
   While a coordinator for the scope is open, another must be created with the same `source` object:
   one with a different source throws an `HttpConfigError` instead of handing it the open one's token.
-  Once every coordinator for the scope is closed, one created with a new source (after a re-login, an
-  unmount or a hot reload) rebinds the scope to it, dropping the old source's token, its refresh in
-  flight and the signed-out state, so the old token never reaches the new source's requests. The
-  channel reaches every tab of the origin, so a scope names one issuer's session and must be unique
+  Once every coordinator for the scope is closed its state is released, and the next coordinator for
+  the scope (after an unmount or a hot reload) starts as a fresh tab of the scope with its own
+  source: it may adopt a sibling tab's token, because a scope is one issuer's session across the
+  origin. An account switch goes through `signOut()`, which ends every tab's session. A closed
+  coordinator keeps only the state it was created on and never reaches a later one's. The channel reaches every tab of the origin, so a scope names one issuer's session and must be unique
   per issuer across the origin. A coordinator is one session per realm, never per-user state in a
   server realm that many users share.
 - Every token carries a generation, one number shared by every tab of the scope. A request records
