@@ -35,6 +35,10 @@
       "types": "./dist/errors/index.d.ts",
       "default": "./dist/errors/index.js"
     },
+    "./logging": {
+      "types": "./dist/logging/index.d.ts",
+      "default": "./dist/logging/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -50,5 +54,16 @@
     "@vipengele/ts-core-common": "workspace:*",
     "@vipengele/ts-core-redaction": "workspace:*",
     "@vipengele/ts-core-resilience": "workspace:*"
+  },
+  "peerDependencies": {
+    "@vipengele/ts-core-observability": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@vipengele/ts-core-observability": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@vipengele/ts-core-observability": "workspace:*"
   }
 }

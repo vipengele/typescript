@@ -7,6 +7,7 @@ chain of filters for cross-cutting behaviour, and typed errors.
 |-------------|---------------|
 | `@vipengele/ts-core-http` | `HttpClient`, `filter`, `Order`, `oauth2Filter`, `clientCredentials`, `isOneShotBody` and the types, plus the errors |
 | `@vipengele/ts-core-http/errors` | `HttpStatusError`, `HttpConfigError`, `OAuth2TokenRefusedError`, `OAuth2TokenError` and their guards |
+| `@vipengele/ts-core-http/logging` | `loggingFilter`, `logCircuitTransitions` and `LoggingFilterOptions`; needs the optional peer `@vipengele/ts-core-observability` |
 
 ```sh
 pnpm add @vipengele/ts-core-http
@@ -174,6 +175,42 @@ the whole set. Without a registry, add the filters one by one: `retryFilter(poli
   attempts made) and `HttpResilienceAttributes.circuitState`, which a filter further out can read.
 
 The decisions are in `docs/adr/0030-http-resilience-filters.md`.
+
+## Logging
+
+`loggingFilter(options?)`, from `@vipengele/ts-core-http/logging`, is a filter named `"logging"` at
+`Order.OBSERVABILITY`. It writes one `"http request"` record per logical call, after the rest of the
+chain returns or throws. `@vipengele/ts-core-observability` is an optional peer dependency, needed
+only for this entry point; the root and `./errors` never import it.
+
+```ts
+import { loggingFilter } from "@vipengele/ts-core-http/logging";
+
+const client = HttpClient.builder().filter(loggingFilter()).build();
+```
+
+- The record carries `http.request.method`, `url.full` (redacted like a URL in a message),
+  `http.response.status_code` (absent when the call threw), `http.duration_ms`, `http.attempts` and
+  `http.circuit_state` (absent without a circuit breaker). `headers: true` adds the request and
+  response headers through `redactHeaders`; a body is never logged.
+- A status below 400 logs at `info`, a 4xx at `warn`, a 5xx at `error`. A throw logs at `error`, or at
+  `warn` when the caller's own signal aborted, and is rethrown as it is.
+- A thrown error is never passed to the Logger as an error value: the record carries `error.type`,
+  `error.code` and an `error.message` with every URL in it redacted.
+- Every URL and header is redacted with `secretKeys`. `redaction: { policy }` adds a policy to it,
+  never in place of it: `secretKeys` leaves a bare `key` or `sig` parameter alone, and
+  `{ policy: { keys: [{ segments: "key" }, { segments: "sig" }] } }` covers them too. An `except` in
+  that policy applies to the whole composed policy, so it can exempt a `secretKeys` key on purpose.
+- `url.full` and `error.message` are redacted whole and cut to 8192 UTF-16 code units, with
+  `…[truncated]` appended, only after every redaction pass, so a cut never lands inside a secret
+  that a later pass would then fail to recognise.
+- The logger defaults to `Logging.logger("vipengele.http")`, and a category with nothing configured
+  resolves to `warn`, so success records appear only once `vipengele.http` is at `info`. `logger` and
+  `clock` replace the defaults.
+- `logCircuitTransitions(events, logger?)` writes a `warn` record for each circuit breaker state
+  change of a registry's `events` and returns the `Unsubscribe`; nothing subscribes unless it is called.
+
+The decisions are in `docs/adr/0032-http-logging-filter-over-an-optional-observability-peer.md`.
 
 ## One-shot bodies
 
