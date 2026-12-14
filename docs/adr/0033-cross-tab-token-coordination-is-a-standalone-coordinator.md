@@ -52,9 +52,11 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
    *Rejected: signing out on the first refusal.* The refusal is most often a sibling's rotation
    landing between this tab's read of the cookie and its request, and it would sign every tab out.
 
-5. **A tab holding no token asks before it refreshes.** It posts a request on the channel and a tab
-   whose token is beyond the refresh safety margin answers with the token and generation. With no
-   answer within a timeout on the injected scheduler it refreshes under the lock. A tab whose token
+5. **A tab holding no token asks before it refreshes.** It posts a request on the channel and
+   every sibling answers with its generation; a sibling whose token is beyond the refresh safety
+   margin adds the token. The asking tab raises its generation to the highest answered, so a token
+   it then refreshes is never ignored as older, and adopts a token that came with an answer. With no
+   token within a timeout on the injected scheduler it refreshes under the lock. A tab whose token
    is stale or rejected does not ask: it takes the lock, and the generation check adopts what a
    sibling refreshed meanwhile.
 
