@@ -1,6 +1,5 @@
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
 import { createTestSink, Logging, type LogRecord, type TestSink } from "@vipengele/ts-core-observability/logger";
-import { composePolicies, secretKeys } from "@vipengele/ts-core-redaction";
 import { createCircuitBreaker, createRetry, fixedBackoff, isCircuitOpenError } from "@vipengele/ts-core-resilience";
 import { afterEach, describe, expect, test } from "vitest";
 import { compose } from "../chain";
@@ -525,7 +524,7 @@ describe("loggingFilter headers", () => {
 });
 
 describe("loggingFilter redaction", () => {
-  const redaction = { policy: composePolicies(secretKeys, { keys: [{ segments: "key" }, { segments: "sig" }] }) };
+  const redaction = { policy: { keys: [{ segments: "key" }, { segments: "sig" }] } };
   const KEYED_URL = "https://api.test/things?key=k-123&sig=s-456&page=2";
 
   test("redacts url.full with the given policy", async () => {
@@ -560,6 +559,67 @@ describe("loggingFilter redaction", () => {
     const { attributes } = only(sink);
     expect(attributes["http.request.headers"]).toEqual({ accept: "text/plain", "x-api-key": "[REDACTED]" });
     expect(attributes["http.response.headers"]).toEqual({ "content-type": "text/plain;charset=UTF-8", "x-sig": "[REDACTED]" });
+  });
+
+  test("adds the given policy to secretKeys rather than replacing it", async () => {
+    const { sink, logging } = setup({ headers: true, redaction: { policy: { keys: ["sig"] } } });
+
+    await chainOf(
+      answering(200),
+      logging,
+    )({
+      url: new URL("https://api.test/things?token=s3cr3t&sig=s-456"),
+      headers: new Headers({ Authorization: "Bearer abc" }),
+    });
+
+    const { attributes } = only(sink);
+    // biome-ignore lint/security/noSecrets: the redacted form of the request URL, flagged only for its shape
+    expect(attributes["url.full"]).toBe("https://api.test/things?token=[REDACTED]&sig=[REDACTED]");
+    expect(attributes["http.request.headers"]).toEqual({ authorization: "[REDACTED]" });
+    expectNoSecrets(sink);
+  });
+});
+
+describe("loggingFilter length limits", () => {
+  // biome-ignore lint/security/noSecrets: a fake credential the tests assert never reaches a record
+  const NESTED = "https://alice:hunter2@b.test/";
+  /** A URL whose nested `NESTED` starts at offset 8176, so offset 8192 falls inside its password. */
+  const STRADDLING = `https://a.test/cb?next=${"x".repeat(8176 - 23)}${NESTED}`;
+
+  test("writes every parameter of a URL with more than a hundred of them", async () => {
+    const { sink, logging } = setup();
+    const url = `https://api.test/things?${Array.from({ length: 105 }, (_, i) => `p${i}=${i}`).join("&")}`;
+
+    await chainOf(answering(200), logging)({ url: new URL(url) });
+
+    const full = String(only(sink).attributes["url.full"]);
+    expect(full).toBe(url);
+    expect(full).not.toContain("[Truncated:");
+  });
+
+  test("writes no nested userinfo the length cut falls inside in url.full", async () => {
+    const { sink, logging } = setup();
+
+    await chainOf(answering(200), logging)({ url: new URL(STRADDLING) });
+
+    const full = String(only(sink).attributes["url.full"]);
+    expect(full).toMatch(/…\[truncated\]$/);
+    expect(full).not.toContain("alice");
+    expect(full).not.toContain("hunter2");
+  });
+
+  test("writes no nested userinfo the length cut falls inside in error.message", async () => {
+    const { sink, logging } = setup();
+    const fetch: HttpFetch = async () => {
+      throw new TypeError(STRADDLING);
+    };
+
+    await failureOf(() => chainOf(fetch, logging)());
+
+    const message = String(only(sink).attributes["error.message"]);
+    expect(message).toMatch(/^https:\/\/a\.test\/cb\?next=x+https:\/\/\[REDACTE…\[truncated\]$/);
+    expect(message).not.toContain("alice");
+    expect(message).not.toContain("hunter2");
   });
 });
 

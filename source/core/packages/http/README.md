@@ -197,9 +197,13 @@ const client = HttpClient.builder().filter(loggingFilter()).build();
   `warn` when the caller's own signal aborted, and is rethrown as it is.
 - A thrown error is never passed to the Logger as an error value: the record carries `error.type`,
   `error.code` and an `error.message` with every URL in it redacted.
-- `redaction` is the `RedactStringOptions` every URL and header is redacted with, `secretKeys` when
-  absent; `secretKeys` leaves a bare `key` or `sig` parameter alone, so a policy composed with
-  `composePolicies(secretKeys, { keys: [{ segments: "key" }, { segments: "sig" }] })` covers them.
+- Every URL and header is redacted with `secretKeys`. `redaction: { policy }` adds a policy to it,
+  never in place of it: `secretKeys` leaves a bare `key` or `sig` parameter alone, and
+  `{ policy: { keys: [{ segments: "key" }, { segments: "sig" }] } }` covers them too. An `except` in
+  that policy applies to the whole composed policy, so it can exempt a `secretKeys` key on purpose.
+- `url.full` and `error.message` are redacted whole and cut to 8192 UTF-16 code units, with
+  `…[truncated]` appended, only after every redaction pass, so a cut never lands inside a secret
+  that a later pass would then fail to recognise.
 - The logger defaults to `Logging.logger("vipengele.http")`, and a category with nothing configured
   resolves to `warn`, so success records appear only once `vipengele.http` is at `info`. `logger` and
   `clock` replace the defaults.

@@ -1,6 +1,13 @@
 import { type AttributesInput, type Clock, systemClock } from "@vipengele/ts-core-common";
 import { type Logger, Logging } from "@vipengele/ts-core-observability/logger";
-import { type RedactStringOptions, redactHeaders, redactUrl } from "@vipengele/ts-core-redaction";
+import {
+  composePolicies,
+  type RedactionPolicy,
+  type RedactStringOptions,
+  redactHeaders,
+  redactUrl,
+  secretKeys,
+} from "@vipengele/ts-core-redaction";
 import type { HttpContext } from "../context";
 import { type Filter, filter, Order } from "../filter";
 import { HttpResilienceAttributes } from "../resilience/predicates";
@@ -13,8 +20,12 @@ export type LoggingFilterOptions = {
   readonly clock?: Clock;
   /** Whether a record carries the redacted request and response headers. Defaults to `false`. */
   readonly headers?: boolean;
-  /** The options every URL and header is redacted with. Defaults to `redactUrl`'s and `redactHeaders`' own, the `secretKeys` policy. */
-  readonly redaction?: RedactStringOptions;
+  /**
+   * How every URL and header is redacted. `policy` is added to `secretKeys`, never in place of it, so
+   * a key it lists is redacted alongside the defaults. `except` is policy-wide once composed, so an
+   * `except` in `policy` also exempts a `secretKeys` key it matches: a deliberate opt-out.
+   */
+  readonly redaction?: { readonly policy?: RedactionPolicy };
 };
 
 const MESSAGE = "http request";
@@ -28,6 +39,17 @@ const URL_TERMINATOR = /[\s"<>]/;
 
 const SENTENCE_PUNCTUATION = ".,;:!";
 
+/** UTF-16 code units of `url.full` and `error.message` kept before {@link cut} suffixes them; the redaction package's default string length. */
+const MAX_LENGTH = 8192;
+
+/**
+ * `value` cut to {@link MAX_LENGTH} UTF-16 code units with `"…[truncated]"` appended, as the redaction
+ * package cuts a string. The cut can split a surrogate pair, leaving a lone high surrogate before the suffix.
+ */
+function cut(value: string): string {
+  return value.length > MAX_LENGTH ? `${value.slice(0, MAX_LENGTH)}…[truncated]` : value;
+}
+
 /**
  * `message` with every URL-shaped run — a scheme starting with a letter, `://`, then everything up to
  * whitespace, `"`, `<` or `>`, or, when `cutAtNextScheme` is set, up to the scheme of the next
@@ -35,7 +57,7 @@ const SENTENCE_PUNCTUATION = ".,;:!";
  * and a `'` with no `'` to pair stay outside the URL. One linear scan: every character is walked a
  * bounded number of times, so a long message cannot stall the caller.
  */
-function redactUrlRuns(message: string, cutAtNextScheme: boolean, redaction: RedactStringOptions | undefined): string {
+function redactUrlRuns(message: string, cutAtNextScheme: boolean, redaction: RedactStringOptions): string {
   const pieces: string[] = [];
   let copied = 0;
   let scanned = 0;
@@ -96,14 +118,14 @@ function redactUrlRuns(message: string, cutAtNextScheme: boolean, redaction: Red
  * first one made. A nested URL in a query value whose own password holds an unencoded `://` can still
  * leak, and text glued before a URL with no path can be redacted with it.
  */
-function redactUrlsInText(message: string, redaction: RedactStringOptions | undefined): string {
+function redactUrlsInText(message: string, redaction: RedactStringOptions): string {
   return redactUrlRuns(redactUrlRuns(message, false, redaction), true, redaction);
 }
 
 /** A redacted `Headers` as a record of lower-cased name to value, repeated names joined as `Headers.get` joins them. */
-function headerRecord(headers: Headers, redaction: RedactStringOptions | undefined): Record<string, string> {
+function headerRecord(headers: Headers, policy: RedactionPolicy): Record<string, string> {
   const record: Record<string, string> = {};
-  for (const [name, value] of redactHeaders(headers, redaction)) {
+  for (const [name, value] of redactHeaders(headers, { policy })) {
     const held = record[name];
     record[name] = held === undefined ? value : `${held}, ${value}`;
   }
@@ -115,9 +137,9 @@ function headerRecord(headers: Headers, redaction: RedactStringOptions | undefin
  * `redactUrl` form in the message and every other URL in it passed through `redactUrl` by
  * {@link redactUrlsInText}. Read structurally, so a `DOMException` or an error from another realm
  * is described like an `Error`; a value with no string `message` is described through `String`, or
- * by its type when that conversion throws.
+ * by its type when that conversion throws. The message is cut by {@link cut} once, after every pass.
  */
-function describeThrown(error: unknown, rawUrls: readonly string[], redaction: RedactStringOptions | undefined): AttributesInput {
+function describeThrown(error: unknown, rawUrls: readonly string[], redaction: RedactStringOptions): AttributesInput {
   const fields = (typeof error === "object" && error !== null ? error : {}) as { name?: unknown; code?: unknown; message?: unknown };
   let message: string;
   try {
@@ -128,11 +150,10 @@ function describeThrown(error: unknown, rawUrls: readonly string[], redaction: R
   for (const raw of rawUrls) {
     message = message.replaceAll(raw, redactUrl(raw, redaction));
   }
-  message = redactUrlsInText(message, redaction);
   return {
     "error.type": typeof fields.name === "string" ? fields.name : typeof error,
     ...(typeof fields.code === "string" ? { "error.code": fields.code } : {}),
-    "error.message": message,
+    "error.message": cut(redactUrlsInText(message, redaction)),
   };
 }
 
@@ -156,8 +177,11 @@ function describeThrown(error: unknown, rawUrls: readonly string[], redaction: R
  *
  * With `headers: true` the record also carries `http.request.headers` and, when there is a response,
  * `http.response.headers`, each through `redactHeaders`. Every URL and header is redacted with
- * `options.redaction`, the `secretKeys` policy when it is absent. A body or a `Response` never reaches a
- * record, and the response body is never read or cloned.
+ * `secretKeys`, composed once with `options.redaction.policy` when one is given. Every URL pass runs
+ * with no length or breadth limit, so no pass cuts a secret or writes a `[Truncated: N more]` marker
+ * for a later pass to read; `url.full` and `error.message` are cut to 8192 UTF-16 code units, with
+ * `"…[truncated]"` appended, once, after every pass. A body or a `Response` never reaches a record,
+ * and the response body is never read or cloned.
  *
  * The attributes are a thunk, so redaction and message scrubbing run only for a call the Logger's
  * level, sinks, sampling and rate limit let through.
@@ -166,7 +190,8 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
   const logger = options.logger ?? Logging.logger("vipengele.http");
   const clock = options.clock ?? systemClock;
   const withHeaders = options.headers === true;
-  const { redaction } = options;
+  const policy = options.redaction?.policy === undefined ? secretKeys : composePolicies(secretKeys, options.redaction.policy);
+  const redaction: RedactStringOptions = { policy, maxStringLength: Number.POSITIVE_INFINITY, maxBreadth: Number.POSITIVE_INFINITY };
 
   return filter({
     name: "logging",
@@ -189,7 +214,7 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
       } finally {
         const duration = clock() - started;
         const attributes = (): AttributesInput => {
-          const url = redactUrlsInText(redactUrl(href, redaction), redaction);
+          const url = cut(redactUrlsInText(redactUrl(href, redaction), redaction));
           const attempts = ctx.attributes.get(HttpResilienceAttributes.attempts);
           const circuitState = ctx.attributes.get(HttpResilienceAttributes.circuitState);
           return {
@@ -199,8 +224,8 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
             "http.duration_ms": duration,
             "http.attempts": typeof attempts === "number" ? attempts : ctx.attempt,
             ...(circuitState === undefined ? {} : { "http.circuit_state": circuitState }),
-            ...(withHeaders ? { "http.request.headers": headerRecord(request.headers, redaction) } : {}),
-            ...(withHeaders && response !== undefined ? { "http.response.headers": headerRecord(response.headers, redaction) } : {}),
+            ...(withHeaders ? { "http.request.headers": headerRecord(request.headers, policy) } : {}),
+            ...(withHeaders && response !== undefined ? { "http.response.headers": headerRecord(response.headers, policy) } : {}),
             ...(thrown ? describeThrown(error, [href, request.url.href], redaction) : {}),
           };
         };
