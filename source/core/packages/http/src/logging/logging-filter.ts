@@ -17,10 +17,66 @@ export type LoggingFilterOptions = {
 
 const MESSAGE = "http request";
 
-const TRAILING_PUNCTUATION = /[.,;:!]+$/;
+const SCHEME_CHARACTER = /[A-Za-z0-9+.-]/;
 
-/** A URL-shaped run of text: a scheme, `://`, then everything up to whitespace, a quote, an angle bracket or a parenthesis. */
-const URL_IN_TEXT = /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()]+/gi;
+const ASCII_LETTER = /[A-Za-z]/;
+
+/** A character that ends a URL in text. `(`, `)` and `'` do not: URL serialisation leaves them unencoded in userinfo and the query. */
+const URL_TERMINATOR = /[\s"<>]/;
+
+const SENTENCE_PUNCTUATION = ".,;:!";
+
+/**
+ * `message` with every URL-shaped run — a scheme starting with a letter, `://`, then everything up to
+ * whitespace, `"`, `<` or `>` — passed through `redactUrl`. Trailing sentence punctuation, a `)` with
+ * no `(` to close and a `'` with no `'` to pair stay outside the URL. One linear scan: every character
+ * is walked a bounded number of times, so a long message cannot stall the caller.
+ */
+function redactUrlsInText(message: string): string {
+  const pieces: string[] = [];
+  let copied = 0;
+  let scanned = 0;
+  for (let separator = message.indexOf("://"); separator !== -1; separator = message.indexOf("://", scanned)) {
+    let start = separator;
+    while (start > scanned && SCHEME_CHARACTER.test(message.charAt(start - 1))) {
+      start--;
+    }
+    while (start < separator && !ASCII_LETTER.test(message.charAt(start))) {
+      start++;
+    }
+    if (start === separator) {
+      scanned = separator + 3;
+      continue;
+    }
+    let end = separator + 3;
+    let opens = 0;
+    let closes = 0;
+    let quotes = 0;
+    for (; end < message.length && !URL_TERMINATOR.test(message.charAt(end)); end++) {
+      const character = message.charAt(end);
+      opens += character === "(" ? 1 : 0;
+      closes += character === ")" ? 1 : 0;
+      quotes += character === "'" ? 1 : 0;
+    }
+    let urlEnd = end;
+    while (urlEnd > separator + 3) {
+      const character = message.charAt(urlEnd - 1);
+      if (character === ")" && closes > opens) {
+        closes--;
+      } else if (character === "'" && quotes % 2 === 1) {
+        quotes--;
+      } else if (!SENTENCE_PUNCTUATION.includes(character)) {
+        break;
+      }
+      urlEnd--;
+    }
+    pieces.push(message.slice(copied, start), redactUrl(message.slice(start, urlEnd)));
+    copied = urlEnd;
+    scanned = end;
+  }
+  pieces.push(message.slice(copied));
+  return pieces.join("");
+}
 
 /** A redacted `Headers` as a record of lower-cased name to value, repeated names joined as `Headers.get` joins them. */
 function headerRecord(headers: Headers): Record<string, string> {
@@ -34,8 +90,8 @@ function headerRecord(headers: Headers): Record<string, string> {
 
 /**
  * The type, code and message of a thrown value, with every raw URL in `rawUrls` replaced by its
- * `redactUrl` form in the message and every other URL-shaped substring passed through `redactUrl`, its
- * trailing sentence punctuation kept outside the URL. Read structurally, so a `DOMException` or an error from another realm
+ * `redactUrl` form in the message and every other URL in it passed through `redactUrl` by
+ * {@link redactUrlsInText}. Read structurally, so a `DOMException` or an error from another realm
  * is described like an `Error`; a value with no string `message` is described through `String`, or
  * by its type when that conversion throws.
  */
@@ -50,10 +106,7 @@ function describeThrown(error: unknown, rawUrls: readonly string[]): AttributesI
   for (const raw of rawUrls) {
     message = message.replaceAll(raw, redactUrl(raw));
   }
-  message = message.replace(URL_IN_TEXT, (match) => {
-    const url = match.replace(TRAILING_PUNCTUATION, "");
-    return redactUrl(url) + match.slice(url.length);
-  });
+  message = redactUrlsInText(message);
   return {
     "error.type": typeof fields.name === "string" ? fields.name : typeof error,
     ...(typeof fields.code === "string" ? { "error.code": fields.code } : {}),

@@ -269,6 +269,64 @@ describe("loggingFilter", () => {
   });
 
   test.each([
+    ["a parenthesis in the password", "at https://alice:p(w)d@other.test/", "at https://[REDACTED]:[REDACTED]@other.test/"],
+    // biome-ignore lint/security/noSecrets: a thrown message and its redacted form, flagged only for their shape
+    ["a parenthesis in a query value", "at https://other.test/x?token=ab(cd)ef", "at https://other.test/x?token=[REDACTED]"],
+    ["an apostrophe in the password", "at https://alice:it's@other.test/ now", "at https://[REDACTED]:[REDACTED]@other.test/ now"],
+    [
+      "a URL inside parentheses",
+      // biome-ignore lint/security/noSecrets: a thrown message, flagged only for its shape
+      "(see https://other.test/a(b)?token=s3cr3t)",
+      // biome-ignore lint/security/noSecrets: the redacted form of the thrown message, flagged only for its shape
+      "(see https://other.test/a(b)?token=[REDACTED])",
+    ],
+    [
+      "quoted and balanced URLs",
+      "'https://other.test/?token=s3cr3t' and https://other.test/wiki/A_(b) and https://other.test/?q='a'",
+      // biome-ignore lint/security/noSecrets: the redacted form of the thrown message, flagged only for its shape
+      "'https://other.test/?token=[REDACTED]' and https://other.test/wiki/A_(b) and https://other.test/?q='a'",
+    ],
+    [
+      "a separator with no scheme",
+      "x ://y and 1+://z then https://other.test/?token=s3cr3t",
+      // biome-ignore lint/security/noSecrets: the redacted form of the thrown message, flagged only for its shape
+      "x ://y and 1+://z then https://other.test/?token=[REDACTED]",
+    ],
+    ["a bare scheme", "see https://...", "see https://..."],
+  ])("redacts a URL in the message with %s", async (_label, thrown, message) => {
+    const { sink, logging } = setup();
+    const fetch: HttpFetch = async () => {
+      throw new Error(thrown);
+    };
+
+    await failureOf(() => chainOf(fetch, logging)());
+
+    expect(only(sink).attributes["error.message"]).toBe(message);
+    expectNoSecrets(sink);
+  });
+
+  test.each([
+    ["a long run of dots inside a URL", `https://a.test/${".".repeat(200_000)}x`],
+    ["a long run of letters with no separator", "A".repeat(200_000)],
+  ])("scans a message with %s in linear time", async (_label, thrown) => {
+    const { sink, logging } = setup();
+    const fetch: HttpFetch = async () => {
+      throw new Error(thrown);
+    };
+
+    const started = performance.now();
+    await failureOf(() => chainOf(fetch, logging)());
+    const elapsed = performance.now() - started;
+
+    expect(elapsed).toBeLessThan(1000);
+    // The logger cuts a long string value, so the message arrives as an unchanged prefix of the thrown one.
+    // biome-ignore lint/security/noSecrets: the truncation suffix, flagged only for its shape
+    const logged = String(only(sink).attributes["error.message"]).replace("…[truncated]", "");
+    expect(logged.length).toBeGreaterThan(1000);
+    expect(thrown.startsWith(logged)).toBe(true);
+  });
+
+  test.each([
     ["a string", "failed at https://alice:hunter2@api.test/", "string", "failed at https://[REDACTED]:[REDACTED]@api.test/"],
     ["an error with a numeric code", Object.assign(new Error("nope"), { code: 42 }), "Error", "nope"],
     ["an object without a prototype", Object.create(null), "object", "a value of type object"],
