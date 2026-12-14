@@ -10,8 +10,17 @@ import { detectRuntime, globalRuntimeSource, type RuntimeSource } from "./identi
  *   carrier can be built, not that a value is currently propagating.
  * - `sendBeacon` — `navigator.sendBeacon` can queue a request that outlives the page.
  * - `processExitHooks` — `process.on` can register a handler that runs as the process exits.
+ * - `webLocks` — `navigator.locks.request` can take a lock shared by every context of the origin.
+ * - `broadcastChannel` — `BroadcastChannel` can message every same-origin context.
  */
-export type Capability = "consoleStyling" | "ansiColour" | "asyncContext" | "sendBeacon" | "processExitHooks";
+export type Capability =
+  | "consoleStyling"
+  | "ansiColour"
+  | "asyncContext"
+  | "sendBeacon"
+  | "processExitHooks"
+  | "webLocks"
+  | "broadcastChannel";
 
 let detected: Partial<Record<Capability, boolean>> = {};
 
@@ -74,12 +83,22 @@ function supportsProcessExitHooks(source: RuntimeSource): boolean {
   return typeof runtime?.getBuiltinModule === "function" && typeof runtime.on === "function";
 }
 
+function supportsWebLocks(source: RuntimeSource): boolean {
+  return typeof source.navigator?.locks?.request === "function";
+}
+
+function supportsBroadcastChannel(source: RuntimeSource): boolean {
+  return typeof source.BroadcastChannel === "function";
+}
+
 const detectors: Readonly<Record<Capability, (source: RuntimeSource) => boolean>> = {
   consoleStyling: supportsConsoleStyling,
   ansiColour: supportsAnsiColour,
   asyncContext: supportsAsyncContext,
   sendBeacon: supportsSendBeacon,
   processExitHooks: supportsProcessExitHooks,
+  webLocks: supportsWebLocks,
+  broadcastChannel: supportsBroadcastChannel,
 };
 
 /**

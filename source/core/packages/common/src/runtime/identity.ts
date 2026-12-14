@@ -14,7 +14,14 @@ export interface RuntimeSource {
   readonly WorkerGlobalScope?: unknown;
   readonly window?: unknown;
   readonly document?: unknown;
-  readonly navigator?: { readonly userAgent?: unknown; readonly sendBeacon?: unknown } | undefined;
+  readonly navigator?:
+    | {
+        readonly userAgent?: unknown;
+        readonly sendBeacon?: unknown;
+        readonly locks?: { readonly request?: unknown } | undefined;
+      }
+    | undefined;
+  readonly BroadcastChannel?: unknown;
   readonly process?:
     | {
         readonly getBuiltinModule?: unknown;
