@@ -1,0 +1,416 @@
+import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
+import { createTestSink, Logging, type LogRecord, type TestSink } from "@vipengele/ts-core-observability/logger";
+import { createCircuitBreaker, createRetry, fixedBackoff, isCircuitOpenError } from "@vipengele/ts-core-resilience";
+import { afterEach, describe, expect, test } from "vitest";
+import { compose } from "../chain";
+import { createRootContext, type HttpFetch, type HttpRequest } from "../context";
+import { dispatch } from "../dispatch";
+import { type Filter, filter, Order } from "../filter";
+import { circuitBreakerFilter } from "../resilience/circuit-breaker-filter";
+import { retryFilter } from "../resilience/retry-filter";
+import * as barrel from "./index";
+import { type LoggingFilterOptions, loggingFilter } from "./logging-filter";
+
+const API_URL = "https://api.test/things?page=2";
+// biome-ignore lint/security/noSecrets: a fake credential the tests assert never reaches a record
+const SECRET_URL = "https://alice:hunter2@api.test/things?token=s3cr3t&page=2";
+// biome-ignore lint/security/noSecrets: the redacted form of SECRET_URL, flagged only for its shape
+const REDACTED_SECRET_URL = "https://[REDACTED]:[REDACTED]@api.test/things?token=[REDACTED]&page=2";
+const START = Date.parse("2040-01-01T00:00:00Z");
+const CIRCUIT_CONFIG = {
+  failureRateThreshold: 50,
+  slidingWindow: { type: "count", size: 2 },
+  minimumCalls: 2,
+  waitDurationInOpenMs: 10_000,
+  permittedCallsInHalfOpen: 1,
+} as const;
+const SECRETS = ["alice", "hunter2", "s3cr3t", "Bearer abc", "session=xyz", "body-secret"];
+
+/** A provider of the test's own, `vipengele.http` at `info`, writing to a test sink. */
+function setup(options: Partial<LoggingFilterOptions> = {}, levels: Record<string, "info" | "warn"> = { "vipengele.http": "info" }) {
+  const sink = createTestSink();
+  const time = createManualTime(START);
+  const provider = Logging.createProvider((b) => b.ignoreEnvironment().addLevels(levels).addSink(sink));
+  const logging = loggingFilter({ logger: provider.logger("vipengele.http"), clock: time.clock, ...options });
+  return { sink, time, logging };
+}
+
+function chainOf(fetch: HttpFetch, ...filters: Filter[]) {
+  const run = compose(
+    [...filters].sort((a, b) => a.order - b.order),
+    dispatch,
+  );
+  return (init: Partial<HttpRequest> = {}, attributes?: Map<string | symbol, unknown>): Promise<Response> =>
+    run(createRootContext({ url: new URL(API_URL), method: "GET", headers: new Headers(), ...init }, fetch, attributes));
+}
+
+const answering =
+  (...statuses: number[]): HttpFetch =>
+  async () =>
+    new Response("body-secret", { status: statuses.shift() ?? 200, headers: { "set-cookie": "session=xyz" } });
+
+async function failureOf(run: () => Promise<unknown>): Promise<unknown> {
+  try {
+    await run();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("expected a rejection");
+}
+
+function only(sink: TestSink): LogRecord {
+  expect(sink.records).toHaveLength(1);
+  return sink.records[0] as LogRecord;
+}
+
+function expectNoSecrets(sink: TestSink): void {
+  const text = JSON.stringify(sink.records);
+  for (const secret of SECRETS) {
+    expect(text).not.toContain(secret);
+  }
+}
+
+/** Hops real macrotasks until `condition` holds. */
+async function until(condition: () => boolean): Promise<void> {
+  for (let hops = 0; !condition(); hops++) {
+    if (hops > 100) {
+      throw new Error("the condition never held");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+describe("loggingFilter", () => {
+  test("is named logging at Order.OBSERVABILITY and exported from ./logging", () => {
+    const { logging } = setup();
+
+    expect(logging.name).toBe("logging");
+    expect(logging.order).toBe(Order.OBSERVABILITY);
+    expect(barrel.loggingFilter).toBe(loggingFilter);
+  });
+
+  test("writes one info record with the call's attributes", async () => {
+    const { sink, time, logging } = setup();
+    const fetch: HttpFetch = async () => {
+      await time.advance(25);
+      return new Response("ok");
+    };
+
+    await chainOf(fetch, logging)({ method: "POST" });
+
+    const record = only(sink);
+    expect(record.level).toBe("info");
+    expect(record.category).toBe("vipengele.http");
+    expect(record.message).toBe("http request");
+    expect(record.error).toBeUndefined();
+    expect(record.attributes).toEqual({
+      "http.request.method": "POST",
+      "url.full": API_URL,
+      "http.response.status_code": 200,
+      "http.duration_ms": 25,
+      "http.attempts": 1,
+    });
+  });
+
+  test.each([
+    [202, "info"],
+    [399, "info"],
+    [400, "warn"],
+    [404, "warn"],
+    [499, "warn"],
+    [500, "error"],
+    [503, "error"],
+  ])("logs status %i at %s", async (status, level) => {
+    const { sink, logging } = setup();
+
+    const response = await chainOf(answering(status), logging)();
+
+    expect(response.status).toBe(status);
+    expect(only(sink).level).toBe(level);
+    expect(only(sink).attributes["http.response.status_code"]).toBe(status);
+  });
+
+  test("writes one record for a retried call, with the attempts the retry filter made", async () => {
+    const { sink, logging } = setup();
+    const retryTime: ManualTime = createManualTime(START);
+    const retry = retryFilter(createRetry("http", { maxAttempts: 3, backoff: fixedBackoff(100) }, retryTime));
+
+    const pending = chainOf(answering(503, 503, 200), logging, retry)();
+    for (let wait = 0; wait < 2; wait++) {
+      await until(() => retryTime.pendingSleeps === 1);
+      await retryTime.advance(100);
+    }
+    await pending;
+
+    const record = only(sink);
+    expect(record.level).toBe("info");
+    expect(record.attributes["http.attempts"]).toBe(3);
+    expect(record.attributes["http.circuit_state"]).toBeUndefined();
+  });
+
+  test("records the circuit state behind a circuit breaker filter", async () => {
+    const { sink, logging } = setup();
+    const policy = createCircuitBreaker("http", CIRCUIT_CONFIG);
+
+    await chainOf(answering(200), logging, circuitBreakerFilter(policy))();
+
+    expect(only(sink).attributes["http.circuit_state"]).toBe("closed");
+    expect(only(sink).attributes["http.attempts"]).toBe(1);
+  });
+
+  test("logs a circuit refusal at error with its code, and rethrows it", async () => {
+    const { sink, logging } = setup();
+    const policy = createCircuitBreaker("http", CIRCUIT_CONFIG);
+    policy.forceOpen();
+
+    const error = await failureOf(() => chainOf(answering(200), logging, circuitBreakerFilter(policy))());
+
+    expect(isCircuitOpenError(error)).toBe(true);
+    const record = only(sink);
+    expect(record.level).toBe("error");
+    expect(record.error).toBeUndefined();
+    expect(record.attributes["http.circuit_state"]).toBe(policy.state);
+    expect(record.attributes["error.type"]).toBe((error as Error).name);
+    expect(record.attributes["error.code"]).toBe((error as { code: string }).code);
+    expect(record.attributes["http.response.status_code"]).toBeUndefined();
+  });
+
+  test("falls back to the context's attempt without a resilience filter", async () => {
+    const { sink, logging } = setup();
+
+    await chainOf(answering(200), logging)();
+
+    expect(only(sink).attributes["http.attempts"]).toBe(1);
+    expect(Object.keys(only(sink).attributes)).not.toContain("http.circuit_state");
+  });
+
+  test("logs a throw at error, scrubs the URL from its message and rethrows the original", async () => {
+    const { sink, logging } = setup();
+    const thrown = new TypeError(`fetch failed for ${new URL(SECRET_URL).href}`);
+    const fetch: HttpFetch = async () => {
+      throw thrown;
+    };
+
+    const error = await failureOf(() => chainOf(fetch, logging)({ url: new URL(SECRET_URL) }));
+
+    expect(error).toBe(thrown);
+    const record = only(sink);
+    expect(record.level).toBe("error");
+    expect(record.error).toBeUndefined();
+    expect(record.attributes).toEqual({
+      "http.request.method": "GET",
+      "url.full": REDACTED_SECRET_URL,
+      "http.duration_ms": 0,
+      "http.attempts": 1,
+      "error.type": "TypeError",
+      "error.message": `fetch failed for ${REDACTED_SECRET_URL}`,
+    });
+    expectNoSecrets(sink);
+  });
+
+  test("scrubs the URL a filter further in rewrote the request to", async () => {
+    const { sink, logging } = setup();
+    const rewrite = filter({
+      name: "rewrite",
+      order: Order.AUTH,
+      handle: async (ctx) => {
+        ctx.request.url = new URL(SECRET_URL);
+        throw new Error(`cannot reach ${ctx.request.url.href}`);
+      },
+    });
+
+    await failureOf(() => chainOf(answering(200), logging, rewrite)());
+
+    expect(only(sink).attributes["error.message"]).toBe(`cannot reach ${REDACTED_SECRET_URL}`);
+    expectNoSecrets(sink);
+  });
+
+  test.each([
+    ["a string", "failed at https://alice:hunter2@api.test/", "string", "failed at https://alice:hunter2@api.test/"],
+    ["an error with a numeric code", Object.assign(new Error("nope"), { code: 42 }), "Error", "nope"],
+    ["an object without a prototype", Object.create(null), "object", "a value of type object"],
+  ])("describes %s", async (_label, thrown, type, message) => {
+    const { sink, logging } = setup();
+    const fetch: HttpFetch = async () => {
+      throw thrown;
+    };
+
+    await failureOf(() => chainOf(fetch, logging)());
+
+    expect(only(sink).attributes["error.type"]).toBe(type);
+    expect(only(sink).attributes["error.message"]).toBe(message);
+    expect(Object.keys(only(sink).attributes)).not.toContain("error.code");
+  });
+
+  test("logs a caller abort at warn and rethrows its reason", async () => {
+    const { sink, logging } = setup();
+    const controller = new AbortController();
+    const fetch: HttpFetch = async (_input, init) => {
+      controller.abort();
+      throw (init.signal as AbortSignal).reason;
+    };
+
+    const error = await failureOf(() => chainOf(fetch, logging)({ signal: controller.signal }));
+
+    expect(error).toBe(controller.signal.reason);
+    const record = only(sink);
+    expect(record.level).toBe("warn");
+    expect(record.attributes["error.type"]).toBe("AbortError");
+  });
+
+  test("logs at error an abort of a signal a filter further in set, the caller's own still live", async () => {
+    const { sink, logging } = setup();
+    const caller = new AbortController();
+    const inner = filter({
+      name: "deadline",
+      order: Order.TIMEOUT,
+      handle: async (ctx, next) => {
+        const deadline = new AbortController();
+        deadline.abort();
+        ctx.request.signal = deadline.signal;
+        return next(ctx);
+      },
+    });
+    const fetch: HttpFetch = async (_input, init) => {
+      throw (init.signal as AbortSignal).reason;
+    };
+
+    await failureOf(() => chainOf(fetch, logging, inner)({ signal: caller.signal }));
+
+    expect(only(sink).level).toBe("error");
+  });
+
+  test("writes no URL userinfo or secret parameter on success", async () => {
+    const { sink, logging } = setup();
+
+    await chainOf(answering(200), logging)({ url: new URL(SECRET_URL) });
+
+    expect(only(sink).attributes["url.full"]).toBe(REDACTED_SECRET_URL);
+    expectNoSecrets(sink);
+  });
+
+  test("writes no body and no Response, and leaves the response unread", async () => {
+    const { sink, logging } = setup({ headers: true });
+
+    const response = await chainOf(answering(200), logging)();
+
+    expect(response.bodyUsed).toBe(false);
+    expect(await response.text()).toBe("body-secret");
+    for (const value of Object.values(only(sink).attributes)) {
+      expect(value).not.toBeInstanceOf(Response);
+    }
+    expectNoSecrets(sink);
+  });
+});
+
+describe("loggingFilter headers", () => {
+  const sendWithHeaders = (fetch: HttpFetch, logging: Filter) =>
+    chainOf(fetch, logging)({ headers: new Headers({ Authorization: "Bearer abc", "X-Request-Id": "r-1", Accept: "text/plain" }) });
+
+  test("records the redacted request and response headers with headers: true", async () => {
+    const { sink, logging } = setup({ headers: true });
+    const fetch: HttpFetch = async () => {
+      const headers = new Headers({ "Content-Type": "text/plain" });
+      headers.append("Set-Cookie", "session=xyz");
+      headers.append("Set-Cookie", "theme=dark");
+      headers.append("Vary", "Accept");
+      headers.append("Vary", "Origin");
+      return new Response("ok", { headers });
+    };
+
+    await sendWithHeaders(fetch, logging);
+
+    const { attributes } = only(sink);
+    expect(attributes["http.request.headers"]).toEqual({ accept: "text/plain", authorization: "[REDACTED]", "x-request-id": "r-1" });
+    // A browser's Response drops Set-Cookie, a forbidden response header; Node keeps it.
+    const { "set-cookie": cookies, ...rest } = attributes["http.response.headers"] as Record<string, string>;
+    expect(rest).toEqual({ "content-type": "text/plain", vary: "Accept, Origin" });
+    expect(cookies ?? "[REDACTED]").toMatch(/^\[REDACTED\](, \[REDACTED\])*$/);
+    expectNoSecrets(sink);
+  });
+
+  test("records only the request headers when the call throws", async () => {
+    const { sink, logging } = setup({ headers: true });
+    const fetch: HttpFetch = async () => {
+      throw new TypeError("fetch failed");
+    };
+
+    await failureOf(() => sendWithHeaders(fetch, logging));
+
+    expect(only(sink).attributes["http.request.headers"]).toEqual({
+      accept: "text/plain",
+      authorization: "[REDACTED]",
+      "x-request-id": "r-1",
+    });
+    expect(Object.keys(only(sink).attributes)).not.toContain("http.response.headers");
+    expectNoSecrets(sink);
+  });
+
+  test("records no header without headers: true", async () => {
+    const { sink, logging } = setup();
+
+    await sendWithHeaders(answering(200), logging);
+
+    expect(Object.keys(only(sink).attributes).filter((key) => key.includes("headers"))).toEqual([]);
+    expectNoSecrets(sink);
+  });
+});
+
+describe("loggingFilter laziness", () => {
+  /** Attributes counting every read, so a run of the filter's thunk shows. */
+  class CountingAttributes extends Map<string | symbol, unknown> {
+    reads = 0;
+    override get(key: string | symbol): unknown {
+      this.reads++;
+      return super.get(key);
+    }
+  }
+
+  test("runs no attribute thunk when the provider has no sink", async () => {
+    const time = createManualTime(START);
+    const provider = Logging.createProvider((b) => b.ignoreEnvironment().addLevels({ "vipengele.http": "info" }));
+    const logging = loggingFilter({ logger: provider.logger("vipengele.http"), clock: time.clock });
+    const attributes = new CountingAttributes();
+
+    await chainOf(answering(500), logging)({}, attributes);
+    await failureOf(() =>
+      chainOf(async () => {
+        throw new TypeError("fetch failed");
+      }, logging)({}, attributes),
+    );
+
+    expect(attributes.reads).toBe(0);
+  });
+
+  test("runs no attribute thunk below the category's level", async () => {
+    const { sink, logging } = setup({}, { "vipengele.http": "warn" });
+    const attributes = new CountingAttributes();
+
+    await chainOf(answering(200), logging)({}, attributes);
+
+    expect(attributes.reads).toBe(0);
+    expect(sink.records).toEqual([]);
+  });
+});
+
+describe("loggingFilter default logger", () => {
+  afterEach(() => {
+    Logging.reset();
+  });
+
+  test("writes through Logging.logger('vipengele.http') on the default provider", async () => {
+    const sink = createTestSink();
+    Logging.configure((b) => b.addLevels({ "vipengele.http": "info" }).addSink(sink));
+
+    await chainOf(answering(200), loggingFilter())();
+
+    expect(only(sink).category).toBe("vipengele.http");
+    expect(only(sink).attributes["url.full"]).toBe(API_URL);
+  });
+
+  test("is a no-op on an unconfigured default provider", async () => {
+    const response = await chainOf(answering(500), loggingFilter())();
+
+    expect(response.status).toBe(500);
+  });
+});
