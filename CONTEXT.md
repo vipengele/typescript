@@ -347,3 +347,20 @@ _Avoid_: token provider, token manager
 Where the HTTP client keeps the access token it holds between requests. The default belongs to one
 filter; a caller can supply one to share a token or keep it elsewhere.
 _Avoid_: token cache
+
+**Token Coordinator**:
+What lets every tab of one origin share a single OAuth2 access token: one tab refreshes at a time,
+the others adopt the result, and a sign-out reaches all of them. It wraps a Token Source and is
+named by a Coordination Scope.
+_Avoid_: token manager, session
+
+**Coordination Scope**:
+The explicit name under which tabs share one Token Coordinator. Two clients on one origin share a
+token only when they name the same scope; it is never derived from a URL.
+_Avoid_: namespace, channel name
+
+**Token Generation**:
+One number, shared by every tab of a Coordination Scope, that rises each time a new access token
+replaces the last. A request sent with an older generation than the current one failed on a token
+that has since been replaced.
+_Avoid_: token version, epoch
