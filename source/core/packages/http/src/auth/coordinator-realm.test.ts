@@ -1,4 +1,7 @@
+import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { afterEach, describe, expect, test } from "vitest";
+import { isOAuth2SignedOutError } from "../errors/http-errors";
+import { createTokenCoordinator, type TokenCoordinatorChannel, type TokenCoordinatorOptions } from "./coordinator";
 import { peekScopeState, releaseScopeState, resetCoordinatorRealm, scopeState } from "./coordinator-realm";
 
 afterEach(() => {
@@ -83,5 +86,58 @@ describe("scopeState", () => {
     const slot = (globalThis as unknown as Record<symbol, Map<string, unknown>>)[Symbol.for("vipengele.http.token-coordinator.v1")];
 
     expect(slot?.get("api")).toBe(state);
+  });
+});
+
+describe("createTokenCoordinator when the channel factory throws", () => {
+  const START = Date.parse("2040-01-01T00:00:00Z");
+  const time = createManualTime(START);
+  const failure = new Error("channel unavailable");
+  const source = () => ({ getToken: async () => ({ accessToken: "t", expiresAt: START + 3_600_000 + 3_600_000 }) });
+  const quietChannel = (): TokenCoordinatorChannel => ({
+    postMessage() {},
+    close() {},
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  const create = (options: Partial<TokenCoordinatorOptions>) =>
+    createTokenCoordinator({ scope: "api", source: source(), clock: time.clock, scheduler: time.scheduler, locks: null, ...options });
+  const throwing = () => {
+    throw failure;
+  };
+
+  test("leaves no state behind, so the scope accepts another source", () => {
+    expect(() => create({ channel: throwing })).toThrow(failure);
+
+    const other = create({ channel: quietChannel });
+    expect(other.current()).toBeUndefined();
+    other.close();
+  });
+
+  test("leaves the state released when the factory throws once, so a retry with the same source opens afresh", () => {
+    let calls = 0;
+    const channel = () => (++calls === 1 ? throwing() : quietChannel());
+    const first = source();
+
+    expect(() => create({ source: first, channel })).toThrow(failure);
+    const retried = create({ source: first, channel });
+
+    expect(calls).toBe(2);
+    retried.close();
+  });
+
+  test("keeps a signed-out state no handle holds", async () => {
+    const first = source();
+    let calls = 0;
+    const channel = () => (++calls === 2 ? throwing() : quietChannel());
+    const handle = create({ source: first, channel });
+    await handle.signOut();
+    handle.close();
+
+    expect(() => create({ source: first, channel })).toThrow(failure);
+
+    const again = create({ source: first, channel });
+    await expect(again.token({ fetch: async () => new Response("unused") })).rejects.toSatisfy(isOAuth2SignedOutError);
+    again.close();
   });
 });

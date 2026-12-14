@@ -288,6 +288,8 @@ type ScopeCoordinator = Omit<TokenCoordinator, "close"> & {
   attach(): () => void;
   /** Whether a handle is attached. */
   isOpen(): boolean;
+  /** Whether the session has ended and not been resumed. */
+  isSignedOut(): boolean;
 };
 
 function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordinator {
@@ -610,11 +612,12 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
     resumed: resumed.listenable,
     source,
     attach() {
-      attached += 1;
       if (channel === undefined && openChannel !== undefined) {
-        channel = openChannel(name);
-        channel.addEventListener("message", onMessage);
+        const opened = openChannel(name);
+        opened.addEventListener("message", onMessage);
+        channel = opened;
       }
+      attached += 1;
       let detached = false;
       return () => {
         if (detached) {
@@ -636,6 +639,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
       };
     },
     isOpen: () => attached > 0,
+    isSignedOut: () => session.signal.aborted,
   };
   return state;
 }
@@ -732,7 +736,17 @@ export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenC
     releaseScopeState(scope, existing);
   }
   const shared = scopeState(scope, () => createScopeCoordinator(options));
-  const detach = shared.attach();
+  let detach: () => void;
+  try {
+    detach = shared.attach();
+  } catch (error) {
+    // A failed attach leaves no handle on the state, since a state with a handle already holds its channel and
+    // never opens one again. Left in the slot it would block every other source; a signed-out one stays to carry the sign-out.
+    if (!shared.isSignedOut()) {
+      releaseScopeState(scope, shared);
+    }
+    throw error;
+  }
   let closed = false;
   const closedError = (): Promise<never> => Promise.reject(tokenError("the token coordinator is closed"));
   /** The state a sign-out acts on: the scope's current one once this handle is closed, since ending a session fails safe. */
