@@ -114,7 +114,7 @@ export interface TokenCoordinator {
    * Releases this handle, once however often it is called. When every handle for the scope in the
    * realm is closed, the scope's channel closes, and its state is released unless it is signed out, so
    * the next coordinator for the scope starts afresh or finds the sign-out. Once closed, this handle's
-   * `token()` and `refresh()` reject with an `OAuth2TokenError`, its `signOut()` acts on the scope's
+   * `token()` and `refresh()` reject with an `OAuth2TokenError`, its `current()` returns `undefined`, its `signOut()` acts on the scope's
    * current state, and its `resume()` acts only on the state it was created on while the scope still
    * holds that state, so it never ends a sign-out another coordinator's state is in.
    */
@@ -657,7 +657,8 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * resume broadcast then is not heard in this realm. The next coordinator with the same source stays
  * signed out until its own `resume()`, and one with a different source replaces it with a fresh
  * state. An account switch goes through `signOut()`, which ends every tab's session.
- * A closed handle's `token()` and `refresh()` reject with an `OAuth2TokenError` and reach no state;
+ * A closed handle's `token()` and `refresh()` reject with an `OAuth2TokenError` and reach no state, and
+ * its `current()` returns `undefined`, so it never hands out a token a later sign-out ended;
  * its `signOut()` acts on the scope's current state, or on its own when the slot holds none, and a
  * sign-out or a resume with no channel open is broadcast over one opened for it. Its `resume()` acts only on its
  * own state while the slot still holds it, so a closed handle never ends a sign-out of a state a
@@ -737,7 +738,7 @@ export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenC
   /** The state a sign-out acts on: the scope's current one once this handle is closed, since ending a session fails safe. */
   const live = (): ScopeCoordinator => (closed ? ((peekScopeState(scope) as ScopeCoordinator | undefined) ?? shared) : shared);
   return {
-    current: shared.current,
+    current: () => (closed ? undefined : shared.current()),
     token: (request) => (closed ? closedError() : shared.token(request)),
     refresh: (request, rejectedGeneration) => (closed ? closedError() : shared.refresh(request, rejectedGeneration)),
     signOut: () => live().signOut(),

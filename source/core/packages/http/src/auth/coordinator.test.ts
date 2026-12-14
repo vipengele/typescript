@@ -1382,8 +1382,27 @@ describe("createTokenCoordinator handles", () => {
     await settle();
 
     expect(tabs.bus.openChannels()).toBe(1);
-    expect(b.coordinator.current()).toEqual({ token: { accessToken: "a1" }, generation: 1 });
+    expect(b.coordinator.current()).toBeUndefined();
     expect(isOAuth2TokenError(await failureOf(() => b.coordinator.token(request())))).toBe(true);
+  });
+
+  test("a closed handle's current() returns undefined though it held a token", async () => {
+    const time = createManualTime(START);
+    const options = {
+      scope: "api",
+      source: scriptedSource({ accessToken: "held" }),
+      clock: time.clock,
+      scheduler: time.scheduler,
+      locks: null,
+      channel: null,
+    };
+    const handle = createTokenCoordinator(options);
+    await handle.token(request());
+    expect(handle.current()).toEqual({ token: { accessToken: "held" }, generation: 1 });
+
+    handle.close();
+
+    expect(handle.current()).toBeUndefined();
   });
 
   test("coordinators for one scope and one source in a realm share its state and the first one's options, and its channel and state until the last closes", async () => {
@@ -1449,7 +1468,7 @@ describe("createTokenCoordinator handles", () => {
     expect(await two.token(request())).toEqual({ token: { accessToken: "new-token" }, generation: 1 });
     expect(reasons(fresh)).toEqual(["initial"]);
     expect(old.requests).toHaveLength(1);
-    expect(one.current()).toEqual({ token: { accessToken: "old-token" }, generation: 1 });
+    expect(one.current()).toBeUndefined();
     expect(() => createTokenCoordinator({ ...options, source: old })).toThrowError(/open coordinator/);
     two.close();
   });

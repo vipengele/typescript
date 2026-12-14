@@ -126,7 +126,7 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ 
   same source stays signed out until its own `resume()`; one with a different source starts on a
   fresh state. An account switch
   goes through `signOut()`, which ends every tab's session. A closed coordinator's `token()` and
-  `refresh()` reject with an `OAuth2TokenError`; its `signOut()` ends whichever session the scope
+  `refresh()` reject with an `OAuth2TokenError` and its `current()` returns `undefined`; its `signOut()` ends whichever session the scope
   holds, and a sign-out or a resume with no channel open is broadcast over one opened for it, while its
   `resume()` restarts only the state it was created on, and only while the scope still holds it. The
   channel reaches every tab of the origin, so a scope names one issuer's session and must be unique
@@ -151,7 +151,7 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ 
   identity on `resumed` before sending requests. `close()`
   releases the handle; the channel closes once every handle for the scope is closed, since an open
   channel keeps a Node process alive; a closed handle's `token()` and `refresh()` reject with an
-  `OAuth2TokenError`.
+  `OAuth2TokenError` and its `current()` returns `undefined`.
 - Web Locks and `BroadcastChannel` are detected on `globalThis` (`detectCapability("webLocks")`,
   `detectCapability("broadcastChannel")`), and `locks` and `channel` options replace them. Where the
   runtime lacks either, or an option is `null`, the coordinator falls back to a single refresh at a
