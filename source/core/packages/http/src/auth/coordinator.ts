@@ -259,6 +259,8 @@ function platformChannel(): ((name: string) => TokenCoordinatorChannel) | undefi
  * channel all belong here; a coordinator is only a handle that keeps the channel open.
  */
 type ScopeCoordinator = Omit<TokenCoordinator, "close"> & {
+  /** The source the scope's first coordinator was created with; every later one must pass the same object. */
+  readonly source: OAuth2TokenSource;
   /** Registers a handle and opens the channel if none is open; the returned close is idempotent, and the last one closes the channel. */
   attach(): () => void;
 };
@@ -534,6 +536,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
       }
     },
     signedOut: signedOut.listenable,
+    source,
     attach() {
       attached += 1;
       if (channel === undefined && openChannel !== undefined) {
@@ -563,8 +566,11 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * **One state per scope per realm.** The token, its generation, the refresh in flight, the
  * signed-out state, the tab id, the lock and the channel of a scope live behind a `globalThis` slot,
  * so every coordinator created for the scope in a realm, from any copy of the package, shares them.
- * The first call for a scope fixes its options; a later call's options are checked and otherwise
- * ignored. Each coordinator is a handle: the channel stays open until every handle is closed.
+ * The first call for a scope fixes its options; a later call must pass the same `source` object, and
+ * its other options are checked and otherwise ignored. Each coordinator is a handle: the channel stays
+ * open until every handle is closed. A scope names one issuer's session across the whole origin, since
+ * its channel reaches every tab of the origin, so it must be unique per issuer there; a coordinator
+ * holds one session for its realm, never per-user state in a server realm many users share.
  *
  * **Generation.** Every installed token takes `max(own, highest seen) + 1`, and a sign-out moves the
  * generation on as well, so a request records the generation it was sent with and a 401 on an older
@@ -611,12 +617,19 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  *
  * @throws HttpConfigError when `scope` is not a non-empty string, `source` has no `getToken` method,
  *   `refreshSkewMs` is negative or not finite, `refreshTimeoutMs` is not a finite number above zero,
- *   `askTimeoutMs` is negative or not finite, `fetch` or `channel` is not a function, or `locks` has
- *   no `request` method.
+ *   `askTimeoutMs` is negative or not finite, `fetch` or `channel` is not a function, `locks` has
+ *   no `request` method, or `scope` already has a coordinator in this realm created with a different
+ *   `source` object.
  */
 export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenCoordinator {
   validateCoordinatorOptions(options);
   const shared = scopeState(options.scope, () => createScopeCoordinator(options));
+  // A scope shared with another source would hand that source's token to this caller's requests.
+  if (shared.source !== options.source) {
+    throw new HttpConfigError(
+      `createTokenCoordinator: scope "${options.scope}" already has a coordinator in this realm with a different source`,
+    );
+  }
   return {
     current: shared.current,
     token: shared.token,

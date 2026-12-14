@@ -114,7 +114,12 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ 
   without a refresh token that rotates has no need of one.
 - `scope` is required and names the Web Lock and the `BroadcastChannel` the tabs share. It is never
   derived from a URL: two clients share a token only when they name the same scope. Every
-  coordinator for a scope in one page shares one state, whichever copy of the package created it.
+  coordinator for a scope in one page shares one state, whichever copy of the package created it,
+  and must be created with the same `source` object: a second coordinator for the scope with a
+  different source throws an `HttpConfigError` instead of handing it the first source's token. The
+  channel reaches every tab of the origin, so a scope names one issuer's session and must be unique
+  per issuer across the origin. A coordinator is one session per realm, never per-user state in a
+  server realm that many users share.
 - Every token carries a generation, one number shared by every tab of the scope. A request records
   the generation it was sent with; a 401 to a token another tab has already replaced replays once
   with the current token and does not refresh, and a 401 to the current one refreshes and replays

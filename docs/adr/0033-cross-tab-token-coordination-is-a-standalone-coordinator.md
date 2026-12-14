@@ -27,7 +27,18 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
 2. **A required, explicit `scope` names the Web Lock and the `BroadcastChannel`.** It is never
    derived from a URL, so two clients on one origin share a token only when they say so. State for a
    scope lives behind a `globalThis` slot keyed by `Symbol.for`, so every copy of the package in a
-   page shares one coordinator per scope.
+   page shares one coordinator per scope. That state holds the first coordinator's `source`, and a
+   later coordinator for the scope must pass the same `source` object or creation throws an
+   `HttpConfigError` naming the scope and no token, before any handle registers. A scope keyed by
+   name alone would otherwise hand one source's token to another source's requests: a per-user
+   source in a server-rendering realm, or two micro-frontends with different issuers in one page.
+   Because the `BroadcastChannel` is origin-wide, a scope names one issuer's session and is unique
+   per issuer across the origin; a coordinator is one session per realm, not per-user state in a
+   server realm many users share.
+
+   *Rejected: keying the realm state by scope and source.* Two sources under one scope name would
+   still share its lock and channel across tabs, so a mismatch is a configuration error to surface,
+   not a second state to create silently.
 
 3. **A generation is one monotonic number shared by every tab of a scope, and every token carries
    it.** A refresh sets it to `max(own, highest seen) + 1` and broadcasts it with the token. A tab

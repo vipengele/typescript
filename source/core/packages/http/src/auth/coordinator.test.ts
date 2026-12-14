@@ -1326,18 +1326,17 @@ describe("createTokenCoordinator handles", () => {
     expect((await b.coordinator.token(request())).token.accessToken).toBe("a1");
   });
 
-  test("coordinators for one scope in a realm share its state and the first one's options, and its channel until the last closes", async () => {
+  test("coordinators for one scope and one source in a realm share its state and the first one's options, and its channel until the last closes", async () => {
     const time = createManualTime(START);
     const bus = createBus();
-    const first = scriptedSource({ accessToken: "first" });
-    const second = scriptedSource({ accessToken: "second" });
-    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: bus.open, askTimeoutMs: 0 };
-    const one = createTokenCoordinator({ ...options, source: first });
-    const two = createTokenCoordinator({ ...options, source: second });
+    const source = scriptedSource({ accessToken: "first" });
+    const options = { scope: "api", source, clock: time.clock, scheduler: time.scheduler, locks: null, channel: bus.open, askTimeoutMs: 0 };
+    const one = createTokenCoordinator(options);
+    const two = createTokenCoordinator({ ...options, channel: null });
 
     expect(await two.token(request())).toEqual({ token: { accessToken: "first" }, generation: 1 });
     expect(one.current()).toEqual(two.current());
-    expect(second.requests).toHaveLength(0);
+    expect(source.requests).toHaveLength(1);
     expect(bus.openChannels()).toBe(1);
 
     one.close();
@@ -1345,9 +1344,44 @@ describe("createTokenCoordinator handles", () => {
     expect(bus.openChannels()).toBe(1);
     two.close();
     expect(bus.openChannels()).toBe(0);
-    const three = createTokenCoordinator({ ...options, source: second });
+    const three = createTokenCoordinator(options);
     expect(bus.openChannels()).toBe(1);
     expect(three.current()).toEqual({ token: { accessToken: "first" }, generation: 1 });
     three.close();
+  });
+
+  test("rejects a second coordinator for a scope with a different source, naming the scope but no token, and registers no handle", async () => {
+    const time = createManualTime(START);
+    const bus = createBus();
+    const first = scriptedSource({ accessToken: "first-secret" });
+    const second = scriptedSource({ accessToken: "second-secret" });
+    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: bus.open, askTimeoutMs: 0 };
+    const one = createTokenCoordinator({ ...options, source: first });
+    await one.token(request());
+
+    let error: unknown;
+    try {
+      createTokenCoordinator({ ...options, source: second });
+    } catch (thrown) {
+      error = thrown;
+    }
+
+    expect(isHttpConfigError(error)).toBe(true);
+    expect((error as Error).message).toContain('"api"');
+    expect((error as Error).message).not.toContain("secret");
+    expect(second.requests).toHaveLength(0);
+    one.close();
+    expect(bus.openChannels()).toBe(0);
+  });
+
+  test("a scope whose first coordinator failed validation keeps nothing, so the next one brings its own source", async () => {
+    const rejectedSource = scriptedSource({ accessToken: "rejected" });
+    const source = scriptedSource({ accessToken: "accepted" });
+    expect(() => createTokenCoordinator({ scope: "api", source: rejectedSource, refreshTimeoutMs: 0 })).toThrowError(/refreshTimeoutMs/);
+
+    const { coordinator } = setup(source);
+
+    expect((await coordinator.token(request())).token.accessToken).toBe("accepted");
+    expect(rejectedSource.requests).toHaveLength(0);
   });
 });
