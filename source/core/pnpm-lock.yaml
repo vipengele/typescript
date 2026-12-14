@@ -207,6 +207,10 @@ importers:
       '@vipengele/ts-core-resilience':
         specifier: workspace:*
         version: link:../resilience
+    devDependencies:
+      '@vipengele/ts-core-observability':
+        specifier: workspace:*
+        version: link:../observability
 
   packages/observability:
     dependencies:
