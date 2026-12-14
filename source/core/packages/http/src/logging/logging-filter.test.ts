@@ -326,6 +326,37 @@ describe("loggingFilter", () => {
     expectNoSecrets(sink);
   });
 
+  test("redacts a password holding an unencoded separator", async () => {
+    const { sink, logging } = setup();
+    const fetch: HttpFetch = async () => {
+      throw new Error("at https://alice:hunter2://x@b.test/");
+    };
+
+    await failureOf(() => chainOf(fetch, logging)());
+
+    expect(only(sink).attributes["error.message"]).toBe("at https://[REDACTED]:[REDACTED]@b.test/");
+    expectNoSecrets(sink);
+  });
+
+  test.each([
+    ["a parameter after a URL in the query", "redirected to https://a.test/cb?next=https://b.test/&token=s3cr3t", ["s3cr3t"]],
+    ["a parameter after a separator in a query value", "https://a.test/?a=://&token=s3cr3t", ["s3cr3t"]],
+    ["a parameter after a list of URLs in the query", "https://a.test/?uris=https://x,https://y&token=s3cr3t", ["s3cr3t"]],
+    ["a separator after a comma in the password", "at https://alice:p,w://x@b.test/", ["alice", "p,w"]],
+  ])("keeps the secrets out of a message with %s", async (_label, thrown, secrets) => {
+    const { sink, logging } = setup();
+    const fetch: HttpFetch = async () => {
+      throw new Error(thrown);
+    };
+
+    await failureOf(() => chainOf(fetch, logging)());
+
+    const message = String(only(sink).attributes["error.message"]);
+    for (const secret of secrets) {
+      expect(message).not.toContain(secret);
+    }
+  });
+
   test.each([
     ["a long run of dots inside a URL", `https://a.test/${".".repeat(200_000)}x`],
     ["a long run of letters with no separator", "A".repeat(200_000)],

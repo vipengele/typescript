@@ -28,11 +28,12 @@ const SENTENCE_PUNCTUATION = ".,;:!";
 
 /**
  * `message` with every URL-shaped run — a scheme starting with a letter, `://`, then everything up to
- * whitespace, `"`, `<`, `>` or the scheme of the next `scheme://` — passed through `redactUrl`. Trailing sentence punctuation, a `)` with
- * no `(` to close and a `'` with no `'` to pair stay outside the URL. One linear scan: every character
- * is walked a bounded number of times, so a long message cannot stall the caller.
+ * whitespace, `"`, `<` or `>`, or, when `cutAtNextScheme` is set, up to the scheme of the next
+ * `scheme://` — passed through `redactUrl`. Trailing sentence punctuation, a `)` with no `(` to close
+ * and a `'` with no `'` to pair stay outside the URL. One linear scan: every character is walked a
+ * bounded number of times, so a long message cannot stall the caller.
  */
-function redactUrlsInText(message: string): string {
+function redactUrlRuns(message: string, cutAtNextScheme: boolean): string {
   const pieces: string[] = [];
   let copied = 0;
   let scanned = 0;
@@ -48,8 +49,7 @@ function redactUrlsInText(message: string): string {
       scanned = separator + 3;
       continue;
     }
-    // An unencoded `://` inside a password ends the URL there, before its `@`, so that userinfo is left as text.
-    const next = message.indexOf("://", separator + 3);
+    const next = cutAtNextScheme ? message.indexOf("://", separator + 3) : -1;
     const limit = next === -1 ? message.length : next;
     let end = separator + 3;
     let opens = 0;
@@ -61,7 +61,7 @@ function redactUrlsInText(message: string): string {
       closes += character === ")" ? 1 : 0;
       quotes += character === "'" ? 1 : 0;
     }
-    if (end === next) {
+    if (next !== -1 && end === next) {
       while (end > separator + 3 && SCHEME_CHARACTER.test(message.charAt(end - 1))) {
         end--;
       }
@@ -84,6 +84,18 @@ function redactUrlsInText(message: string): string {
   }
   pieces.push(message.slice(copied));
   return pieces.join("");
+}
+
+/**
+ * `message` with every URL in it passed through `redactUrl`, read two ways: each run whole, which
+ * catches a query parameter after a nested URL and a `://` inside a query value or a password, then
+ * each run cut at the next `scheme://`, which catches the userinfo of a nested or glued URL. A secret
+ * either reading finds is replaced; `[REDACTED]` holds no `://`, so the second reading finds no URL the
+ * first one made. A nested URL in a query value whose own password holds an unencoded `://` can still
+ * leak, and text glued before a URL with no path can be redacted with it.
+ */
+function redactUrlsInText(message: string): string {
+  return redactUrlRuns(redactUrlRuns(message, false), true);
 }
 
 /** A redacted `Headers` as a record of lower-cased name to value, repeated names joined as `Headers.get` joins them. */
