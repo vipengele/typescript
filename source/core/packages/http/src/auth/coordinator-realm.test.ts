@@ -1,8 +1,9 @@
 import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { afterEach, describe, expect, test } from "vitest";
-import { isOAuth2SignedOutError } from "../errors/http-errors";
+import { isOAuth2SignedOutError, isOAuth2TokenError, isOAuth2TokenRefusedError, OAuth2TokenRefusedError } from "../errors/http-errors";
 import { createTokenCoordinator, type TokenCoordinatorChannel, type TokenCoordinatorOptions } from "./coordinator";
 import { peekScopeState, releaseScopeState, resetCoordinatorRealm, scopeState } from "./coordinator-realm";
+import type { OAuth2Token, OAuth2TokenSource } from "./token";
 
 afterEach(() => {
   resetCoordinatorRealm();
@@ -139,5 +140,113 @@ describe("createTokenCoordinator when the channel factory throws", () => {
     const again = create({ source: first, channel });
     await expect(again.token({ fetch: async () => new Response("unused") })).rejects.toSatisfy(isOAuth2SignedOutError);
     again.close();
+  });
+});
+
+describe("createTokenCoordinator with a refresh in flight on a released state", () => {
+  const START = Date.parse("2040-01-01T00:00:00Z");
+  const HOUR = 3_600_000;
+  type Listener = (event: { readonly data: unknown }) => void;
+
+  /** Every channel of the realm on one name: a post reaches every other open channel of its name at once, one-shot channels included. */
+  function createRealmChannels() {
+    const channels = new Set<{ readonly name: string; readonly listeners: Set<Listener> }>();
+    const sent: Array<Record<string, unknown>> = [];
+    const open = (name: string): TokenCoordinatorChannel => {
+      const channel = { name, listeners: new Set<Listener>() };
+      channels.add(channel);
+      return {
+        postMessage(message) {
+          sent.push(structuredClone(message) as Record<string, unknown>);
+          for (const other of [...channels]) {
+            if (other !== channel && other.name === name) {
+              for (const listener of [...other.listeners]) {
+                listener({ data: structuredClone(message) });
+              }
+            }
+          }
+        },
+        addEventListener: (_type, listener) => channel.listeners.add(listener),
+        removeEventListener: (_type, listener) => channel.listeners.delete(listener),
+        close: () => channels.delete(channel),
+      };
+    };
+    return { open, of: (type: string) => sent.filter((m) => m.type === type) };
+  }
+
+  /** A source whose first call waits for `answer`; every later call is refused. */
+  function heldSource() {
+    let answer!: { resolve(token: OAuth2Token): void; reject(error: unknown): void };
+    let calls = 0;
+    const source: OAuth2TokenSource = {
+      getToken() {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise<OAuth2Token>((resolve, reject) => {
+            answer = { resolve, reject };
+          });
+        }
+        return Promise.reject(
+          new OAuth2TokenRefusedError({ tokenUrl: "https://auth.test/oauth/token", status: 400, error: "invalid_grant" }),
+        );
+      },
+    };
+    return { source, answer: () => answer, calls: () => calls };
+  }
+
+  const request = { fetch: async () => new Response("unused") };
+
+  async function orphan() {
+    const time = createManualTime(START);
+    const realm = createRealmChannels();
+    const create = (source: OAuth2TokenSource) =>
+      createTokenCoordinator({
+        scope: "api",
+        source,
+        clock: time.clock,
+        scheduler: time.scheduler,
+        locks: null,
+        askTimeoutMs: 0,
+        channel: realm.open,
+      });
+    const held = heldSource();
+    const one = create(held.source);
+    const pending = one.token(request);
+    pending.catch(() => {});
+    for (let hops = 0; hops < 50 && held.calls() === 0; hops++) {
+      await Promise.resolve();
+    }
+    expect(held.calls()).toBe(1);
+    one.close();
+    const two = create({ getToken: async () => ({ accessToken: "two", expiresAt: START + HOUR }) });
+    const signedOut: unknown[] = [];
+    two.signedOut.on((event) => signedOut.push(event));
+    await expect(two.token(request)).resolves.toEqual({ token: { accessToken: "two", expiresAt: START + HOUR }, generation: 1 });
+    return { realm, held, pending, two, signedOut };
+  }
+
+  test("refused twice, signs nothing out, so a replacement state stays signed in", async () => {
+    const { realm, held, pending, two, signedOut } = await orphan();
+
+    held.answer().reject(new OAuth2TokenRefusedError({ tokenUrl: "https://auth.test/oauth/token", status: 400, error: "invalid_grant" }));
+
+    await expect(pending).rejects.toSatisfy(isOAuth2TokenRefusedError);
+    expect(held.calls()).toBe(2);
+    expect(realm.of("signed-out")).toEqual([]);
+    expect(signedOut).toEqual([]);
+    await expect(two.token(request)).resolves.toMatchObject({ token: { accessToken: "two" }, generation: 1 });
+    two.close();
+  });
+
+  test("answered, installs and broadcasts nothing", async () => {
+    const { realm, held, pending, two } = await orphan();
+
+    held.answer().resolve({ accessToken: "orphan", expiresAt: START + HOUR });
+
+    await expect(pending).rejects.toSatisfy(isOAuth2TokenError);
+    await expect(pending).rejects.toThrow("the token coordinator is closed");
+    expect(realm.of("token").map((m) => (m.token as OAuth2Token).accessToken)).toEqual(["two"]);
+    expect(two.current()).toMatchObject({ token: { accessToken: "two" }, generation: 1 });
+    two.close();
   });
 });

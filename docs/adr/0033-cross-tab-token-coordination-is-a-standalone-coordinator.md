@@ -43,7 +43,10 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
    stays signed out until its own `resume()` instead of signing back in, and one with a different source releases it and starts on a fresh state. A
    closed handle's `token()` and `refresh()` reject with an `OAuth2TokenError` and never reach a
    state, and its `current()` returns `undefined`, so a stale handle never hands out a token a later
-   sign-out ended, and a refresh never runs on a released state beside its replacement. Its `signOut()` acts
+   sign-out ended, and no refresh starts on a released state. A refresh already running when its
+   state is released finishes its call to the source but installs no token and, refused twice, signs
+   nothing out: its waiters get the refusal or the closed error, and no broadcast of its reaches the
+   state that replaces it, which shares its channel name in the realm. Its `signOut()` acts
    on the scope's current state, or on its own when the slot holds none: a sign-out is the caller's
    intent for the scope and fails safe, so it reaches the live session and every sibling tab, over a
    channel opened for the message when none is open, and the signed-out state goes back into the

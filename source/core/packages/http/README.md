@@ -126,7 +126,9 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ 
   same source stays signed out until its own `resume()`; one with a different source starts on a
   fresh state. An account switch
   goes through `signOut()`, which ends every tab's session. A closed coordinator's `token()` and
-  `refresh()` reject with an `OAuth2TokenError` and its `current()` returns `undefined`; its `signOut()` ends whichever session the scope
+  `refresh()` reject with an `OAuth2TokenError` and its `current()` returns `undefined`; a refresh
+  already running when the last coordinator closes installs no token and signs no tab out, so it
+  never reaches the coordinator that replaces it; its `signOut()` ends whichever session the scope
   holds, and a sign-out or a resume with no channel open is broadcast over one opened for it, while its
   `resume()` restarts only the state it was created on, and only while the scope still holds it. The
   channel reaches every tab of the origin, so a scope names one issuer's session and must be unique

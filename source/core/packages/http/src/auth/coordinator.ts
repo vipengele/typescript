@@ -323,6 +323,12 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
   let session = new AbortController();
   let channel: TokenCoordinatorChannel | undefined;
   let attached = 0;
+  /**
+   * Set once the last handle detaches and the state leaves the realm's slot. A refresh still running on
+   * it then installs nothing and signs nothing out, since a sign-out broadcast reaches a replacement
+   * state of the scope in this realm too.
+   */
+  let released = false;
   /** Ends the wait for answers early, once a sibling's token was adopted. */
   let wakeAsk: (() => void) | undefined;
 
@@ -537,7 +543,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
         try {
           token = await attempt();
         } catch (retried) {
-          if (isOAuth2TokenRefusedError(retried) && !own.aborted) {
+          if (isOAuth2TokenRefusedError(retried) && !own.aborted && !released) {
             signedOut.emit({ reason: "refused", generation: signOutEverywhere("refused") });
           }
           throw retried;
@@ -545,6 +551,9 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
       }
       if (own.aborted) {
         throw own.reason;
+      }
+      if (released) {
+        throw tokenError("the token coordinator is closed");
       }
       assertBearer(token);
       return install(token);
@@ -618,6 +627,8 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
         channel = opened;
       }
       attached += 1;
+      // A signed-out state a closed handle put back in the slot is attached to again.
+      released = false;
       let detached = false;
       return () => {
         if (detached) {
@@ -634,6 +645,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
           channel = undefined;
         }
         if (!session.signal.aborted) {
+          released = true;
           releaseScopeState(scope, state);
         }
       };
@@ -662,7 +674,9 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * signed out until its own `resume()`, and one with a different source replaces it with a fresh
  * state. An account switch goes through `signOut()`, which ends every tab's session.
  * A closed handle's `token()` and `refresh()` reject with an `OAuth2TokenError` and reach no state, and
- * its `current()` returns `undefined`, so it never hands out a token a later sign-out ended;
+ * its `current()` returns `undefined`, so it never hands out a token a later sign-out ended. A refresh
+ * already running when the state is released installs no token and, refused twice, signs nothing out,
+ * rejecting its waiters with the refusal or an `OAuth2TokenError`, so it never reaches a replacement state;
  * its `signOut()` acts on the scope's current state, or on its own when the slot holds none, and a
  * sign-out or a resume with no channel open is broadcast over one opened for it. Its `resume()` acts only on its
  * own state while the slot still holds it, so a closed handle never ends a sign-out of a state a
