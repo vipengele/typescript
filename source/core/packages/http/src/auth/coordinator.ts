@@ -274,8 +274,14 @@ function platformChannel(): ((name: string) => TokenCoordinatorChannel) | undefi
  * channel all belong here; a coordinator is only a handle that keeps the channel open.
  */
 type ScopeCoordinator = Omit<TokenCoordinator, "close"> & {
-  /** The source the scope's first coordinator was created with; every later one must pass the same object. */
-  readonly source: OAuth2TokenSource;
+  /** The source the scope is bound to; a coordinator created while a handle is attached must pass the same object. */
+  source(): OAuth2TokenSource;
+  /**
+   * Binds the scope to `next` when no handle is attached, dropping everything the old source left:
+   * the token, its rejection, the refresh and the ask in flight, and the signed-out state. Returns
+   * false, changing nothing, while a handle is attached.
+   */
+  rebind(next: OAuth2TokenSource): boolean;
   /** Registers a handle and opens the channel if none is open; the returned close is idempotent, and the last one closes the channel. */
   attach(): () => void;
 };
@@ -283,7 +289,6 @@ type ScopeCoordinator = Omit<TokenCoordinator, "close"> & {
 function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordinator {
   const {
     scope,
-    source,
     clock = systemClock,
     scheduler = systemScheduler,
     refreshSkewMs = DEFAULT_REFRESH_SKEW_MS,
@@ -298,6 +303,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
   const signedOut = createEmitter<SignedOutEvent>();
   const resumed = createEmitter<ResumedEvent>();
 
+  let source = options.source;
   let held: Held | undefined;
   let generation = 0;
   /** The generation of the sign-out that ended the session; a resume below it is ignored. */
@@ -427,14 +433,18 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
   /** Asks the siblings for a token and waits `askTimeoutMs` for their answers, or until one adopted. */
   async function ask(): Promise<void> {
     const woken = new AbortController();
-    wakeAsk = () => woken.abort();
+    const wake = (): void => woken.abort();
+    wakeAsk = wake;
     post({ type: "ask", tab });
     try {
       await scheduler.sleep(askTimeoutMs, woken.signal);
     } catch {
-      // Woken by an adopted token; the caller reads it.
+      // Woken by an adopted token or a rebind; the caller reads the token or its aborted session.
     } finally {
-      wakeAsk = undefined;
+      // A rebind lets a new ask start before this one settles; its wake stays in place.
+      if (wakeAsk === wake) {
+        wakeAsk = undefined;
+      }
     }
   }
 
@@ -563,7 +573,25 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
     },
     signedOut: signedOut.listenable,
     resumed: resumed.listenable,
-    source,
+    source: () => source,
+    rebind(next) {
+      if (attached > 0) {
+        return false;
+      }
+      source = next;
+      held = undefined;
+      rejected = undefined;
+      inFlight = undefined;
+      // A sibling's copy of the old source's token sits at the current generation or below, so it is
+      // never adopted; only a token installed after the rebind is.
+      generation = Math.max(generation, highestSeen) + 1;
+      highestSeen = generation;
+      // A refresh or ask the old source started finds its session aborted and installs nothing.
+      session.abort(tokenError("the coordination scope was bound to another source"));
+      session = new AbortController();
+      wakeAsk?.();
+      return true;
+    },
     attach() {
       attached += 1;
       if (channel === undefined && openChannel !== undefined) {
@@ -593,9 +621,13 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * **One state per scope per realm.** The token, its generation, the refresh in flight, the
  * signed-out state, the tab id, the lock and the channel of a scope live behind a `globalThis` slot,
  * so every coordinator created for the scope in a realm, from any copy of the package, shares them.
- * The first call for a scope fixes its options; a later call must pass the same `source` object, and
- * its other options are checked and otherwise ignored. Each coordinator is a handle: the channel stays
- * open until every handle is closed. A scope names one issuer's session across the whole origin, since
+ * The first call for a scope fixes its options other than `source`; a later call's other options are
+ * checked and otherwise ignored. While a coordinator for the scope is open, a later call must pass the
+ * same `source` object. Once every coordinator for the scope is closed, a call with another source
+ * rebinds the scope to it: the held token, the refresh and ask in flight and the signed-out state are
+ * dropped, waiters of the old source reject with an `OAuth2TokenError`, and the generation moves on,
+ * so no token of the old source reaches the new one's requests. Each coordinator is a handle: the
+ * channel stays open until every handle is closed. A scope names one issuer's session across the whole origin, since
  * its channel reaches every tab of the origin, so it must be unique per issuer there; a coordinator
  * holds one session for its realm, never per-user state in a server realm many users share.
  *
@@ -647,16 +679,16 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * @throws HttpConfigError when `scope` is not a non-empty string, `source` has no `getToken` method,
  *   `refreshSkewMs` is negative or not finite, `refreshTimeoutMs` is not a finite number above zero,
  *   `askTimeoutMs` is negative or not finite, `fetch` or `channel` is not a function, `locks` has
- *   no `request` method, or `scope` already has a coordinator in this realm created with a different
- *   `source` object.
+ *   no `request` method, or `source` is a different object from the scope's while another coordinator
+ *   for the scope is open in this realm.
  */
 export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenCoordinator {
   validateCoordinatorOptions(options);
   const shared = scopeState(options.scope, () => createScopeCoordinator(options));
   // A scope shared with another source would hand that source's token to this caller's requests.
-  if (shared.source !== options.source) {
+  if (shared.source() !== options.source && !shared.rebind(options.source)) {
     throw new HttpConfigError(
-      `createTokenCoordinator: scope "${options.scope}" already has a coordinator in this realm with a different source`,
+      `createTokenCoordinator: scope "${options.scope}" already has an open coordinator in this realm with a different source`,
     );
   }
   return {

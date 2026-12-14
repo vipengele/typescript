@@ -27,11 +27,17 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
 2. **A required, explicit `scope` names the Web Lock and the `BroadcastChannel`.** It is never
    derived from a URL, so two clients on one origin share a token only when they say so. State for a
    scope lives behind a `globalThis` slot keyed by `Symbol.for`, so every copy of the package in a
-   page shares one coordinator per scope. That state holds the first coordinator's `source`, and a
-   later coordinator for the scope must pass the same `source` object or creation throws an
+   page shares one coordinator per scope. That state is bound to one `source`. While a coordinator
+   for the scope is open, a later one must pass the same `source` object or creation throws an
    `HttpConfigError` naming the scope and no token, before any handle registers. A scope keyed by
    name alone would otherwise hand one source's token to another source's requests: a per-user
    source in a server-rendering realm, or two micro-frontends with different issuers in one page.
+   Once every coordinator for the scope is closed, a coordinator created with another source
+   rebinds the state to it: the held token, its rejection, the refresh and ask in flight and the
+   signed-out state are dropped, a refresh the old source started installs nothing, and the
+   generation moves on so a sibling's copy of the old token is never adopted. A source rebuilt by a
+   hot reload, a component mounting again or a re-login then works without a page reload, and the
+   state stays one per scope.
    Because the `BroadcastChannel` is origin-wide, a scope names one issuer's session and is unique
    per issuer across the origin; a coordinator is one session per realm, not per-user state in a
    server realm many users share.

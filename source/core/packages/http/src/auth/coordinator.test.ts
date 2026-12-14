@@ -1398,6 +1398,110 @@ describe("createTokenCoordinator handles", () => {
     expect(bus.openChannels()).toBe(0);
   });
 
+  test("a coordinator with a new source, created once every handle for the scope is closed, rebinds the scope and never sees the old source's token", async () => {
+    const time = createManualTime(START);
+    const old = scriptedSource({ accessToken: "old-token" });
+    const fresh = scriptedSource({ accessToken: "new-token" });
+    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: null };
+    const one = createTokenCoordinator({ ...options, source: old });
+    expect(await one.token(request())).toEqual({ token: { accessToken: "old-token" }, generation: 1 });
+    one.close();
+
+    const two = createTokenCoordinator({ ...options, source: fresh });
+
+    expect(two.current()).toBeUndefined();
+    expect(await two.token(request())).toEqual({ token: { accessToken: "new-token" }, generation: 3 });
+    expect(reasons(fresh)).toEqual(["initial"]);
+    expect(old.requests).toHaveLength(1);
+    expect(() => createTokenCoordinator({ ...options, source: old })).toThrowError(/open coordinator/);
+    two.close();
+  });
+
+  test("a rebind leaves the signed-out state, and signOut calls the new source", async () => {
+    const time = createManualTime(START);
+    const oldSignOut = vi.fn(async () => {});
+    const newSignOut = vi.fn(async () => {});
+    const old = Object.assign(scriptedSource({ accessToken: "old-token" }), { signOut: oldSignOut });
+    const fresh = Object.assign(scriptedSource({ accessToken: "new-token" }), { signOut: newSignOut });
+    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: null };
+    const one = createTokenCoordinator({ ...options, source: old });
+    await one.token(request());
+    await one.signOut();
+    one.close();
+
+    const two = createTokenCoordinator({ ...options, source: fresh });
+
+    expect((await two.token(request())).token.accessToken).toBe("new-token");
+    await two.signOut();
+    expect(oldSignOut).toHaveBeenCalledTimes(1);
+    expect(newSignOut).toHaveBeenCalledTimes(1);
+    two.close();
+  });
+
+  test("a refresh the old source started before the rebind installs nothing and rejects its waiter", async () => {
+    const time = createManualTime(START);
+    const gate = deferred<OAuth2Token>();
+    const old = scriptedSource(() => gate.promise);
+    const fresh = scriptedSource({ accessToken: "new-token" });
+    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: null };
+    const one = createTokenCoordinator({ ...options, source: old });
+    const stranded = failureOf(() => one.token(request()));
+    one.close();
+
+    const two = createTokenCoordinator({ ...options, source: fresh });
+    const granted = await two.token(request());
+    gate.resolve({ accessToken: "old-token" });
+
+    expect(isOAuth2TokenError(await stranded)).toBe(true);
+    expect(granted.token.accessToken).toBe("new-token");
+    expect(two.current()).toEqual(granted);
+    expect(await two.token(request())).toEqual(granted);
+    expect(fresh.requests).toHaveLength(1);
+    two.close();
+  });
+
+  test("an ask the old source started before the rebind ends, and the new source's ask still wakes on a sibling's token", async () => {
+    const time = createManualTime(START);
+    const bus = createBus();
+    const old = scriptedSource({ accessToken: "old-token" });
+    const fresh = scriptedSource({ accessToken: "new-token" });
+    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: bus.open };
+    const one = createTokenCoordinator({ ...options, source: old });
+    const stranded = failureOf(() => one.token(request()));
+    one.close();
+
+    const two = createTokenCoordinator({ ...options, source: fresh });
+    const asked = two.token(request());
+    expect(isOAuth2TokenError(await stranded)).toBe(true);
+    bus.inject({ type: "token", tab: "sibling", generation: 5, token: { accessToken: "sibling-token" } });
+    await settle();
+
+    expect(time.pendingSleeps).toBe(0);
+    expect(await asked).toEqual({ token: { accessToken: "sibling-token" }, generation: 5 });
+    expect(old.requests).toHaveLength(0);
+    expect(fresh.requests).toHaveLength(0);
+    two.close();
+  });
+
+  test("a coordinator with a different source while another for the scope is open is refused and leaves the open one's state as it was", async () => {
+    const time = createManualTime(START);
+    const first = scriptedSource({ accessToken: "first" });
+    const second = scriptedSource({ accessToken: "second" });
+    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: null };
+    const one = createTokenCoordinator({ ...options, source: first });
+    const held = await one.token(request());
+    const gone = createTokenCoordinator({ ...options, source: first });
+    gone.close();
+
+    expect(() => createTokenCoordinator({ ...options, source: second })).toThrowError(/open coordinator/);
+
+    expect(one.current()).toEqual(held);
+    expect(await one.token(request())).toEqual(held);
+    expect(first.requests).toHaveLength(1);
+    expect(second.requests).toHaveLength(0);
+    one.close();
+  });
+
   test("a scope whose first coordinator failed validation keeps nothing, so the next one brings its own source", async () => {
     const rejectedSource = scriptedSource({ accessToken: "rejected" });
     const source = scriptedSource({ accessToken: "accepted" });
