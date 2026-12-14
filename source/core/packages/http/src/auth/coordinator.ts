@@ -3,7 +3,7 @@ import { detectCapability, type RuntimeSource } from "@vipengele/ts-core-common/
 import type { Listenable } from "@vipengele/ts-core-resilience";
 import type { HttpFetch } from "../context";
 import { HttpConfigError, isOAuth2TokenRefusedError, OAuth2SignedOutError } from "../errors/http-errors";
-import { releaseScopeState, scopeState } from "./coordinator-realm";
+import { peekScopeState, releaseScopeState, scopeState } from "./coordinator-realm";
 import type { OAuth2Token, OAuth2TokenRequest, OAuth2TokenSource } from "./token";
 import {
   assertBearer,
@@ -111,8 +111,10 @@ export interface TokenCoordinator {
   resume(): void;
   /**
    * Releases this handle, once however often it is called. When every handle for the scope in the
-   * realm is closed, the scope's channel closes and its state is released, so the next coordinator
-   * for the scope starts afresh; this handle's token keeps working in this realm.
+   * realm is closed, the scope's channel closes, and its state is released unless it is signed out, so
+   * the next coordinator for the scope starts afresh or finds the sign-out. Once closed, this handle's
+   * `token()` and `refresh()` reject with an `OAuth2TokenError`, and its `signOut()` and `resume()` act
+   * on the scope's current state.
    */
   close(): void;
   /**
@@ -279,9 +281,11 @@ type ScopeCoordinator = Omit<TokenCoordinator, "close"> & {
   readonly source: OAuth2TokenSource;
   /**
    * Registers a handle and opens the channel if none is open. The returned close is idempotent; the
-   * last one closes the channel and releases the state from the realm's slot.
+   * last one closes the channel and, unless the state is signed out, releases it from the realm's slot.
    */
   attach(): () => void;
+  /** Whether a handle is attached. */
+  isOpen(): boolean;
 };
 
 function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordinator {
@@ -347,11 +351,23 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
     session.abort(new OAuth2SignedOutError({ reason }));
   }
 
-  /** Signs this tab out and tells every sibling; a sibling hearing it never tells anyone again. */
+  /**
+   * Signs this tab out and tells every sibling, over a channel opened for the message when no handle
+   * holds one open; a sibling hearing it never tells anyone again. The state is put back in an empty
+   * slot, so the next coordinator for the scope finds the sign-out.
+   */
   function signOutEverywhere(reason: SignedOutEvent["reason"]): number {
     const to = Math.max(generation, highestSeen) + 1;
     endSession(reason, to, to);
-    post({ type: "signed-out", tab, generation, reason });
+    const message: Message = { type: "signed-out", tab, generation, reason };
+    if (channel !== undefined) {
+      channel.postMessage(message);
+    } else if (openChannel !== undefined) {
+      const once = openChannel(name);
+      once.postMessage(message);
+      once.close();
+    }
+    scopeState(scope, () => state);
     return generation;
   }
 
@@ -567,6 +583,10 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
         session = new AbortController();
         post({ type: "resumed", tab, generation });
         resumed.emit({ generation });
+        // A signed-out state no handle holds stays in the slot only to carry the sign-out.
+        if (attached === 0) {
+          releaseScopeState(scope, state);
+        }
       }
     },
     signedOut: signedOut.listenable,
@@ -593,9 +613,12 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
           channel.close();
           channel = undefined;
         }
-        releaseScopeState(scope, state);
+        if (!session.signal.aborted) {
+          releaseScopeState(scope, state);
+        }
       };
     },
+    isOpen: () => attached > 0,
   };
   return state;
 }
@@ -609,11 +632,15 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * The call that creates a scope's state fixes its options; while a coordinator for the scope is open,
  * a later call must pass the same `source` object, and its other options are checked and otherwise
  * ignored. Each coordinator is a handle: the channel and the state stay open until every handle is
- * closed. Once every coordinator for the scope is closed its state is released, and the next
- * coordinator for the scope starts as a fresh tab of the scope, with its own source, tab id,
- * listeners and channel: it may adopt a sibling's token, since a scope is one issuer's session
- * across the origin. An account switch goes through `signOut()`, which ends every tab's session. A
- * closed handle keeps only the state it was created on, and never reaches a later one. A scope names
+ * closed. Once every coordinator for the scope is closed the channel closes and the state is
+ * released, and the next coordinator for the scope starts as a fresh tab of the scope, with its own
+ * source, tab id, listeners and channel: it may adopt a sibling's token, since a scope is one
+ * issuer's session across the origin. A signed-out state is kept instead, so the next coordinator
+ * with the same source stays signed out until `resume()`, and one with a different source replaces
+ * it with a fresh state. An account switch goes through `signOut()`, which ends every tab's session.
+ * A closed handle's `token()` and `refresh()` reject with an `OAuth2TokenError` and reach no state;
+ * its `signOut()` and `resume()` act on the scope's current state, or on its own when the slot holds
+ * none, and a sign-out with no channel open is broadcast over one opened for it. A scope names
  * one issuer's session across the whole origin, since its channel reaches every tab of the origin, so
  * it must be unique per issuer there; a coordinator holds one session for its realm, never per-user
  * state in a server realm many users share.
@@ -671,21 +698,33 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  */
 export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenCoordinator {
   validateCoordinatorOptions(options);
-  const shared = scopeState(options.scope, () => createScopeCoordinator(options));
+  const { scope } = options;
+  const existing = peekScopeState(scope) as ScopeCoordinator | undefined;
   // A scope shared with another source would hand that source's token to this caller's requests.
-  // The slot holds a state only while a coordinator for the scope is open.
-  if (shared.source !== options.source) {
-    throw new HttpConfigError(
-      `createTokenCoordinator: scope "${options.scope}" already has an open coordinator in this realm with a different source`,
-    );
+  if (existing !== undefined && existing.source !== options.source) {
+    if (existing.isOpen()) {
+      throw new HttpConfigError(
+        `createTokenCoordinator: scope "${scope}" already has an open coordinator in this realm with a different source`,
+      );
+    }
+    releaseScopeState(scope, existing);
   }
+  const shared = scopeState(scope, () => createScopeCoordinator(options));
+  const detach = shared.attach();
+  let closed = false;
+  const closedError = (): Promise<never> => Promise.reject(tokenError("the token coordinator is closed"));
+  /** The state a sign-out or resume acts on: the scope's current one once this handle is closed. */
+  const live = (): ScopeCoordinator => (closed ? ((peekScopeState(scope) as ScopeCoordinator | undefined) ?? shared) : shared);
   return {
     current: shared.current,
-    token: shared.token,
-    refresh: shared.refresh,
-    signOut: shared.signOut,
-    resume: shared.resume,
-    close: shared.attach(),
+    token: (request) => (closed ? closedError() : shared.token(request)),
+    refresh: (request, rejectedGeneration) => (closed ? closedError() : shared.refresh(request, rejectedGeneration)),
+    signOut: () => live().signOut(),
+    resume: () => live().resume(),
+    close() {
+      closed = true;
+      detach();
+    },
     signedOut: shared.signedOut,
     resumed: shared.resumed,
   };

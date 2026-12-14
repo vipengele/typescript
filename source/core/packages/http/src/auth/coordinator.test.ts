@@ -565,12 +565,28 @@ describe("createTokenCoordinator sign-out", () => {
     expect(JSON.stringify(events)).not.toContain("secret-token");
   });
 
-  test("close leaves the token working in this realm", async () => {
-    const { coordinator } = setup(scriptedSource({ accessToken: "first" }));
+  test("a closed handle's token() and refresh() reject with an OAuth2TokenError carrying no token, and never call a source", async () => {
+    const time = createManualTime(START);
+    const old = scriptedSource({ accessToken: "old-secret" });
+    const fresh = scriptedSource({ accessToken: "new-secret" });
+    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: null };
+    const one = createTokenCoordinator({ ...options, source: old });
+    const held = await one.token(request());
+    one.close();
+    const two = createTokenCoordinator({ ...options, source: fresh });
 
-    coordinator.close();
+    const tokenFailure = await failureOf(() => one.token(request()));
+    const refreshFailure = await failureOf(() => one.refresh(request(), held.generation));
 
-    expect((await coordinator.token(request())).token.accessToken).toBe("first");
+    for (const failure of [tokenFailure, refreshFailure]) {
+      expect(isOAuth2TokenError(failure)).toBe(true);
+      expect((failure as Error).message).toContain("closed");
+      expect((failure as Error).message).not.toContain("secret");
+    }
+    expect(old.requests).toHaveLength(1);
+    expect(fresh.requests).toHaveLength(0);
+    expect(two.current()).toBeUndefined();
+    two.close();
   });
 });
 
@@ -1353,7 +1369,7 @@ describe("createTokenCoordinator without a lock or a channel", () => {
 });
 
 describe("createTokenCoordinator handles", () => {
-  test("close stops a tab hearing its siblings, and its token keeps working", async () => {
+  test("close stops a tab hearing its siblings, and its token() rejects from then on", async () => {
     const tabs = createTabs();
     const a = tabs.open(scriptedSource({ accessToken: "a1" }, { accessToken: "a2" }));
     await tabs.alone(a.coordinator);
@@ -1367,7 +1383,7 @@ describe("createTokenCoordinator handles", () => {
 
     expect(tabs.bus.openChannels()).toBe(1);
     expect(b.coordinator.current()).toEqual({ token: { accessToken: "a1" }, generation: 1 });
-    expect((await b.coordinator.token(request())).token.accessToken).toBe("a1");
+    expect(isOAuth2TokenError(await failureOf(() => b.coordinator.token(request())))).toBe(true);
   });
 
   test("coordinators for one scope and one source in a realm share its state and the first one's options, and its channel and state until the last closes", async () => {
@@ -1459,7 +1475,7 @@ describe("createTokenCoordinator handles", () => {
     two.close();
   });
 
-  test("a closed handle's token() and signOut() never call a later coordinator's source or reach its state", async () => {
+  test("a closed handle's signOut() signs out the scope's current coordinator, fires its signedOut and broadcasts the sign-out", async () => {
     const time = createManualTime(START);
     const bus = createBus();
     const oldSignOut = vi.fn(async () => {});
@@ -1468,21 +1484,114 @@ describe("createTokenCoordinator handles", () => {
     const fresh = Object.assign(scriptedSource({ accessToken: "new-token" }), { signOut: newSignOut });
     const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: bus.open, askTimeoutMs: 0 };
     const one = createTokenCoordinator({ ...options, source: old });
+    const stale: SignedOutEvent[] = [];
+    one.signedOut.on((event) => stale.push(event));
     one.close();
     const two = createTokenCoordinator({ ...options, source: fresh });
     const events: SignedOutEvent[] = [];
     two.signedOut.on((event) => events.push(event));
+    expect(await two.token(request())).toEqual({ token: { accessToken: "new-token" }, generation: 1 });
 
-    expect((await one.token(request())).token.accessToken).toBe("old-token");
+    await one.signOut();
+
+    expect(newSignOut).toHaveBeenCalledTimes(1);
+    expect(oldSignOut).not.toHaveBeenCalled();
+    expect(events).toEqual([{ reason: "requested", generation: 2 }]);
+    expect(stale).toEqual([]);
+    expect(bus.of("signed-out")).toEqual([expect.objectContaining({ generation: 2, reason: "requested" })]);
+    expect(two.current()).toBeUndefined();
+    expect(isOAuth2SignedOutError(await failureOf(() => two.token(request())))).toBe(true);
+    expect(old.requests).toHaveLength(0);
+    two.close();
+  });
+
+  test("a closed handle's signOut() with no state in the slot broadcasts over a channel opened for it, and the next coordinator with the source stays signed out", async () => {
+    const time = createManualTime(START);
+    const bus = createBus();
+    const heard: unknown[] = [];
+    bus.open(NAME).addEventListener("message", (event) => heard.push(event.data));
+    const source = scriptedSource({ accessToken: "t1" }, { accessToken: "t2" });
+    const options = { scope: "api", source, clock: time.clock, scheduler: time.scheduler, locks: null, channel: bus.open, askTimeoutMs: 0 };
+    const one = createTokenCoordinator(options);
+    await one.token(request());
+    one.close();
+    expect(bus.openChannels()).toBe(1);
+
     await one.signOut();
     await settle();
 
-    expect(oldSignOut).toHaveBeenCalledTimes(1);
-    expect(newSignOut).not.toHaveBeenCalled();
-    expect(fresh.requests).toHaveLength(0);
+    expect(heard).toEqual([
+      expect.objectContaining({ type: "token", generation: 1 }),
+      expect.objectContaining({ type: "signed-out", generation: 2, reason: "requested" }),
+    ]);
+    expect(bus.openChannels()).toBe(1);
+    const two = createTokenCoordinator(options);
+    expect(isOAuth2SignedOutError(await failureOf(() => two.token(request())))).toBe(true);
+    two.resume();
+    expect(await two.token(request())).toEqual({ token: { accessToken: "t2" }, generation: 3 });
+    two.close();
+  });
+
+  test("a coordinator signed out, closed and created again with the same source stays signed out until resume()", async () => {
+    const time = createManualTime(START);
+    const bus = createBus();
+    const source = scriptedSource({ accessToken: "t1" }, { accessToken: "t2" });
+    const options = { scope: "api", source, clock: time.clock, scheduler: time.scheduler, locks: null, channel: bus.open, askTimeoutMs: 0 };
+    const one = createTokenCoordinator(options);
+    await one.token(request());
+    await one.signOut();
+    one.close();
+    expect(bus.openChannels()).toBe(0);
+
+    const two = createTokenCoordinator(options);
+    const resumed: ResumedEvent[] = [];
+    two.resumed.on((event) => resumed.push(event));
+
+    expect(bus.openChannels()).toBe(1);
+    expect(isOAuth2SignedOutError(await failureOf(() => two.token(request())))).toBe(true);
+    expect(source.requests).toHaveLength(1);
+    two.resume();
+    expect(resumed).toEqual([{ generation: 2 }]);
+    expect(bus.of("resumed")).toHaveLength(1);
+    expect(await two.token(request())).toEqual({ token: { accessToken: "t2" }, generation: 3 });
+    two.close();
+  });
+
+  test("a coordinator signed out and closed is replaced by a fresh state for a different source, without an HttpConfigError", async () => {
+    const time = createManualTime(START);
+    const old = scriptedSource({ accessToken: "old-token" });
+    const fresh = scriptedSource({ accessToken: "new-token" });
+    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: null };
+    const one = createTokenCoordinator({ ...options, source: old });
+    await one.token(request());
+    await one.signOut();
+    one.close();
+
+    const two = createTokenCoordinator({ ...options, source: fresh });
+
     expect(two.current()).toBeUndefined();
-    expect(events).toEqual([]);
     expect(await two.token(request())).toEqual({ token: { accessToken: "new-token" }, generation: 1 });
+    expect(reasons(fresh)).toEqual(["initial"]);
+    expect(() => createTokenCoordinator({ ...options, source: old })).toThrowError(/open coordinator/);
+    two.close();
+  });
+
+  test("a closed handle's resume() of a signed-out state no handle holds releases it, so the next coordinator starts afresh", async () => {
+    const time = createManualTime(START);
+    const source = scriptedSource({ accessToken: "t1" }, { accessToken: "t2" });
+    const options = { scope: "api", source, clock: time.clock, scheduler: time.scheduler, locks: null, channel: null };
+    const one = createTokenCoordinator(options);
+    await one.token(request());
+    await one.signOut();
+    one.close();
+    const resumed: ResumedEvent[] = [];
+    one.resumed.on((event) => resumed.push(event));
+
+    one.resume();
+
+    expect(resumed).toEqual([{ generation: 2 }]);
+    const two = createTokenCoordinator(options);
+    expect(await two.token(request())).toEqual({ token: { accessToken: "t2" }, generation: 1 });
     two.close();
   });
 

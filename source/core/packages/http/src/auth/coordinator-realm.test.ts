@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { releaseScopeState, resetCoordinatorRealm, scopeState } from "./coordinator-realm";
+import { peekScopeState, releaseScopeState, resetCoordinatorRealm, scopeState } from "./coordinator-realm";
 
 afterEach(() => {
   resetCoordinatorRealm();
@@ -65,6 +65,17 @@ describe("scopeState", () => {
   test("releasing in a realm that never held a scope does nothing", () => {
     expect(() => releaseScopeState("api", {})).not.toThrow();
     expect(scopeState("api", () => ({ name: "first" }))).toEqual({ name: "first" });
+  });
+
+  test("peeking returns the scope's state, or undefined without creating one", () => {
+    expect(peekScopeState("api")).toBeUndefined();
+    const state = scopeState("api", () => ({ name: "first" }));
+
+    expect(peekScopeState("api")).toBe(state);
+    expect(peekScopeState("admin")).toBeUndefined();
+    expect(scopeState("admin", () => ({ name: "admin" }))).toEqual({ name: "admin" });
+    releaseScopeState("api", state);
+    expect(peekScopeState("api")).toBeUndefined();
   });
 
   test("lives behind the Symbol.for key", () => {

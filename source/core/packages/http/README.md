@@ -121,8 +121,12 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ 
   Once every coordinator for the scope is closed its state is released, and the next coordinator for
   the scope (after an unmount or a hot reload) starts as a fresh tab of the scope with its own
   source: it may adopt a sibling tab's token, because a scope is one issuer's session across the
-  origin. An account switch goes through `signOut()`, which ends every tab's session. A closed
-  coordinator keeps only the state it was created on and never reaches a later one's. The channel reaches every tab of the origin, so a scope names one issuer's session and must be unique
+  origin. A signed-out state is kept instead: the next coordinator with the same source stays signed
+  out until `resume()`, and one with a different source starts on a fresh state. An account switch
+  goes through `signOut()`, which ends every tab's session. A closed coordinator's `token()` and
+  `refresh()` reject with an `OAuth2TokenError`; its `signOut()` and `resume()` act on the scope's
+  current state, and a sign-out with no channel open is broadcast over one opened for it. The
+  channel reaches every tab of the origin, so a scope names one issuer's session and must be unique
   per issuer across the origin. A coordinator is one session per realm, never per-user state in a
   server realm that many users share.
 - Every token carries a generation, one number shared by every tab of the scope. A request records
@@ -143,7 +147,7 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ 
   possibly another user's, so an app holding per-user state resets it on `signedOut` and may check
   identity on `resumed` before sending requests. `close()`
   releases the handle; the channel closes once every handle for the scope is closed, since an open
-  channel keeps a Node process alive.
+  channel keeps a Node process alive, and the closed handle no longer hands out tokens.
 - Web Locks and `BroadcastChannel` are detected on `globalThis` (`detectCapability("webLocks")`,
   `detectCapability("broadcastChannel")`), and `locks` and `channel` options replace them. Where the
   runtime lacks either, or an option is `null`, the coordinator falls back to a single refresh at a
