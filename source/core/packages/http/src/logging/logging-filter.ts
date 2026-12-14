@@ -116,7 +116,8 @@ function redactUrlRuns(message: string, cutAtNextScheme: boolean, redaction: Red
  * each run cut at the next `scheme://`, which catches the userinfo of a nested or glued URL. A secret
  * either reading finds is replaced; `[REDACTED]` holds no `://`, so the second reading finds no URL the
  * first one made. A nested URL in a query value whose own password holds an unencoded `://` can still
- * leak, and text glued before a URL with no path can be redacted with it.
+ * leak, as can a nested URL that is percent-encoded in a query value (it holds no `://`), and text glued
+ * before a URL with no path can be redacted with it.
  */
 function redactUrlsInText(message: string, redaction: RedactStringOptions): string {
   return redactUrlRuns(redactUrlRuns(message, false, redaction), true, redaction);

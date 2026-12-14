@@ -18,4 +18,4 @@ userinfo at the start of the authority and parameters after a `?`.
 Either reading alone leaks one of these shapes; the union of both redacts them. Both passes are linear: a
 regex for the scheme or for trailing punctuation backtracks quadratically on a long message, so the scan uses
 `indexOf("://")` and bounded back-walks (tests with 200k-character messages in `logging-filter.test.ts`).
-Known limit: a nested URL after a query whose password holds a raw `://` still leaks.
+Known limits: a nested URL after a query whose password holds a raw `://` still leaks, and so does a nested URL that is percent-encoded in a query value, since it holds no `://`.
