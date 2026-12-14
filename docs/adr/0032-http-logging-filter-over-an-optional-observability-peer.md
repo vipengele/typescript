@@ -32,9 +32,9 @@ who never logs must not install observability or pay for it in a bundle.
    that never imports the logging sub-path installs nothing extra.
 
 3. **The static import of observability lives only under `src/logging/`, exposed as `./logging`,
-   and never from the root entry.** `@vipengele/ts-core-http/logging` is the first sub-path of the
-   package, an exception to `0030-http-resilience-filters.md` item 11, which exports everything from
-   the root. The root cannot re-export it: a static import of an absent optional peer fails module
+   and never from the root entry.** `@vipengele/ts-core-http/logging` is the one sub-path the root
+   does not re-export (`./errors` is re-exported), an exception to `0030-http-resilience-filters.md`
+   item 11, which exports everything from the root. The root cannot re-export it: a static import of an absent optional peer fails module
    resolution for every consumer of the root. `sideEffects: false` is not enough here, because it
    decides what a bundler keeps, not what a resolver must find. The sub-path needs a `tsup` entry and
    an `exports` key kept in step.
