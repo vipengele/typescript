@@ -33,10 +33,12 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
    it.** A refresh sets it to `max(own, highest seen) + 1` and broadcasts it with the token. A tab
    adopts a received token only when its generation is higher than its own, and takes that
    generation rather than adding one. A new tab starts at 0 and adopts the first answer it hears.
-   Two tokens at one generation (a broadcast that lagged the lock release) resolve to the token of
-   the lexicographically lower tab id, so every tab converges on one. An attempt records the
-   generation it was sent with. A 401 on an attempt sent with an older generation than the current
-   one replays with the current token and does not refresh; that replay is the filter's one replay.
+   Two tokens at one generation (a broadcast that lagged the lock release) resolve to the token
+   installed by the lexicographically lower tab id, so every tab converges on one; an answer names
+   that installing tab beside its own, and a tab never re-adopts a copy of a token it holds, so a
+   server's rejection of it stands. An attempt records the generation it was sent with. A 401 on an
+   attempt sent with an older generation than the current one replays with the current token and
+   does not refresh; that replay is the filter's one replay.
    A tab that acquired the lock and finds the generation moved while it waited adopts that token.
    *Rejected: a per-tab counter with the lock holder's broadcast always winning.* A new tab would
    broadcast generation 1, tabs already at generation 5 would ignore it, and they would keep a dead
@@ -54,9 +56,10 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
 
 5. **A tab holding no token asks before it refreshes.** It posts a request on the channel and
    every sibling answers with its generation; a sibling whose token is beyond the refresh safety
-   margin adds the token. The asking tab raises its generation to the highest answered, so a token
-   it then refreshes is never ignored as older, and adopts a token that came with an answer. With no
-   token within a timeout on the injected scheduler it refreshes under the lock. A tab whose token
+   margin adds the token and the id of the tab that installed it. The asking tab raises its
+   generation to the highest answered, so a token it then refreshes is never ignored as older, and
+   adopts a token that came with an answer. With no token within a timeout on the injected scheduler
+   it refreshes under the lock. A tab whose token
    is stale or rejected does not ask: it takes the lock, and the generation check adopts what a
    sibling refreshed meanwhile.
 

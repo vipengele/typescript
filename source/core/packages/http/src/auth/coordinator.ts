@@ -169,13 +169,16 @@ function validateCoordinatorOptions(options: TokenCoordinatorOptions): void {
 type WireToken = { readonly accessToken: string; readonly expiresAt?: number };
 
 /**
- * What tabs of a scope tell each other. `tab` names the sender; a message carries nothing beyond a
- * token, a generation, a sign-out reason and that tab id.
+ * What tabs of a scope tell each other. `tab` names the sender; an answer carrying a token also names
+ * `by`, the tab that installed it, which a tie at its generation is settled by. A message carries
+ * nothing beyond a token, a generation, a sign-out reason and those tab ids.
  */
 type Message =
   | { readonly type: "ask"; readonly tab: string }
   | { readonly type: "resumed"; readonly tab: string; readonly generation: number }
-  | { readonly type: "token" | "answer"; readonly tab: string; readonly generation: number; readonly token?: OAuth2Token }
+  | { readonly type: "token"; readonly tab: string; readonly generation: number; readonly token: OAuth2Token }
+  | { readonly type: "answer"; readonly tab: string; readonly generation: number; readonly token?: undefined }
+  | { readonly type: "answer"; readonly tab: string; readonly generation: number; readonly token: OAuth2Token; readonly by: string }
   | { readonly type: "signed-out"; readonly tab: string; readonly generation: number; readonly reason: SignedOutEvent["reason"] };
 
 /** A sibling's token, or `undefined` when it is not an object with a `b64token` access token and a finite or absent expiry. */
@@ -196,12 +199,15 @@ function readToken(value: unknown): OAuth2Token | undefined {
   return token;
 }
 
-/** A sibling's message, or `undefined` for anything malformed: a sibling is another program, so nothing it sends is trusted. */
+/**
+ * A sibling's message, or `undefined` for anything malformed: a sibling is another program, so nothing
+ * it sends is trusted. An answer's `by` that is not a non-empty string is read as its sender, `tab`.
+ */
 function readMessage(data: unknown): Message | undefined {
   if (typeof data !== "object" || data === null) {
     return undefined;
   }
-  const { type, tab, generation, token, reason } = data as Record<string, unknown>;
+  const { type, tab, generation, token, reason, by } = data as Record<string, unknown>;
   if (typeof tab !== "string" || tab === "") {
     return undefined;
   }
@@ -222,7 +228,13 @@ function readMessage(data: unknown): Message | undefined {
     return { type, tab, generation: at };
   }
   const read = type === "token" || type === "answer" ? readToken(token) : undefined;
-  return read === undefined ? undefined : { type: type as "token" | "answer", tab, generation: at, token: read };
+  if (read === undefined) {
+    return undefined;
+  }
+  if (type === "token") {
+    return { type, tab, generation: at, token: read };
+  }
+  return { type: "answer", tab, generation: at, token: read, by: typeof by === "string" && by !== "" ? by : tab };
 }
 
 /** A random tab id; a tie between two tokens at one generation goes to the lower one. */
@@ -324,11 +336,15 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
   }
 
   /**
-   * Takes a sibling's token when its generation is above this tab's, or equal to it while this tab
-   * holds nothing or holds a token from a higher tab id, so every tab of a tie converges on one token.
+   * Takes a sibling's token, installed by tab `from`, when its generation is above this tab's, or equal
+   * to it while this tab holds nothing or holds a different token installed by a higher tab id, so
+   * every tab of a tie converges on one token. A copy of the held token never clears its rejection.
    */
   function adopt(token: OAuth2Token, at: number, from: string): void {
-    if (at < generation || (at === generation && held !== undefined && from >= held.tab)) {
+    if (
+      at < generation ||
+      (at === generation && held !== undefined && (token.accessToken === held.token.accessToken || from >= held.tab))
+    ) {
       return;
     }
     generation = at;
@@ -340,7 +356,11 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
   function hear(message: Message): void {
     if (message.type === "ask") {
       const current = usable();
-      post({ type: "answer", tab, generation, ...(current === undefined ? {} : { token: wire(current.token) }) });
+      post(
+        current === undefined
+          ? { type: "answer", tab, generation }
+          : { type: "answer", tab, generation, token: wire(current.token), by: current.tab },
+      );
       return;
     }
     highestSeen = Math.max(highestSeen, message.generation);
@@ -364,7 +384,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
       return;
     }
     if (message.token !== undefined) {
-      adopt(message.token, message.generation, message.tab);
+      adopt(message.token, message.generation, message.type === "answer" ? message.by : message.tab);
     } else if (held === undefined) {
       generation = Math.max(generation, message.generation);
     }
@@ -563,8 +583,10 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * no token in hand, or holding a stale or rejected one, it refreshes under the lock, unless a
  * sibling's token was adopted while it waited. A new token is broadcast with its generation, and a
  * sibling's token is adopted only at a higher generation than the held one; at an equal generation
- * the token from the lower tab id wins. Messages from a sibling are checked, malformed ones ignored,
- * and never carry more than a token, a generation, a sign-out reason and a tab id.
+ * the token installed by the lower tab id wins, and an answer names that installer beside its sender.
+ * A copy of the held token never clears a server's rejection of it. Messages from a sibling are
+ * checked, malformed ones ignored, and never carry more than a token, a generation, a sign-out reason
+ * and tab ids.
  *
  * **Refresh.** One refresh runs at a time in a realm, and one at a time across tabs holding the
  * lock; every request needing a token meanwhile waits on it, and a waiter's own signal aborts only

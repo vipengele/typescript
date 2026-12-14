@@ -769,8 +769,9 @@ describe("createTokenCoordinator across tabs", () => {
     expect(tabs.requested).toEqual([NAME]);
     expect(tabs.bus.sent.map((m) => m.data.type)).toEqual(["ask", "token", "ask", "answer"]);
     expect(tabs.bus.sent.every((m) => m.name === NAME)).toBe(true);
+    expect(tabs.bus.of("answer")[0]?.by).toBe(tabOf(tabs.bus, "shared"));
     for (const { data } of tabs.bus.sent) {
-      expect(Object.keys(data).every((key) => ["type", "tab", "generation", "token", "reason"].includes(key))).toBe(true);
+      expect(Object.keys(data).every((key) => ["type", "tab", "by", "generation", "token", "reason"].includes(key))).toBe(true);
       expect(Object.keys(data.token ?? {}).every((key) => ["accessToken", "expiresAt"].includes(key))).toBe(true);
     }
     expect(JSON.stringify(tabs.bus.sent)).not.toContain("never-sent");
@@ -1071,6 +1072,51 @@ describe("createTokenCoordinator across tabs", () => {
     expect(a.coordinator.current()).toEqual({ token: { accessToken: "lower-tab" }, generation: 1 });
     tabs.bus.inject({ type: "token", tab: "x", generation: 5, token: { accessToken: "newer", expiresAt: START + HOUR } });
     expect(a.coordinator.current()).toEqual({ token: { accessToken: "newer", expiresAt: START + HOUR }, generation: 5 });
+  });
+
+  test("a tie at one generation goes to the token installed by the lower tab id, not the lower answering tab", async () => {
+    const tabs = createTabs();
+    const a = tabs.open(scriptedSource({ accessToken: "own" }));
+    await tabs.alone(a.coordinator);
+
+    tabs.bus.inject({ type: "answer", tab: "0", by: "z", generation: 1, token: { accessToken: "higher-installer" } });
+    expect(a.coordinator.current()).toEqual({ token: { accessToken: "own" }, generation: 1 });
+
+    tabs.bus.inject({ type: "answer", tab: "z", by: "0", generation: 1, token: { accessToken: "lower-installer" } });
+    expect(a.coordinator.current()).toEqual({ token: { accessToken: "lower-installer" }, generation: 1 });
+  });
+
+  test.each([
+    ["a non-string", 5],
+    ["an empty string", ""],
+    ["null", null],
+  ])("reads an answer whose installer is %s as installed by its sender", async (_name, by) => {
+    const tabs = createTabs();
+    const a = tabs.open(scriptedSource({ accessToken: "own" }));
+    await tabs.alone(a.coordinator);
+
+    tabs.bus.inject({ type: "answer", tab: "z", by, generation: 1, token: { accessToken: "higher-sender" } });
+    expect(a.coordinator.current()).toEqual({ token: { accessToken: "own" }, generation: 1 });
+
+    tabs.bus.inject({ type: "answer", tab: "0", by, generation: 1, token: { accessToken: "lower-sender" } });
+    expect(a.coordinator.current()).toEqual({ token: { accessToken: "lower-sender" }, generation: 1 });
+  });
+
+  test("a tab whose token a server rejected never re-adopts it from a sibling's answer, and refreshes instead", async () => {
+    const tabs = createTabs();
+    const source = scriptedSource({ accessToken: "dead" }, { accessToken: "fresh" });
+    const a = tabs.open(source);
+    await tabs.alone(a.coordinator);
+    const release = deferred<void>();
+    void tabs.locks.request(NAME, {}, () => release.promise);
+
+    const pending = a.coordinator.refresh(request(), 1);
+    await until(() => tabs.requested.length === 3);
+    tabs.bus.inject({ type: "answer", tab: "0", by: "0", generation: 1, token: { accessToken: "dead" } });
+    release.resolve();
+
+    expect(await pending).toEqual({ token: { accessToken: "fresh" }, generation: 2 });
+    expect(reasons(source)).toEqual(["initial", "rejected"]);
   });
 
   test("ignores its own broadcasts", async () => {
