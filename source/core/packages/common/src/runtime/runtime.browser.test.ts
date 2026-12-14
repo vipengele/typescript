@@ -18,3 +18,8 @@ test("Chromium offers %c and sendBeacon, but neither ANSI colour nor exit hooks"
   expect(detectCapability("ansiColour")).toBe(false);
   expect(detectCapability("processExitHooks")).toBe(false);
 });
+
+test("Chromium offers Web Locks and BroadcastChannel", () => {
+  expect(detectCapability("webLocks")).toBe(true);
+  expect(detectCapability("broadcastChannel")).toBe(true);
+});

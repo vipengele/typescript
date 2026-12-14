@@ -1,11 +1,23 @@
 import { type Clock, type Scheduler, systemClock, systemScheduler } from "@vipengele/ts-core-common";
 import type { HttpContext, HttpRequest } from "../context";
-import { HttpConfigError, isOAuth2TokenError, isOAuth2TokenRefusedError, OAuth2TokenError } from "../errors/http-errors";
+import { HttpConfigError } from "../errors/http-errors";
 import { type Filter, filter, Order } from "../filter";
+import type { TokenCoordinator } from "./coordinator";
 import type { OAuth2Token, OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenStore } from "./token";
+import {
+  assertBearer,
+  DEFAULT_REFRESH_SKEW_MS,
+  DEFAULT_REFRESH_TIMEOUT_MS,
+  noop,
+  obtainToken,
+  raceSignal,
+  refreshAtOf,
+  validateTokenOptions,
+  withDeadline,
+} from "./token-support";
 
-/** Options for {@link oauth2Filter}. */
-export type OAuth2FilterOptions = {
+/** The options of a filter that acquires and refreshes its own token. */
+type OwnTokenOptions = {
   /** Acquires a token whenever the filter holds none it can use. */
   readonly source: OAuth2TokenSource;
   /** Where the token is kept; defaults to an in-memory store belonging to this filter alone. */
@@ -18,38 +30,49 @@ export type OAuth2FilterOptions = {
   readonly refreshSkewMs?: number;
   /** How long one refresh may take before it is aborted and fails. Defaults to 30 000 ms. */
   readonly refreshTimeoutMs?: number;
-  /**
-   * Whether `request` gets a token. Required: the filter knows no `baseUrl` to default to, and a
-   * filter that authorized every request would send the token to any absolute URL. `() => true`
-   * authorizes every request explicitly.
-   */
-  readonly authorize: (request: HttpRequest) => boolean;
+  readonly coordinator?: undefined;
 };
+
+/** The options of a filter that takes its token from a {@link TokenCoordinator}, which owns the source, the clock and the deadlines. */
+type CoordinatedTokenOptions = {
+  /** Holds the token, its generation and the refresh, shared with every tab of its scope. */
+  readonly coordinator: TokenCoordinator;
+  readonly source?: undefined;
+  readonly store?: undefined;
+  readonly clock?: undefined;
+  readonly scheduler?: undefined;
+  readonly refreshSkewMs?: undefined;
+  readonly refreshTimeoutMs?: undefined;
+};
+
+/** Whether `request` gets a token. */
+type Authorize = (request: HttpRequest) => boolean;
+
+/** Options for {@link oauth2Filter}: a `source` the filter refreshes from, or a `coordinator` that refreshes for it. */
+export type OAuth2FilterOptions =
+  | (OwnTokenOptions & {
+      /**
+       * Whether `request` gets a token. Required: the filter knows no `baseUrl` to default to, and a
+       * filter that authorized every request would send the token to any absolute URL. `() => true`
+       * authorizes every request explicitly.
+       */
+      readonly authorize: Authorize;
+    })
+  | (CoordinatedTokenOptions & {
+      /** Whether `request` gets a token; required, as with a `source`. */
+      readonly authorize: Authorize;
+    });
 
 /**
  * Options for `HttpClientBuilder.oauth2`: {@link OAuth2FilterOptions} with `authorize` optional.
  * Without one, only a request whose URL has the client's `baseUrl` origin gets a token.
  */
-export type OAuth2Options = Omit<OAuth2FilterOptions, "authorize"> & {
-  readonly authorize?: OAuth2FilterOptions["authorize"];
-};
+export type OAuth2Options =
+  | (OwnTokenOptions & { readonly authorize?: Authorize })
+  | (CoordinatedTokenOptions & { readonly authorize?: Authorize });
 
-const DEFAULT_REFRESH_SKEW_MS = 30_000;
-const DEFAULT_REFRESH_TIMEOUT_MS = 30_000;
-
-/**
- * The `tokenUrl` of an {@link OAuth2TokenError} the filter raises itself: the filter never sees
- * the URL a source requests, so its errors name the source instead.
- */
-const TOKEN_SOURCE_LABEL = "the token source";
-
-/** RFC 6750 section 2.1 `b64token`: the only access tokens sent, so `Headers.set` never throws on one and echoes it. */
-const B64TOKEN = /^[A-Za-z0-9\-._~+/]+=*$/;
-
-function noop(): void {}
-
-const tokenError = (reason: string, options?: ErrorOptions): OAuth2TokenError =>
-  new OAuth2TokenError({ tokenUrl: TOKEN_SOURCE_LABEL, reason }, options);
+/** The options a `coordinator` owns, and so may not be given beside it. */
+const COORDINATOR_OWNED = ["source", "store", "clock", "scheduler", "refreshSkewMs", "refreshTimeoutMs"] as const;
 
 function inMemoryStore(): OAuth2TokenStore {
   let held: OAuth2Token | undefined;
@@ -66,51 +89,27 @@ function inMemoryStore(): OAuth2TokenStore {
  * knows the `baseUrl` the default `authorize` binds to.
  */
 export function validateOAuth2Options(options: OAuth2Options): void {
-  const { source, refreshSkewMs, refreshTimeoutMs, authorize } = options;
-  if (typeof source?.getToken !== "function") {
-    throw new HttpConfigError("oauth2Filter needs a source with a getToken method");
+  const { coordinator } = options;
+  if (coordinator === undefined) {
+    validateTokenOptions("oauth2Filter", options);
+  } else {
+    if (typeof coordinator?.token !== "function" || typeof coordinator.refresh !== "function") {
+      throw new HttpConfigError("oauth2Filter needs a coordinator from createTokenCoordinator");
+    }
+    const owned = COORDINATOR_OWNED.filter((key) => options[key] !== undefined);
+    if (owned.length > 0) {
+      throw new HttpConfigError(`oauth2Filter takes ${owned.join(", ")} from its coordinator; give either a coordinator or them`);
+    }
   }
-  if (refreshSkewMs !== undefined && !(Number.isFinite(refreshSkewMs) && refreshSkewMs >= 0)) {
-    throw new HttpConfigError(`oauth2Filter needs a finite, non-negative refreshSkewMs, got ${String(refreshSkewMs)}`);
-  }
-  if (refreshTimeoutMs !== undefined && !(Number.isFinite(refreshTimeoutMs) && refreshTimeoutMs > 0)) {
-    throw new HttpConfigError(`oauth2Filter needs a finite refreshTimeoutMs above zero, got ${String(refreshTimeoutMs)}`);
-  }
-  if (authorize !== undefined && typeof authorize !== "function") {
+  if (options.authorize !== undefined && typeof options.authorize !== "function") {
     throw new HttpConfigError("oauth2Filter needs authorize to be a function");
   }
 }
 
 /** Sets `Authorization: Bearer` from `token`, failing without the token's value when it is not a `b64token`. */
 function setBearer(headers: Headers, token: OAuth2Token): void {
-  if (!B64TOKEN.test(token.accessToken)) {
-    throw tokenError("the access token is not a valid bearer token");
-  }
+  assertBearer(token);
   headers.set("authorization", `Bearer ${token.accessToken}`);
-}
-
-/**
- * Settles with `promise`, or rejects with `signal`'s reason once it aborts, whichever comes first.
- * Abandoning `promise` this way leaves it running.
- */
-function raceSignal<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (signal === undefined) {
-    return promise;
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      },
-    );
-  });
 }
 
 /**
@@ -145,13 +144,28 @@ function raceSignal<T>(promise: Promise<T>, signal: AbortSignal | undefined): Pr
  *
  * Every client sharing the filter instance shares its token and its in-flight refresh.
  *
+ * **Coordinator.** Given a `coordinator` instead of a `source`, the filter keeps no token, store or
+ * refresh of its own: every attempt takes its token and that token's generation from
+ * `coordinator.token`, and records the generation it was sent with. A 401 to an attempt whose body
+ * can be sent again asks `coordinator.refresh` with that generation: when the coordinator already
+ * holds a newer one, a sibling or an earlier request replaced the token, and the replay is sent with
+ * it without a refresh; otherwise the coordinator refreshes. Either way the request is replayed once,
+ * and a 401 to the replay is returned with its body intact. A request whose body can be sent only once
+ * is never replayed, and the next request asks for a refresh past the generation it was rejected at.
+ * A request waiting on a coordinator that signs out rejects with an `OAuth2SignedOutError`.
+ *
  * @throws HttpConfigError when `source` has no `getToken` method, `refreshSkewMs` is negative or not
- *   finite, `refreshTimeoutMs` is not a finite number above zero, or `authorize` is not a function.
+ *   finite, `refreshTimeoutMs` is not a finite number above zero, `authorize` is not a function,
+ *   `coordinator` is not a `TokenCoordinator`, or `coordinator` is given with `source`, `store`,
+ *   `clock`, `scheduler`, `refreshSkewMs` or `refreshTimeoutMs`.
  */
 export function oauth2Filter(options: OAuth2FilterOptions): Filter {
   validateOAuth2Options(options);
   if (options.authorize === undefined) {
     throw new HttpConfigError("oauth2Filter needs an authorize function; give () => true to send the token with every request");
+  }
+  if (options.coordinator !== undefined) {
+    return coordinatedFilter(options.coordinator, options.authorize);
   }
   const {
     source,
@@ -169,63 +183,28 @@ export function oauth2Filter(options: OAuth2FilterOptions): Filter {
   let rejected: string | undefined;
   let inFlight: Promise<OAuth2Token> | undefined;
 
-  function refreshAtOf(token: OAuth2Token): number {
+  function refreshAtFor(token: OAuth2Token): number {
     if (seen?.accessToken !== token.accessToken) {
-      const { expiresAt } = token;
-      let refreshAt = Number.POSITIVE_INFINITY;
-      if (expiresAt !== undefined) {
-        const remaining = Math.max(0, expiresAt - clock());
-        refreshAt = expiresAt - Math.min(refreshSkewMs, remaining / 2);
-      }
-      seen = { accessToken: token.accessToken, refreshAt };
+      seen = { accessToken: token.accessToken, refreshAt: refreshAtOf(token, clock(), refreshSkewMs) };
     }
     return seen.refreshAt;
   }
 
-  async function obtain(request: OAuth2TokenRequest): Promise<OAuth2Token> {
-    let token: OAuth2Token;
-    try {
-      token = await source.getToken(request);
-    } catch (error) {
-      if (isOAuth2TokenError(error) || isOAuth2TokenRefusedError(error)) {
-        throw error;
-      }
-      throw tokenError("the token source failed", { cause: error });
-    }
-    if (typeof token?.accessToken !== "string") {
-      throw tokenError("the token source returned no access token");
-    }
-    return token;
-  }
-
   async function refresh(ctx: HttpContext, reason: OAuth2TokenRequest["reason"]): Promise<OAuth2Token> {
-    const controller = new AbortController();
-    const timer = new AbortController();
-    const deadline = new Promise<never>((_resolve, reject) => {
-      scheduler.sleep(refreshTimeoutMs, timer.signal).then(() => {
-        const error = tokenError("the token refresh timed out");
-        controller.abort(error);
-        reject(error);
-      }, noop);
-    });
-    try {
-      const token = await Promise.race([obtain({ fetch: ctx.fetch, signal: controller.signal, clock, reason }), deadline]);
-      if (!B64TOKEN.test(token.accessToken)) {
-        throw tokenError("the access token is not a valid bearer token");
-      }
-      store.set(token);
-      rejected = undefined;
-      refreshAtOf(token);
-      return token;
-    } finally {
-      timer.abort();
-    }
+    const token = await withDeadline(scheduler, refreshTimeoutMs, "the token refresh timed out", (signal) =>
+      obtainToken(source, { fetch: ctx.fetch, signal, clock, reason }),
+    );
+    assertBearer(token);
+    store.set(token);
+    rejected = undefined;
+    refreshAtFor(token);
+    return token;
   }
 
   /** A usable token: the held one, or the result of the one refresh in flight, started when none is. */
   function tokenFor(ctx: HttpContext): Promise<OAuth2Token> {
     const held = store.get();
-    if (held !== undefined && held.accessToken !== rejected && clock() < refreshAtOf(held)) {
+    if (held !== undefined && held.accessToken !== rejected && clock() < refreshAtFor(held)) {
       return Promise.resolve(held);
     }
     const signal = ctx.request.signal;
@@ -266,6 +245,43 @@ export function oauth2Filter(options: OAuth2FilterOptions): Filter {
       const replayed = await next(fork);
       if (replayed.status === 401) {
         rejected = fresh.accessToken;
+      }
+      return replayed;
+    },
+  });
+}
+
+/** The `"oauth2"` filter over a {@link TokenCoordinator}; {@link oauth2Filter} describes it. */
+function coordinatedFilter(coordinator: TokenCoordinator, authorize: Authorize): Filter {
+  /** The generation a server last answered with a 401 on a request that was not replayed. */
+  let rejected: number | undefined;
+
+  return filter({
+    name: "oauth2",
+    order: Order.AUTH,
+    async handle(ctx, next) {
+      if (ctx.request.headers.has("authorization") || !authorize(ctx.request)) {
+        return next(ctx);
+      }
+      const request = { fetch: ctx.fetch, signal: ctx.request.signal };
+      // `refresh` answers a generation older than the held one with the held token, without a refresh.
+      const sent = await (rejected === undefined ? coordinator.token(request) : coordinator.refresh(request, rejected));
+      setBearer(ctx.request.headers, sent.token);
+      const response = await next(ctx);
+      if (response.status !== 401) {
+        return response;
+      }
+      if (!ctx.replayable) {
+        rejected = sent.generation;
+        return response;
+      }
+      response.body?.cancel().catch(noop);
+      const fresh = await coordinator.refresh(request, sent.generation);
+      const fork = ctx.fork();
+      setBearer(fork.request.headers, fresh.token);
+      const replayed = await next(fork);
+      if (replayed.status === 401) {
+        rejected = fresh.generation;
       }
       return replayed;
     },

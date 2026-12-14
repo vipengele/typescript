@@ -16,6 +16,9 @@ export const OAUTH2_TOKEN_REFUSED_ERROR_CODE = "http.oauth2-token-refused";
 /** The `code` every {@link OAuth2TokenError} carries. */
 export const OAUTH2_TOKEN_ERROR_CODE = "http.oauth2-token";
 
+/** The `code` every {@link OAuth2SignedOutError} carries. */
+export const OAUTH2_SIGNED_OUT_ERROR_CODE = "http.oauth2-signed-out";
+
 /** The base of every error this package raises; each concrete error fixes its own `http.*` code. */
 export abstract class HttpError extends VipengeleError {}
 
@@ -129,6 +132,25 @@ export class OAuth2TokenError extends HttpError {
   }
 }
 
+/** What an {@link OAuth2SignedOutError} reports about why the session ended. */
+export type OAuth2SignedOutErrorDetails = {
+  /** `"refused"` when the token endpoint refused the credentials, `"requested"` when a sign-out was asked for. */
+  readonly reason: "refused" | "requested";
+};
+
+/** Raised when a request needs a token but the session has been signed out; its message never carries a token. */
+export class OAuth2SignedOutError extends HttpError {
+  readonly code = OAUTH2_SIGNED_OUT_ERROR_CODE;
+
+  /** Why the session ended. */
+  readonly reason: "refused" | "requested";
+
+  constructor(details: OAuth2SignedOutErrorDetails, options?: ErrorOptions) {
+    super(`OAuth2 session signed out: ${details.reason}`, options);
+    this.reason = details.reason;
+  }
+}
+
 /**
  * Narrows `value` to any error this package raises.
  *
@@ -162,4 +184,9 @@ export function isOAuth2TokenRefusedError(value: unknown): value is OAuth2TokenR
 /** Narrows `value` to an {@link OAuth2TokenError}; matches on `code`, not class identity. */
 export function isOAuth2TokenError(value: unknown): value is OAuth2TokenError {
   return value instanceof Error && (value as Partial<VipengeleError>).code === OAUTH2_TOKEN_ERROR_CODE;
+}
+
+/** Narrows `value` to an {@link OAuth2SignedOutError}; matches on `code`, not class identity. */
+export function isOAuth2SignedOutError(value: unknown): value is OAuth2SignedOutError {
+  return value instanceof Error && (value as Partial<VipengeleError>).code === OAUTH2_SIGNED_OUT_ERROR_CODE;
 }

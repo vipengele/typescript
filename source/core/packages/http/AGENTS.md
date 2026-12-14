@@ -1,10 +1,12 @@
 # @vipengele/ts-core-http
 
-HTTP client over `fetch`. Entry points: `.` (everything, errors included) and `./errors`. Run commands
+HTTP client over `fetch`. Entry points: `.` (everything but logging, errors included), `./errors` and
+`./logging`. Run commands
 from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`, `pnpm format:check`).
 The decisions are in ADR-0029 (`0029-http-client-is-a-fetch-filter-chain.md`) and, for the resilience
 filters, ADR-0030 (`0030-http-resilience-filters.md`) and, for the OAuth2 filter, ADR-0031
-(`0031-oauth2-filter-single-flight-refresh-and-replay-once.md`).
+(`0031-oauth2-filter-single-flight-refresh-and-replay-once.md`) and, for the logging filter, ADR-0032
+(`0032-http-logging-filter-over-an-optional-observability-peer.md`).
 
 ## Errors (`src/errors/http-errors.ts`)
 
@@ -66,13 +68,24 @@ filters, ADR-0030 (`0030-http-resilience-filters.md`) and, for the OAuth2 filter
   `filter(oauth2Filter(options))` when `authorize` is given; without it the builder holds a `DeferredOAuth2`
   in the filter list and `build()` binds it to the `baseUrl` origin, one filter per origin, throwing
   `HttpConfigError` without a `baseUrl`). `OAuth2FilterOptions.authorize` is required on the bare filter. `OAuth2TokenRefusedError`
-  (`http.oauth2-token-refused`) and `OAuth2TokenError` (`http.oauth2-token`) live in `errors/http-errors.ts`.
+  (`http.oauth2-token-refused`) and `OAuth2TokenError` (`http.oauth2-token`) live in `errors/http-errors.ts`, as does `OAuth2SignedOutError`
+  (`http.oauth2-signed-out`, with a `reason` of `"refused"` or `"requested"`). `OAuth2TokenSource.signOut` is optional and takes an `OAuth2SignOutRequest` (`fetch`, `signal`).
+  `coordinator.ts` holds `createTokenCoordinator` (ADR-0033, `0033-cross-tab-token-coordination-is-a-standalone-coordinator.md`),
+  whose state per scope lives behind the `Symbol.for("vipengele.http.token-coordinator.v1")` slot in
+  `coordinator-realm.ts`. `OAuth2FilterOptions` and `OAuth2Options` are each a union of a `source` shape
+  and a `coordinator` shape, written out, not an `Omit` over a union; `validateOAuth2Options` rejects a
+  `coordinator` given with `source`, `store`, `clock`, `scheduler`, `refreshSkewMs` or `refreshTimeoutMs`,
+  so the builder refuses before it changes. With a `coordinator`, `oauth2Filter` keeps no token of its
+  own: it sends `coordinator.token()`'s token, records the generation, and on a replayable 401 calls
+  `coordinator.refresh(request, generation)`, which answers a superseded generation with the held token
+  and refreshes only the current one.
   Invariants:
   - The token request goes through the raw `ctx.fetch`, never `next`, so no filter sees it.
   - No token value, secret or response content reaches an error message or its `cause`; a `cause` is
     kept only for a thrown `fetch` error or an error from a custom source.
   - A 401 refreshes only when `store.get()?.accessToken` still equals the rejected access token, a
-    string compare, never an object identity compare.
+    string compare, never an object identity compare; with a `coordinator`, only when the rejected
+    generation is the coordinator's current one.
   - The store is never cleared; a rejection is remembered in the filter.
   - The single-flight promise is cleared in `finally`, and a failure is not cached.
   - A replay happens at most once and never for a non-replayable body.
@@ -80,5 +93,12 @@ filters, ADR-0030 (`0030-http-resilience-filters.md`) and, for the OAuth2 filter
     `headers.set`.
   - The builder's default `authorize` is the `baseUrl` origin, never every request; a built client
     holds the bound filter, so `extend()` shares that instance and its origin.
+- `src/logging/` holds `./logging` (ADR-0032), never re-exported from the root: `logging-filter.ts`
+  (`loggingFilter`, `"logging"` at `Order.OBSERVABILITY`, one `"http request"` record per call; the
+  attributes are a thunk, `url.full` is redacted like a URL in a message, and a thrown value is described by
+  `error.type`/`error.code`/a message with every URL in it redacted, never passed to the Logger as an
+  error) and `circuit-transitions.ts` (`logCircuitTransitions`, a `warn` per `circuit-state-changed`
+  event, subscribed only when called).
 - Dependencies are `@vipengele/ts-core-common`, `@vipengele/ts-core-redaction` and
-  `@vipengele/ts-core-resilience`, resolved through their built `dist/`. The package does not depend on `@vipengele/ts-core-observability` (ADR-0029).
+  `@vipengele/ts-core-resilience`, resolved through their built `dist/`. `@vipengele/ts-core-observability`
+  is an optional peer, imported only under `src/logging/` and so needed only by `./logging` (ADR-0032).

@@ -157,7 +157,12 @@ export class HttpClientBuilder {
    * extension keeps the origin the client was built with, even when it is given another `baseUrl`;
    * calling `oauth2` on it again binds a new filter to the new one.
    *
-   * @throws HttpConfigError when `options` are invalid.
+   * Given a `coordinator` instead of a `source`, every filter the builder binds takes its token from
+   * that coordinator, so every client using it, in this tab and in every tab of its scope, shares one
+   * token.
+   *
+   * @throws HttpConfigError when `options` are invalid, including a `coordinator` given with `source`,
+   *   `store`, `clock`, `scheduler`, `refreshSkewMs` or `refreshTimeoutMs`.
    */
   oauth2(options: OAuth2Options): this {
     const { authorize } = options;

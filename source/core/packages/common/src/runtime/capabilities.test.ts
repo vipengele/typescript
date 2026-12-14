@@ -154,6 +154,37 @@ describe("processExitHooks", () => {
   });
 });
 
+describe("webLocks", () => {
+  test("navigator.locks.request is detected", () => {
+    expect(detectCapability("webLocks", { navigator: { locks: { request: () => undefined } } })).toBe(true);
+  });
+
+  test("a locks object without a request function is not", () => {
+    expect(detectCapability("webLocks", { navigator: { locks: {} } })).toBe(false);
+    expect(detectCapability("webLocks", { navigator: { locks: { request: "not a function" } } })).toBe(false);
+  });
+
+  test("a navigator without locks, or no navigator, is not", () => {
+    expect(detectCapability("webLocks", { navigator: { userAgent: "Mozilla/5.0" } })).toBe(false);
+    expect(detectCapability("webLocks", {})).toBe(false);
+  });
+});
+
+describe("broadcastChannel", () => {
+  test("a BroadcastChannel constructor is detected", () => {
+    expect(detectCapability("broadcastChannel", { BroadcastChannel: class {} })).toBe(true);
+  });
+
+  test("a BroadcastChannel that is not a function is not", () => {
+    expect(detectCapability("broadcastChannel", { BroadcastChannel: "not a function" })).toBe(false);
+    expect(detectCapability("broadcastChannel", { BroadcastChannel: {} })).toBe(false);
+  });
+
+  test("a runtime without BroadcastChannel is not", () => {
+    expect(detectCapability("broadcastChannel", {})).toBe(false);
+  });
+});
+
 describe(detectCapability.name, () => {
   test("an injected source is read on every call, never memoised", () => {
     const source: { navigator?: { sendBeacon: () => boolean } } = {};
@@ -189,7 +220,15 @@ describe(detectCapability.name, () => {
   });
 
   test("every capability answers a boolean from globalThis", () => {
-    const capabilities: Capability[] = ["consoleStyling", "ansiColour", "asyncContext", "sendBeacon", "processExitHooks"];
+    const capabilities: Capability[] = [
+      "consoleStyling",
+      "ansiColour",
+      "asyncContext",
+      "sendBeacon",
+      "processExitHooks",
+      "webLocks",
+      "broadcastChannel",
+    ];
 
     for (const capability of capabilities) {
       expect(typeof detectCapability(capability)).toBe("boolean");

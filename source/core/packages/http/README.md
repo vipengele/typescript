@@ -5,8 +5,9 @@ chain of filters for cross-cutting behaviour, and typed errors.
 
 | Entry point | What it holds |
 |-------------|---------------|
-| `@vipengele/ts-core-http` | `HttpClient`, `filter`, `Order`, `oauth2Filter`, `clientCredentials`, `isOneShotBody` and the types, plus the errors |
-| `@vipengele/ts-core-http/errors` | `HttpStatusError`, `HttpConfigError`, `OAuth2TokenRefusedError`, `OAuth2TokenError` and their guards |
+| `@vipengele/ts-core-http` | `HttpClient`, `filter`, `Order`, `oauth2Filter`, `clientCredentials`, `createTokenCoordinator`, `isOneShotBody` and the types, plus the errors |
+| `@vipengele/ts-core-http/errors` | `HttpStatusError`, `HttpConfigError`, `OAuth2TokenRefusedError`, `OAuth2TokenError`, `OAuth2SignedOutError` and their guards |
+| `@vipengele/ts-core-http/logging` | `loggingFilter`, `logCircuitTransitions` and `LoggingFilterOptions`; needs the optional peer `@vipengele/ts-core-observability` |
 
 ```sh
 pnpm add @vipengele/ts-core-http
@@ -83,11 +84,80 @@ from a token the server rejects. The decisions are in
   `OAuth2TokenError` is every other failure and has a `cause` only for a thrown `fetch` error or an
   error from a custom source. Their messages carry the redacted token URL and a status, never a
   secret, a token or the endpoint's response; a token that is not a valid bearer token fails
-  without its value.
+  without its value. `OAuth2SignedOutError` (`reason`) reports a session that has been signed out; its
+  message never carries a token. An `OAuth2TokenSource` may implement the optional `signOut` to end the
+  session at the issuer.
 
 Every client built from `extend()` of one client shares its filter, so it shares the token and the
 in-flight refresh. The shared filter keeps the origin the first client was built with, even when the
 extension sets another `baseUrl`; calling `.oauth2()` on the extension builds a new filter for it.
+
+### Cross-tab coordination
+
+Where the provider rotates the refresh token on every grant, each refresh invalidates the previous
+access token, so two tabs refreshing on their own sign each other out. `createTokenCoordinator`
+shares one access token between every tab of a scope; pass it to `.oauth2()` or `oauth2Filter` as
+`coordinator`, in place of `source`. The decisions are in
+`docs/adr/0033-cross-tab-token-coordination-is-a-standalone-coordinator.md`.
+
+```ts
+import { HttpClient, createTokenCoordinator } from "@vipengele/ts-core-http";
+
+const coordinator = createTokenCoordinator({ scope: "api", source: mySessionSource });
+coordinator.signedOut.on(({ reason }) => showSignIn(reason));
+coordinator.resumed.on(() => checkIdentity());
+
+const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ coordinator }).build();
+```
+
+- The coordinator owns the source, the clock, the scheduler, `refreshSkewMs` and `refreshTimeoutMs`;
+  giving `coordinator` with any of them, or with `store`, throws an `HttpConfigError`. A client
+  without a refresh token that rotates has no need of one.
+- `scope` is required and names the Web Lock and the `BroadcastChannel` the tabs share. It is never
+  derived from a URL: two clients share a token only when they name the same scope. Every
+  coordinator for a scope in one page shares one state, whichever copy of the package created it.
+  While a coordinator for the scope is open, another must be created with the same `source` object:
+  one with a different source throws an `HttpConfigError` instead of handing it the open one's token.
+  Once every coordinator for the scope is closed its state is released, and the next coordinator for
+  the scope (after an unmount or a hot reload) starts as a fresh tab of the scope with its own
+  source: it may adopt a sibling tab's token, because a scope is one issuer's session across the
+  origin. A signed-out state is kept instead: it hears no sibling while no coordinator for the scope
+  is open, so a resume broadcast then is not heard in this realm, and the next coordinator with the
+  same source stays signed out until its own `resume()`; one with a different source starts on a
+  fresh state. An account switch
+  goes through `signOut()`, which ends every tab's session. A closed coordinator's `token()` and
+  `refresh()` reject with an `OAuth2TokenError` and its `current()` returns `undefined`; a refresh
+  already running when the last coordinator closes installs no token, signs no tab out and makes
+  no further call to the source, so it never reaches the coordinator that replaces it; its `signOut()` ends whichever session the scope
+  holds, and a sign-out or a resume with no channel open is broadcast over one opened for it, while its
+  `resume()` restarts only the state it was created on, and only while the scope still holds it. The
+  channel reaches every tab of the origin, so a scope names one issuer's session and must be unique
+  per issuer across the origin. A coordinator is one session per realm, never per-user state in a
+  server realm that many users share.
+- Every token carries a generation, one number shared by every tab of the scope. A request records
+  the generation it was sent with; a 401 to a token another tab has already replaced replays once
+  with the current token and does not refresh, and a 401 to the current one refreshes and replays
+  once. A request whose body can be sent only once is never replayed.
+- A tab holding no token asks its siblings first and waits `askTimeoutMs` (500 by default, 0 never
+  asks); it adopts a token a sibling answers with and refreshes only when nobody does. Refreshes run
+  one at a time across tabs, under the lock.
+- A refused refresh (`OAuth2TokenRefusedError`) adopts a newer token a sibling broadcast meanwhile,
+  or is retried once; a second refusal signs every tab out. A transport failure (`OAuth2TokenError`)
+  signs nobody out, and the next request tries again.
+- `coordinator.signOut()` calls the source's optional `signOut`, drops the token and signs every tab
+  out. `signedOut` fires in every tab with `reason` `"requested"` or `"refused"`, and every waiting or
+  later request rejects with an `OAuth2SignedOutError` until `coordinator.resume()`, which every tab
+  of the scope follows: each leaves the signed-out state, fires `resumed` with the resume's
+  `generation` and acquires a token again. The next token is whatever session the source now has,
+  possibly another user's, so an app holding per-user state resets it on `signedOut` and may check
+  identity on `resumed` before sending requests. `close()`
+  releases the handle; the channel closes once every handle for the scope is closed, since an open
+  channel keeps a Node process alive; a closed handle's `token()` and `refresh()` reject with an
+  `OAuth2TokenError` and its `current()` returns `undefined`.
+- Web Locks and `BroadcastChannel` are detected on `globalThis` (`detectCapability("webLocks")`,
+  `detectCapability("broadcastChannel")`), and `locks` and `channel` options replace them. Where the
+  runtime lacks either, or an option is `null`, the coordinator falls back to a single refresh at a
+  time within its own realm plus the generation check, without an error.
 
 ## Terminals
 
@@ -175,6 +245,42 @@ the whole set. Without a registry, add the filters one by one: `retryFilter(poli
 
 The decisions are in `docs/adr/0030-http-resilience-filters.md`.
 
+## Logging
+
+`loggingFilter(options?)`, from `@vipengele/ts-core-http/logging`, is a filter named `"logging"` at
+`Order.OBSERVABILITY`. It writes one `"http request"` record per logical call, after the rest of the
+chain returns or throws. `@vipengele/ts-core-observability` is an optional peer dependency, needed
+only for this entry point; the root and `./errors` never import it.
+
+```ts
+import { loggingFilter } from "@vipengele/ts-core-http/logging";
+
+const client = HttpClient.builder().filter(loggingFilter()).build();
+```
+
+- The record carries `http.request.method`, `url.full` (redacted like a URL in a message),
+  `http.response.status_code` (absent when the call threw), `http.duration_ms`, `http.attempts` and
+  `http.circuit_state` (absent without a circuit breaker). `headers: true` adds the request and
+  response headers through `redactHeaders`; a body is never logged.
+- A status below 400 logs at `info`, a 4xx at `warn`, a 5xx at `error`. A throw logs at `error`, or at
+  `warn` when the caller's own signal aborted, and is rethrown as it is.
+- A thrown error is never passed to the Logger as an error value: the record carries `error.type`,
+  `error.code` and an `error.message` with every URL in it redacted.
+- Every URL and header is redacted with `secretKeys`. `redaction: { policy }` adds a policy to it,
+  never in place of it: `secretKeys` leaves a bare `key` or `sig` parameter alone, and
+  `{ policy: { keys: [{ segments: "key" }, { segments: "sig" }] } }` covers them too. An `except` in
+  that policy applies to the whole composed policy, so it can exempt a `secretKeys` key on purpose.
+- `url.full` and `error.message` are redacted whole and cut to 8192 UTF-16 code units, with
+  `…[truncated]` appended, only after every redaction pass, so a cut never lands inside a secret
+  that a later pass would then fail to recognise.
+- The logger defaults to `Logging.logger("vipengele.http")`, and a category with nothing configured
+  resolves to `warn`, so success records appear only once `vipengele.http` is at `info`. `logger` and
+  `clock` replace the defaults.
+- `logCircuitTransitions(events, logger?)` writes a `warn` record for each circuit breaker state
+  change of a registry's `events` and returns the `Unsubscribe`; nothing subscribes unless it is called.
+
+The decisions are in `docs/adr/0032-http-logging-filter-over-an-optional-observability-peer.md`.
+
 ## One-shot bodies
 
 A `ReadableStream` or an async iterable body can be sent once. `ctx.replayable` is `false` for one,
@@ -221,6 +327,7 @@ try {
 | `HttpConfigError` | `http.config` | `isHttpConfigError` |
 | `OAuth2TokenRefusedError` (`status`, `error`) | `http.oauth2-token-refused` | `isOAuth2TokenRefusedError` |
 | `OAuth2TokenError` | `http.oauth2-token` | `isOAuth2TokenError` |
+| `OAuth2SignedOutError` (`reason`: `"refused"` or `"requested"`) | `http.oauth2-signed-out` | `isOAuth2SignedOutError` |
 | `HttpError` (the base) | any `http.*` | `isHttpError` |
 
 Guards match on `code`, never on class identity, so they hold across two resolved copies of the package.

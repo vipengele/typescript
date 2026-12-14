@@ -18,3 +18,8 @@ test("Node offers async context and exit hooks, but neither %c nor sendBeacon", 
   expect(detectCapability("consoleStyling")).toBe(false);
   expect(detectCapability("sendBeacon")).toBe(false);
 });
+
+test("Node offers Web Locks and BroadcastChannel", () => {
+  expect(detectCapability("webLocks")).toBe(true);
+  expect(detectCapability("broadcastChannel")).toBe(true);
+});
