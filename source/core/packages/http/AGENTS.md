@@ -70,12 +70,22 @@ filters, ADR-0030 (`0030-http-resilience-filters.md`) and, for the OAuth2 filter
   `HttpConfigError` without a `baseUrl`). `OAuth2FilterOptions.authorize` is required on the bare filter. `OAuth2TokenRefusedError`
   (`http.oauth2-token-refused`) and `OAuth2TokenError` (`http.oauth2-token`) live in `errors/http-errors.ts`, as does `OAuth2SignedOutError`
   (`http.oauth2-signed-out`, with a `reason` of `"refused"` or `"requested"`). `OAuth2TokenSource.signOut` is optional and takes an `OAuth2SignOutRequest` (`fetch`, `signal`).
+  `coordinator.ts` holds `createTokenCoordinator` (ADR-0033, `0033-cross-tab-token-coordination-is-a-standalone-coordinator.md`),
+  whose state per scope lives behind the `Symbol.for("vipengele.http.token-coordinator.v1")` slot in
+  `coordinator-realm.ts`. `OAuth2FilterOptions` and `OAuth2Options` are each a union of a `source` shape
+  and a `coordinator` shape, written out, not an `Omit` over a union; `validateOAuth2Options` rejects a
+  `coordinator` given with `source`, `store`, `clock`, `scheduler`, `refreshSkewMs` or `refreshTimeoutMs`,
+  so the builder refuses before it changes. With a `coordinator`, `oauth2Filter` keeps no token of its
+  own: it sends `coordinator.token()`'s token, records the generation, and on a replayable 401 calls
+  `coordinator.refresh(request, generation)`, which answers a superseded generation with the held token
+  and refreshes only the current one.
   Invariants:
   - The token request goes through the raw `ctx.fetch`, never `next`, so no filter sees it.
   - No token value, secret or response content reaches an error message or its `cause`; a `cause` is
     kept only for a thrown `fetch` error or an error from a custom source.
   - A 401 refreshes only when `store.get()?.accessToken` still equals the rejected access token, a
-    string compare, never an object identity compare.
+    string compare, never an object identity compare; with a `coordinator`, only when the rejected
+    generation is the coordinator's current one.
   - The store is never cleared; a rejection is remembered in the filter.
   - The single-flight promise is cleared in `finally`, and a failure is not cached.
   - A replay happens at most once and never for a non-replayable body.

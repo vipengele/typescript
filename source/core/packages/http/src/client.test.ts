@@ -1,6 +1,8 @@
 import { createRegistry, fixedBackoff, isBulkheadFullError, type ResilienceRegistry } from "@vipengele/ts-core-resilience";
+import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clientCredentials } from "./auth";
+import { clientCredentials, createTokenCoordinator, type OAuth2Options } from "./auth";
+import { resetCoordinatorRealm } from "./auth/coordinator-realm";
 import { HttpClient } from "./client";
 import type { HttpFetch } from "./context";
 import { isHttpConfigError, isHttpStatusError } from "./errors/http-errors";
@@ -33,6 +35,7 @@ function recorder(name: string, order: number, log: string[]): Filter {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  resetCoordinatorRealm();
 });
 
 describe("HttpClient verbs", () => {
@@ -608,5 +611,77 @@ describe("oauth2", () => {
     expect(requests[0]?.headers.get("authorization")).toBe(`Basic ${btoa("my-client:my-secret")}`);
     expect(String(requests[0]?.body)).toContain("grant_type=client_credentials");
     expect(requests[1]?.headers.get("authorization")).toBe("Bearer abc123");
+  });
+
+  describe("with a coordinator", () => {
+    function coordinatorOf(getToken: () => Promise<{ accessToken: string }>) {
+      const time = createManualTime(0);
+      return createTokenCoordinator({
+        scope: "api",
+        source: { getToken },
+        clock: time.clock,
+        scheduler: time.scheduler,
+        locks: null,
+        channel: null,
+      });
+    }
+
+    it("sends the coordinator's token to the baseUrl origin only", async () => {
+      const { fetch, calls } = fakeFetch();
+      const coordinator = coordinatorOf(async () => ({ accessToken: "coordinated" }));
+      const client = HttpClient.builder().baseUrl("https://h.test").fetch(fetch).oauth2({ coordinator }).build();
+      await client.get("/x").send();
+      await client.get("https://other.test/x").send();
+      expect(calls.map(authorizationOf)).toEqual(["Bearer coordinated", null]);
+    });
+
+    it("shares one refresh between clients of separate builders given one coordinator", async () => {
+      const { fetch, calls } = fakeFetch();
+      let refreshes = 0;
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const coordinator = coordinatorOf(async () => {
+        refreshes++;
+        await gate;
+        return { accessToken: "shared" };
+      });
+      const first = HttpClient.builder().baseUrl("https://h.test").fetch(fetch).oauth2({ coordinator }).build();
+      const second = HttpClient.builder()
+        .fetch(fetch)
+        .oauth2({ coordinator, authorize: () => true })
+        .build();
+      const sent = Promise.all([first.get("/a").send(), second.get("https://other.test/b").send()]);
+      release();
+      await sent;
+      expect(refreshes).toBe(1);
+      expect(calls.map(authorizationOf)).toEqual(["Bearer shared", "Bearer shared"]);
+    });
+
+    it.each([
+      ["source", { source }],
+      ["store", { store: { get: () => undefined, set: () => {} } }],
+      ["clock", { clock: () => 0 }],
+      ["scheduler", { scheduler: createManualTime(0).scheduler }],
+      ["refreshSkewMs", { refreshSkewMs: 0 }],
+      ["refreshTimeoutMs", { refreshTimeoutMs: 1_000 }],
+    ])("throws HttpConfigError for a coordinator given with %s and leaves the builder unchanged", async (name, extra) => {
+      const coordinator = coordinatorOf(async () => ({ accessToken: "unused" }));
+      for (const authorize of [undefined, () => true]) {
+        const { fetch, calls } = fakeFetch();
+        const builder = HttpClient.builder().fetch(fetch).filter(marker());
+        let thrown: unknown;
+        try {
+          builder.oauth2({ coordinator, authorize, ...extra } as unknown as OAuth2Options);
+        } catch (error) {
+          thrown = error;
+        }
+        expect(isHttpConfigError(thrown)).toBe(true);
+        expect((thrown as Error).message).toContain(name);
+        await builder.build().get("https://h.test/x").send();
+        expect(new Headers(calls[0]?.init.headers).get("x-marker")).toBe("1");
+      }
+    });
   });
 });

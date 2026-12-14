@@ -1,15 +1,30 @@
 import { serializeError } from "@vipengele/ts-core-common/serialization";
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
 import { createRetry, fixedBackoff } from "@vipengele/ts-core-resilience";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { compose } from "../chain";
 import { createRootContext, type HttpFetch, type HttpRequest } from "../context";
 import { dispatch } from "../dispatch";
-import { isHttpConfigError, isOAuth2TokenError, OAuth2TokenError, OAuth2TokenRefusedError } from "../errors/http-errors";
+import {
+  isHttpConfigError,
+  isOAuth2SignedOutError,
+  isOAuth2TokenError,
+  OAuth2TokenError,
+  OAuth2TokenRefusedError,
+} from "../errors/http-errors";
 import { type Filter, filter, Order } from "../filter";
 import { HttpResilienceAttributes } from "../resilience/predicates";
 import { retryFilter } from "../resilience/retry-filter";
 import { clientCredentials } from "./client-credentials";
+import {
+  createTokenCoordinator,
+  type SignedOutEvent,
+  type TokenCoordinator,
+  type TokenCoordinatorChannel,
+  type TokenCoordinatorLocks,
+  type TokenCoordinatorOptions,
+} from "./coordinator";
+import { resetCoordinatorRealm } from "./coordinator-realm";
 import * as barrel from "./index";
 import { type OAuth2FilterOptions, oauth2Filter } from "./oauth2-filter";
 import type { OAuth2Token, OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenStore } from "./token";
@@ -78,7 +93,10 @@ function chainOf(fetch: HttpFetch, ...filters: Filter[]) {
     run(createRootContext({ url: new URL(API_URL), method: "GET", headers: new Headers(), ...init }, fetch));
 }
 
-function setup(answers: Answer[], options: Partial<OAuth2FilterOptions> = {}, reply?: (call: ApiCall, index: number) => Response) {
+/** The options of a filter that refreshes from its own source. */
+type SourceOptions = Extract<OAuth2FilterOptions, { readonly source: OAuth2TokenSource }>;
+
+function setup(answers: Answer[], options: Partial<SourceOptions> = {}, reply?: (call: ApiCall, index: number) => Response) {
   const time = createManualTime(START);
   const source = scriptedSource(...answers);
   const { fetch, calls } = api(reply);
@@ -121,6 +139,10 @@ function trackedUnauthorized(): { response: Response; cancelled: () => boolean }
 
 const authorizations = (calls: ApiCall[]): Array<string | null> => calls.map((call) => call.authorization);
 const reasons = (source: { requests: OAuth2TokenRequest[] }): string[] => source.requests.map((request) => request.reason);
+
+afterEach(() => {
+  resetCoordinatorRealm();
+});
 
 describe("oauth2Filter tokens", () => {
   test("is named oauth2 at Order.AUTH", () => {
@@ -599,3 +621,418 @@ function storeHolding(token: OAuth2Token | undefined): OAuth2TokenStore {
     },
   };
 }
+
+type Listener = (event: { readonly data: unknown }) => void;
+
+/**
+ * A fake BroadcastChannel network: a message reaches every other open channel of its name, cloned,
+ * on a microtask; `hold` queues messages until `release`, modelling delivery lag.
+ */
+function createBus() {
+  const channels = new Set<{ readonly name: string; readonly listeners: Set<Listener> }>();
+  let held: Array<() => void> | undefined;
+  const open = (name: string): TokenCoordinatorChannel => {
+    const channel = { name, listeners: new Set<Listener>() };
+    channels.add(channel);
+    const deliver = (message: unknown): void => {
+      for (const other of [...channels]) {
+        if (other !== channel && other.name === name) {
+          for (const listener of [...other.listeners]) {
+            listener({ data: structuredClone(message) });
+          }
+        }
+      }
+    };
+    return {
+      postMessage(message) {
+        const send = () => deliver(message);
+        if (held === undefined) {
+          queueMicrotask(send);
+        } else {
+          held.push(send);
+        }
+      },
+      addEventListener: (_type, listener) => channel.listeners.add(listener),
+      removeEventListener: (_type, listener) => channel.listeners.delete(listener),
+      close: () => channels.delete(channel),
+    };
+  };
+  return {
+    open,
+    hold() {
+      held = [];
+    },
+    release() {
+      const queued = held ?? [];
+      held = undefined;
+      for (const send of queued) {
+        send();
+      }
+    },
+  };
+}
+
+/** A fake LockManager: one holder per name, waiters granted in order. */
+function createLocks(): TokenCoordinatorLocks {
+  const waiting = new Map<string, Array<() => void>>();
+  const busy = new Set<string>();
+  const next = (name: string): void => waiting.get(name)?.shift()?.();
+  return {
+    request<T>(name: string, _options: { readonly signal?: AbortSignal }, callback: (lock: unknown) => Promise<T>) {
+      return new Promise<T>((resolve, reject) => {
+        const queue = waiting.get(name) ?? [];
+        waiting.set(name, queue);
+        queue.push(() => {
+          busy.add(name);
+          void Promise.resolve()
+            .then(() => callback(null))
+            .then(resolve, reject)
+            .finally(() => {
+              busy.delete(name);
+              next(name);
+            });
+        });
+        if (!busy.has(name)) {
+          next(name);
+        }
+      });
+    },
+  };
+}
+
+/** A server answering 401 to every access token in `rejected`, 200 otherwise, recording every call. */
+function createServer() {
+  const rejected = new Set<string>();
+  const { fetch, calls } = api((call) =>
+    [...rejected].some((token) => call.authorization === `Bearer ${token}`)
+      ? new Response("unauthorized", { status: 401 })
+      : new Response("ok"),
+  );
+  return { fetch, calls, rejected };
+}
+
+/** Tabs on one clock, one bus, one lock manager and one server; each tab is a realm of its own with its own client. */
+function createTabs() {
+  const time = createManualTime(START);
+  const bus = createBus();
+  const locks = createLocks();
+  const server = createServer();
+  function open(source: OAuth2TokenSource, options: Partial<TokenCoordinatorOptions> = {}) {
+    resetCoordinatorRealm();
+    const coordinator = createTokenCoordinator({
+      scope: "api",
+      source,
+      clock: time.clock,
+      scheduler: time.scheduler,
+      locks,
+      channel: bus.open,
+      ...options,
+    });
+    const events: SignedOutEvent[] = [];
+    coordinator.signedOut.on((event) => events.push(event));
+    return { coordinator, events, send: chainOf(server.fetch, oauth2Filter({ coordinator, authorize: () => true })) };
+  }
+  /** The first request of a tab no sibling answers: it asks, waits out the ask and refreshes. */
+  async function alone(send: () => Promise<Response>): Promise<Response> {
+    const pending = send();
+    await until(() => time.pendingSleeps === 1);
+    await time.advance(500);
+    return pending;
+  }
+  return { time, bus, server, open, alone };
+}
+
+/** A tab A holding `first` at generation 1 and a tab B that adopted it from A. */
+async function twoTabs(sourceA: OAuth2TokenSource, sourceB: OAuth2TokenSource) {
+  const tabs = createTabs();
+  const a = tabs.open(sourceA);
+  await tabs.alone(a.send);
+  const b = tabs.open(sourceB);
+  await b.send();
+  return { tabs, a, b };
+}
+
+const refusal = (): OAuth2TokenRefusedError => new OAuth2TokenRefusedError({ tokenUrl: TOKEN_URL, status: 400, error: "invalid_grant" });
+
+/** A coordinator alone in its realm, with no lock and no channel, on a manual clock. */
+function inRealm(source: OAuth2TokenSource): TokenCoordinator {
+  const time = createManualTime(START);
+  return createTokenCoordinator({ scope: "api", source, clock: time.clock, scheduler: time.scheduler, locks: null, channel: null });
+}
+
+describe("oauth2Filter with a coordinator", () => {
+  test("sends the coordinator's token and keeps none of its own", async () => {
+    const source = scriptedSource({ accessToken: "coordinated" });
+    const coordinator = inRealm(source);
+    const { fetch, calls } = api();
+    const send = chainOf(fetch, oauth2Filter({ coordinator, authorize: () => true }));
+
+    await send();
+    await send();
+
+    expect(authorizations(calls)).toEqual(["Bearer coordinated", "Bearer coordinated"]);
+    expect(coordinator.current()).toEqual({ token: { accessToken: "coordinated" }, generation: 1 });
+    expect(reasons(source)).toEqual(["initial"]);
+  });
+
+  test("without locks or a channel, filters sharing a coordinator refresh once for concurrent requests and concurrent 401s", async () => {
+    const gate = deferred<OAuth2Token>();
+    const source = scriptedSource({ accessToken: "a" }, () => gate.promise);
+    const coordinator = inRealm(source);
+    const server = createServer();
+    const first = chainOf(server.fetch, oauth2Filter({ coordinator, authorize: () => true }));
+    const second = chainOf(server.fetch, oauth2Filter({ coordinator, authorize: () => true }));
+
+    await Promise.all([first(), second(), first()]);
+    server.rejected.add("a");
+    const responses = Promise.all([first(), second()]);
+    await until(() => source.requests.length === 2);
+    gate.resolve({ accessToken: "b" });
+
+    expect((await responses).map((response) => response.status)).toEqual([200, 200]);
+    expect(reasons(source)).toEqual(["initial", "rejected"]);
+    expect(authorizations(server.calls)).toEqual(["Bearer a", "Bearer a", "Bearer a", "Bearer a", "Bearer a", "Bearer b", "Bearer b"]);
+  });
+
+  test("passes a request authorize declines, or one carrying its own Authorization, through without a token", async () => {
+    const source = scriptedSource({ accessToken: "a" });
+    const coordinator = inRealm(source);
+    const { fetch, calls } = api(() => new Response("no", { status: 401 }));
+    const declining = chainOf(fetch, oauth2Filter({ coordinator, authorize: () => false }));
+    const accepting = chainOf(fetch, oauth2Filter({ coordinator, authorize: () => true }));
+
+    await declining();
+    const own = await accepting({ headers: new Headers({ Authorization: "Basic abc" }) });
+
+    expect(own.status).toBe(401);
+    expect(authorizations(calls)).toEqual([null, "Basic abc"]);
+    expect(source.requests).toHaveLength(0);
+  });
+
+  test("a 401 on the current generation cancels its body, refreshes and replays once; a 401 to the replay is returned and the next request refreshes", async () => {
+    const source = scriptedSource({ accessToken: "a" }, { accessToken: "b" }, { accessToken: "c" });
+    const coordinator = inRealm(source);
+    const first = trackedUnauthorized();
+    const { fetch, calls } = api((call, index) => (index === 0 ? first.response : rejecting("b")(call)));
+    const send = chainOf(fetch, oauth2Filter({ coordinator, authorize: () => true }));
+
+    const replayed = await send();
+
+    expect(first.cancelled()).toBe(true);
+    expect(replayed.status).toBe(401);
+    await expect(replayed.text()).resolves.toBe("unauthorized");
+    expect(authorizations(calls)).toEqual(["Bearer a", "Bearer b"]);
+
+    expect((await send()).status).toBe(200);
+    expect((await send()).status).toBe(200);
+    expect(reasons(source)).toEqual(["initial", "rejected", "rejected"]);
+    expect(authorizations(calls)).toEqual(["Bearer a", "Bearer b", "Bearer c", "Bearer c"]);
+  });
+
+  test("replays a 401 with no body", async () => {
+    const source = scriptedSource({ accessToken: "a" }, { accessToken: "b" });
+    const coordinator = inRealm(source);
+    const { fetch, calls } = api((call) => (call.authorization === "Bearer a" ? new Response(null, { status: 401 }) : new Response("ok")));
+
+    expect((await chainOf(fetch, oauth2Filter({ coordinator, authorize: () => true }))()).status).toBe(200);
+    expect(calls).toHaveLength(2);
+  });
+
+  test("a non-replayable 401 is returned untouched and the next request refreshes with reason rejected", async () => {
+    const source = scriptedSource({ accessToken: "a" }, { accessToken: "b" });
+    const coordinator = inRealm(source);
+    const { fetch, calls } = api(rejecting("a"));
+    const send = chainOf(fetch, oauth2Filter({ coordinator, authorize: () => true }));
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close();
+      },
+    });
+
+    const response = await send({ method: "POST", body });
+
+    expect(response.status).toBe(401);
+    await expect(response.text()).resolves.toBe("unauthorized");
+    expect(reasons(source)).toEqual(["initial"]);
+
+    expect((await send()).status).toBe(200);
+    expect(reasons(source)).toEqual(["initial", "rejected"]);
+    expect(authorizations(calls)).toEqual(["Bearer a", "Bearer b"]);
+  });
+});
+
+describe("oauth2Filter with a coordinator across tabs", () => {
+  test("a new tab adopts a sibling's token, and refreshes only when nobody answers", async () => {
+    const tabs = createTabs();
+    const sourceA = scriptedSource({ accessToken: "shared", expiresAt: START + HOUR });
+    const a = tabs.open(sourceA);
+    await tabs.alone(a.send);
+    const sourceB = scriptedSource({ accessToken: "unused" });
+    const b = tabs.open(sourceB);
+
+    await b.send();
+
+    expect(sourceA.requests).toHaveLength(1);
+    expect(sourceB.requests).toHaveLength(0);
+    expect(authorizations(tabs.server.calls)).toEqual(["Bearer shared", "Bearer shared"]);
+    expect(b.coordinator.current()).toEqual(a.coordinator.current());
+  });
+
+  test("two tabs never refresh concurrently, and the second adopts the first's token", async () => {
+    let active = 0;
+    let most = 0;
+    const gate = deferred<void>();
+    const refreshing = async (): Promise<OAuth2Token> => {
+      active++;
+      most = Math.max(most, active);
+      await gate.promise;
+      active--;
+      return { accessToken: "second" };
+    };
+    const sourceA = scriptedSource({ accessToken: "first" }, refreshing);
+    const sourceB = scriptedSource(refreshing);
+    const { tabs, a, b } = await twoTabs(sourceA, sourceB);
+    tabs.server.rejected.add("first");
+
+    const responses = Promise.all([a.send(), b.send()]);
+    await until(() => active === 1 && tabs.server.calls.length === 4);
+    gate.resolve();
+
+    expect((await responses).map((response) => response.status)).toEqual([200, 200]);
+    expect(most).toBe(1);
+    expect(sourceA.requests.length + sourceB.requests.length).toBe(2);
+    expect(a.coordinator.current()).toEqual(b.coordinator.current());
+    expect(authorizations(tabs.server.calls).slice(4)).toEqual(["Bearer second", "Bearer second"]);
+  });
+
+  test("a 401 on a generation a sibling superseded replays with the current token without refreshing", async () => {
+    const tabs = createTabs();
+    const sourceA = scriptedSource({ accessToken: "first" });
+    const a = tabs.open(sourceA);
+    await tabs.alone(a.send);
+    const sourceB = scriptedSource({ accessToken: "second" });
+    const b = tabs.open(sourceB);
+    await b.send();
+    const calls: Array<string | null> = [];
+    const fetch: HttpFetch = async (_input, init) => {
+      const authorization = new Headers(init.headers).get("authorization");
+      calls.push(authorization);
+      if (authorization === "Bearer first") {
+        await b.coordinator.refresh({ fetch: tabs.server.fetch }, 1);
+        await until(() => a.coordinator.current()?.generation === 2);
+        return new Response("unauthorized", { status: 401 });
+      }
+      return new Response("ok");
+    };
+    const send = chainOf(fetch, oauth2Filter({ coordinator: a.coordinator, authorize: () => true }));
+
+    expect((await send()).status).toBe(200);
+
+    expect(calls).toEqual(["Bearer first", "Bearer second"]);
+    expect(reasons(sourceA)).toEqual(["initial"]);
+    expect(reasons(sourceB)).toEqual(["rejected"]);
+  });
+
+  test("a refused refresh adopts a newer token a sibling broadcast meanwhile, signing nobody out", async () => {
+    const tabs = createTabs();
+    const sourceA = scriptedSource({ accessToken: "first" }, () => {
+      tabs.bus.release();
+      return Promise.reject(refusal());
+    });
+    const sourceB = scriptedSource({ accessToken: "second" });
+    const a = tabs.open(sourceA);
+    await tabs.alone(a.send);
+    const b = tabs.open(sourceB);
+    await b.send();
+    tabs.server.rejected.add("first");
+    tabs.bus.hold();
+
+    expect((await b.send()).status).toBe(200);
+    expect((await a.send()).status).toBe(200);
+
+    expect(reasons(sourceA)).toEqual(["initial", "rejected"]);
+    expect(reasons(sourceB)).toEqual(["rejected"]);
+    expect(authorizations(tabs.server.calls).slice(-2)).toEqual(["Bearer first", "Bearer second"]);
+    expect([...a.events, ...b.events]).toEqual([]);
+  });
+
+  test("a refresh refused twice signs every tab out and rejects every waiting request as signed out", async () => {
+    const sourceA = scriptedSource({ accessToken: "first" }, refusal());
+    const sourceB = scriptedSource({ accessToken: "unused" });
+    const { tabs, a, b } = await twoTabs(sourceA, sourceB);
+    tabs.server.rejected.add("first");
+
+    const failures = Promise.all([failureOf(() => a.send()), failureOf(() => a.send()), failureOf(() => b.send())]);
+    const errors = await failures;
+
+    expect(errors.every(isOAuth2SignedOutError)).toBe(true);
+    expect(reasons(sourceA)).toEqual(["initial", "rejected", "rejected"]);
+    expect(sourceB.requests).toHaveLength(0);
+    expect(a.events).toEqual([{ reason: "refused", generation: 2 }]);
+    expect(b.events).toEqual([{ reason: "refused", generation: 2 }]);
+    expect(isOAuth2SignedOutError(await failureOf(() => b.send()))).toBe(true);
+  });
+
+  test("a transport failure on refresh signs nobody out, and the next request tries again", async () => {
+    const unreachable = new OAuth2TokenError({ tokenUrl: TOKEN_URL, reason: "the token endpoint could not be reached" });
+    const sourceA = scriptedSource({ accessToken: "first" }, unreachable, { accessToken: "second" });
+    const sourceB = scriptedSource({ accessToken: "unused" });
+    const { tabs, a, b } = await twoTabs(sourceA, sourceB);
+    tabs.server.rejected.add("first");
+
+    expect(await failureOf(() => a.send())).toBe(unreachable);
+    expect([...a.events, ...b.events]).toEqual([]);
+
+    expect((await a.send()).status).toBe(200);
+    expect((await b.send()).status).toBe(200);
+    expect(reasons(sourceA)).toEqual(["initial", "rejected", "rejected"]);
+    expect(authorizations(tabs.server.calls).slice(-2)).toEqual(["Bearer second", "Bearer second"]);
+  });
+});
+
+describe("oauth2Filter coordinator options", () => {
+  const coordinatorFor = (): TokenCoordinator =>
+    createTokenCoordinator({ scope: "options", source: scriptedSource({ accessToken: "a" }), locks: null, channel: null });
+
+  test.each([
+    ["source", { source: scriptedSource({ accessToken: "a" }) }],
+    ["store", { store: storeHolding(undefined) }],
+    ["clock", { clock: () => START }],
+    ["scheduler", { scheduler: createManualTime(START).scheduler }],
+    ["refreshSkewMs", { refreshSkewMs: 0 }],
+    ["refreshTimeoutMs", { refreshTimeoutMs: 1_000 }],
+  ])("rejects a coordinator given with %s, naming it", (name, extra) => {
+    const options = { coordinator: coordinatorFor(), authorize: () => true, ...extra } as unknown as OAuth2FilterOptions;
+
+    const error = (() => {
+      try {
+        oauth2Filter(options);
+      } catch (thrown) {
+        return thrown;
+      }
+    })();
+
+    expect(isHttpConfigError(error)).toBe(true);
+    expect((error as Error).message).toContain(name);
+  });
+
+  test.each([
+    ["null", null],
+    ["an object without token", {}],
+    ["an object without refresh", { token: async () => undefined }],
+  ])("rejects a coordinator that is %s", (_name, coordinator) => {
+    const options = { coordinator, authorize: () => true } as unknown as OAuth2FilterOptions;
+
+    expect(() => oauth2Filter(options)).toThrowError(/createTokenCoordinator/);
+  });
+
+  test("rejects a coordinator without authorize", () => {
+    const options = { coordinator: coordinatorFor() } as unknown as OAuth2FilterOptions;
+
+    expect(() => oauth2Filter(options)).toThrowError(/authorize/);
+  });
+
+  test("the barrel exports createTokenCoordinator", () => {
+    expect(barrel.createTokenCoordinator).toBe(createTokenCoordinator);
+  });
+});

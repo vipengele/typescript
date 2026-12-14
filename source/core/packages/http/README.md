@@ -5,7 +5,7 @@ chain of filters for cross-cutting behaviour, and typed errors.
 
 | Entry point | What it holds |
 |-------------|---------------|
-| `@vipengele/ts-core-http` | `HttpClient`, `filter`, `Order`, `oauth2Filter`, `clientCredentials`, `isOneShotBody` and the types, plus the errors |
+| `@vipengele/ts-core-http` | `HttpClient`, `filter`, `Order`, `oauth2Filter`, `clientCredentials`, `createTokenCoordinator`, `isOneShotBody` and the types, plus the errors |
 | `@vipengele/ts-core-http/errors` | `HttpStatusError`, `HttpConfigError`, `OAuth2TokenRefusedError`, `OAuth2TokenError`, `OAuth2SignedOutError` and their guards |
 | `@vipengele/ts-core-http/logging` | `loggingFilter`, `logCircuitTransitions` and `LoggingFilterOptions`; needs the optional peer `@vipengele/ts-core-observability` |
 
@@ -91,6 +91,49 @@ from a token the server rejects. The decisions are in
 Every client built from `extend()` of one client shares its filter, so it shares the token and the
 in-flight refresh. The shared filter keeps the origin the first client was built with, even when the
 extension sets another `baseUrl`; calling `.oauth2()` on the extension builds a new filter for it.
+
+### Cross-tab coordination
+
+Where the provider rotates the refresh token on every grant, each refresh invalidates the previous
+access token, so two tabs refreshing on their own sign each other out. `createTokenCoordinator`
+shares one access token between every tab of a scope; pass it to `.oauth2()` or `oauth2Filter` as
+`coordinator`, in place of `source`. The decisions are in
+`docs/adr/0033-cross-tab-token-coordination-is-a-standalone-coordinator.md`.
+
+```ts
+import { HttpClient, createTokenCoordinator } from "@vipengele/ts-core-http";
+
+const coordinator = createTokenCoordinator({ scope: "api", source: mySessionSource });
+coordinator.signedOut.on(({ reason }) => showSignIn(reason));
+
+const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ coordinator }).build();
+```
+
+- The coordinator owns the source, the clock, the scheduler, `refreshSkewMs` and `refreshTimeoutMs`;
+  giving `coordinator` with any of them, or with `store`, throws an `HttpConfigError`. A client
+  without a refresh token that rotates has no need of one.
+- `scope` is required and names the Web Lock and the `BroadcastChannel` the tabs share. It is never
+  derived from a URL: two clients share a token only when they name the same scope. Every
+  coordinator for a scope in one page shares one state, whichever copy of the package created it.
+- Every token carries a generation, one number shared by every tab of the scope. A request records
+  the generation it was sent with; a 401 to a token another tab has already replaced replays once
+  with the current token and does not refresh, and a 401 to the current one refreshes and replays
+  once. A request whose body can be sent only once is never replayed.
+- A tab holding no token asks its siblings first and waits `askTimeoutMs` (500 by default, 0 never
+  asks); it adopts a token a sibling answers with and refreshes only when nobody does. Refreshes run
+  one at a time across tabs, under the lock.
+- A refused refresh (`OAuth2TokenRefusedError`) adopts a newer token a sibling broadcast meanwhile,
+  or is retried once; a second refusal signs every tab out. A transport failure (`OAuth2TokenError`)
+  signs nobody out, and the next request tries again.
+- `coordinator.signOut()` calls the source's optional `signOut`, drops the token and signs every tab
+  out. `signedOut` fires in every tab with `reason` `"requested"` or `"refused"`, and every waiting or
+  later request rejects with an `OAuth2SignedOutError` until `coordinator.resume()`. `close()`
+  releases the handle; the channel closes once every handle for the scope is closed, since an open
+  channel keeps a Node process alive.
+- Web Locks and `BroadcastChannel` are detected on `globalThis` (`detectCapability("webLocks")`,
+  `detectCapability("broadcastChannel")`), and `locks` and `channel` options replace them. Where the
+  runtime lacks either, or an option is `null`, the coordinator falls back to a single refresh at a
+  time within its own realm plus the generation check, without an error.
 
 ## Terminals
 
