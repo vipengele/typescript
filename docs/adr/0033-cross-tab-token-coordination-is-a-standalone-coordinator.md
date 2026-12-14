@@ -67,7 +67,10 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
 
 7. **Sign-out is an event and an error.** `signOut()` calls the source's optional `signOut`, drops
    the token, bumps the generation and broadcasts. A sign-out caused by a second refusal does not
-   call the source's `signOut`: the provider-side cookie is left alone. A coordinator stays signed
+   call the source's `signOut`: the provider-side cookie is left alone. A requested sign-out ends
+   every tab's session regardless of generation, since a token a sibling installed while the
+   sign-out was in transit was minted around the revocation; a refused one ends only the session of
+   a tab not holding a newer token, which is the refusal's answer. A coordinator stays signed
    out, rejecting every request with the error, until `resume()`; a refresh in flight when a
    sign-out lands discards its token. A signed-out tab never adopts a sibling's token, so
    `resume()` is broadcast as a `resumed` message carrying the tab id and generation: every tab of

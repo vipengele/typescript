@@ -355,8 +355,10 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
       return;
     }
     if (message.type === "signed-out") {
-      if (message.generation >= generation) {
-        endSession(message.reason, message.generation);
+      // A requested sign-out ends the session whatever token this tab installed meanwhile; a refused
+      // one leaves a tab holding a newer token signed in, since that token is the refusal's answer.
+      if (message.reason === "requested" || message.generation >= generation) {
+        endSession(message.reason, Math.max(generation, message.generation));
         signedOut.emit({ reason: message.reason, generation });
       }
       return;
@@ -573,8 +575,10 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * calling the source's `signOut`. Any other failure (`OAuth2TokenError`) rejects the waiters and
  * leaves the held token and generation as they were; the next request tries again.
  *
- * **Sign-out.** A sign-out is broadcast to every sibling, which signs out with the same reason and
- * generation without broadcasting again or calling its source's `signOut`. Once signed out, every
+ * **Sign-out.** A sign-out is broadcast to every sibling, which signs out with the same reason, at
+ * the higher of its own generation and the sign-out's, without broadcasting again or calling its
+ * source's `signOut`. A requested sign-out ends every tab's session whatever its generation; a
+ * refused one ends only the session of a tab not holding a newer token. Once signed out, every
  * waiter and every later request rejects with an `OAuth2SignedOutError` until `resume()`, and a
  * refresh in flight when the sign-out landed discards its token. A signed-out tab never adopts a
  * sibling's token; only a resume leaves the signed-out state. `resume()` is broadcast with the

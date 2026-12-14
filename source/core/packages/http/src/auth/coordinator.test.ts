@@ -948,7 +948,7 @@ describe("createTokenCoordinator across tabs", () => {
     expect(isOAuth2SignedOutError(await failureOf(() => b.coordinator.token(request())))).toBe(true);
   });
 
-  test("a signed-out tab adopts no token, hears no second sign-out, and ignores a sign-out older than its generation", async () => {
+  test("a signed-out tab adopts no token, hears no second sign-out, and ignores a refused sign-out older than its generation", async () => {
     const tabs = createTabs();
     const a = tabs.open(scriptedSource({ accessToken: "a1" }));
     await tabs.alone(a.coordinator);
@@ -957,14 +957,47 @@ describe("createTokenCoordinator across tabs", () => {
     await settle();
     expect(b.coordinator.current()?.generation).toBe(1);
 
-    tabs.bus.inject({ type: "signed-out", tab: "x", generation: 0, reason: "requested" });
+    tabs.bus.inject({ type: "signed-out", tab: "x", generation: 0, reason: "refused" });
     expect(a.events).toEqual([]);
+    expect(a.coordinator.current()?.generation).toBe(1);
     await a.coordinator.signOut();
     tabs.bus.inject({ type: "token", tab: "x", generation: 99, token: { accessToken: "late" } });
     tabs.bus.inject({ type: "signed-out", tab: "x", generation: 99, reason: "refused" });
 
     expect(a.coordinator.current()).toBeUndefined();
     expect(a.events.map((e) => e.reason)).toEqual(["requested"]);
+  });
+
+  test("a requested sign-out below a tab's generation still signs it out, once, without lowering its generation", async () => {
+    const tabs = createTabs();
+    const a = tabs.open(scriptedSource({ accessToken: "a1" }, { accessToken: "a2" }, { accessToken: "a3" }), { askTimeoutMs: 0 });
+    await a.coordinator.token(request());
+    await a.coordinator.refresh(request(), 1);
+    await a.coordinator.refresh(request(), 2);
+    expect(a.coordinator.current()?.generation).toBe(3);
+
+    tabs.bus.inject({ type: "signed-out", tab: "x", generation: 2, reason: "requested" });
+    tabs.bus.inject({ type: "signed-out", tab: "y", generation: 2, reason: "requested" });
+    await settle();
+
+    expect(a.coordinator.current()).toBeUndefined();
+    expect(a.events).toEqual([{ reason: "requested", generation: 3 }]);
+    expect(tabs.bus.of("signed-out")).toEqual([]);
+    expect(isOAuth2SignedOutError(await failureOf(() => a.coordinator.token(request())))).toBe(true);
+  });
+
+  test("a refused sign-out below a tab's generation leaves it signed in with its token", async () => {
+    const tabs = createTabs();
+    const a = tabs.open(scriptedSource({ accessToken: "a1" }, { accessToken: "a2" }), { askTimeoutMs: 0 });
+    await a.coordinator.token(request());
+    await a.coordinator.refresh(request(), 1);
+
+    tabs.bus.inject({ type: "signed-out", tab: "x", generation: 1, reason: "refused" });
+    await settle();
+
+    expect(a.coordinator.current()).toEqual({ token: { accessToken: "a2" }, generation: 2 });
+    expect(a.events).toEqual([]);
+    expect(await a.coordinator.token(request())).toEqual({ token: { accessToken: "a2" }, generation: 2 });
   });
 
   test("a transport failure signs nobody out and leaves every tab's token as it was", async () => {
