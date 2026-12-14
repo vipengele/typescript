@@ -1,5 +1,6 @@
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
 import { createTestSink, Logging, type LogRecord, type TestSink } from "@vipengele/ts-core-observability/logger";
+import { composePolicies, secretKeys } from "@vipengele/ts-core-redaction";
 import { createCircuitBreaker, createRetry, fixedBackoff, isCircuitOpenError } from "@vipengele/ts-core-resilience";
 import { afterEach, describe, expect, test } from "vitest";
 import { compose } from "../chain";
@@ -520,6 +521,45 @@ describe("loggingFilter headers", () => {
 
     expect(Object.keys(only(sink).attributes).filter((key) => key.includes("headers"))).toEqual([]);
     expectNoSecrets(sink);
+  });
+});
+
+describe("loggingFilter redaction", () => {
+  const redaction = { policy: composePolicies(secretKeys, { keys: [{ segments: "key" }, { segments: "sig" }] }) };
+  const KEYED_URL = "https://api.test/things?key=k-123&sig=s-456&page=2";
+
+  test("redacts url.full with the given policy", async () => {
+    const { sink, logging } = setup({ redaction });
+
+    await chainOf(answering(200), logging)({ url: new URL(KEYED_URL) });
+
+    // biome-ignore lint/security/noSecrets: the redacted form of KEYED_URL, flagged only for its shape
+    expect(only(sink).attributes["url.full"]).toBe("https://api.test/things?key=[REDACTED]&sig=[REDACTED]&page=2");
+  });
+
+  test("redacts a thrown message with the given policy", async () => {
+    const { sink, logging } = setup({ redaction });
+    const fetch: HttpFetch = async () => {
+      throw new TypeError(`fetch ${KEYED_URL} failed, redirected from https://other.test/?sig=s-789`);
+    };
+
+    await failureOf(() => chainOf(fetch, logging)({ url: new URL(KEYED_URL) }));
+
+    expect(only(sink).attributes["error.message"]).toBe(
+      // biome-ignore lint/security/noSecrets: the redacted form of the thrown message, flagged only for its shape
+      "fetch https://api.test/things?key=[REDACTED]&sig=[REDACTED]&page=2 failed, redirected from https://other.test/?sig=[REDACTED]",
+    );
+  });
+
+  test("redacts headers with the given policy", async () => {
+    const { sink, logging } = setup({ headers: true, redaction });
+    const fetch: HttpFetch = async () => new Response("ok", { headers: { "X-Sig": "s-456" } });
+
+    await chainOf(fetch, logging)({ headers: new Headers({ "X-Api-Key": "k-123", Accept: "text/plain" }) });
+
+    const { attributes } = only(sink);
+    expect(attributes["http.request.headers"]).toEqual({ accept: "text/plain", "x-api-key": "[REDACTED]" });
+    expect(attributes["http.response.headers"]).toEqual({ "content-type": "text/plain;charset=UTF-8", "x-sig": "[REDACTED]" });
   });
 });
 
