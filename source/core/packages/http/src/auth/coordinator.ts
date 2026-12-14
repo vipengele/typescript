@@ -1,7 +1,9 @@
 import { type Clock, type Scheduler, systemClock, systemScheduler } from "@vipengele/ts-core-common";
+import { detectCapability, type RuntimeSource } from "@vipengele/ts-core-common/runtime";
 import type { Listenable } from "@vipengele/ts-core-resilience";
 import type { HttpFetch } from "../context";
 import { HttpConfigError, isOAuth2TokenRefusedError, OAuth2SignedOutError } from "../errors/http-errors";
+import { scopeState } from "./coordinator-realm";
 import type { OAuth2Token, OAuth2TokenRequest, OAuth2TokenSource } from "./token";
 import {
   assertBearer,
@@ -11,9 +13,13 @@ import {
   obtainToken,
   raceSignal,
   refreshAtOf,
+  tokenError,
   validateTokenOptions,
   withDeadline,
 } from "./token-support";
+
+/** How long a coordinator holding no token waits for a sibling's answer, unless its options say otherwise. */
+const DEFAULT_ASK_TIMEOUT_MS = 500;
 
 /** The Web Locks a coordinator takes its scope's lock from; `navigator.locks` fits. */
 export interface TokenCoordinatorLocks {
@@ -44,11 +50,11 @@ export type TokenCoordinatorOptions = {
   readonly refreshSkewMs?: number;
   /** How long one call to the source, or to its `signOut`, may take before it is aborted and fails. Defaults to 30 000 ms. */
   readonly refreshTimeoutMs?: number;
-  /** How long a coordinator holding no token waits for a sibling's answer before refreshing; 0 never asks. */
+  /** How long a coordinator holding no token waits for a sibling's answer before refreshing; 0 never asks. Defaults to 500 ms. */
   readonly askTimeoutMs?: number;
-  /** The locks to coordinate refreshes with; `null` takes none. */
+  /** The locks to coordinate refreshes with; `null` takes none. Defaults to `navigator.locks` where the runtime has Web Locks. */
   readonly locks?: TokenCoordinatorLocks | null;
-  /** Opens the scope's channel, given its name; `null` opens none. */
+  /** Opens the scope's channel, given its name; `null` opens none. Defaults to a `BroadcastChannel` where the runtime has one. */
   readonly channel?: ((name: string) => TokenCoordinatorChannel) | null;
 };
 
@@ -94,13 +100,17 @@ export interface TokenCoordinator {
   signOut(): Promise<void>;
   /** Leaves the signed-out state, so the next request acquires a token again. */
   resume(): void;
-  /** Closes the coordinator's channel, if it opened one; the token keeps working in this realm. */
+  /**
+   * Releases this handle, once however often it is called. The scope's channel closes when every
+   * handle for the scope in the realm is closed; the token keeps working in this realm.
+   */
   close(): void;
   /** Fires on every sign-out, whether `signOut()` asked for it or the source refused twice. */
   readonly signedOut: Listenable<SignedOutEvent>;
 }
 
-type Held = CoordinatedToken & { readonly refreshAt: number };
+/** The held token, when it turns stale, and the tab that installed it, which a tie at its generation is settled by. */
+type Held = CoordinatedToken & { readonly refreshAt: number; readonly tab: string };
 
 type Emitter<E> = { readonly listenable: Listenable<E>; emit(event: E): void };
 
@@ -152,44 +162,103 @@ function validateCoordinatorOptions(options: TokenCoordinatorOptions): void {
   }
 }
 
+/** A token as it travels between tabs: the access token and its expiry, nothing the source added. */
+type WireToken = { readonly accessToken: string; readonly expiresAt?: number };
+
 /**
- * Creates a {@link TokenCoordinator} for `scope`, wrapping `source`.
- *
- * **Generation.** Every installed token takes `max(own, highest seen) + 1`, and a sign-out moves the
- * generation on as well, so a request records the generation it was sent with and a 401 on an older
- * one is answered with the held token instead of a refresh.
- *
- * **Staleness.** When a token is installed the coordinator fixes `refreshAt = expiresAt -
- * min(refreshSkewMs, (expiresAt - now) / 2)`; a token without `expiresAt` is used until a server
- * rejects it. An access token outside the RFC 6750 `b64token` charset is never installed and fails
- * with an `OAuth2TokenError` that does not carry its value.
- *
- * **Refresh.** One refresh runs at a time; every request needing a token meanwhile waits on it, and
- * a waiter's own signal aborts only that waiter. Each call to the source runs on a signal aborted
- * after `refreshTimeoutMs`, failing with an `OAuth2TokenError` without a cause. A refusal
- * (`OAuth2TokenRefusedError`) is retried once; a second refusal signs out with reason `"refused"`
- * without calling the source's `signOut`. Any other failure (`OAuth2TokenError`) rejects the waiters
- * and leaves the held token and generation as they were; the next request tries again.
- *
- * **Sign-out.** Once signed out, every waiter and every later request rejects with an
- * `OAuth2SignedOutError` until `resume()`, and a refresh in flight when the sign-out landed discards
- * its token.
- *
- * @throws HttpConfigError when `scope` is not a non-empty string, `source` has no `getToken` method,
- *   `refreshSkewMs` is negative or not finite, `refreshTimeoutMs` is not a finite number above zero,
- *   `askTimeoutMs` is negative or not finite, `fetch` or `channel` is not a function, or `locks` has
- *   no `request` method.
+ * What tabs of a scope tell each other. `tab` names the sender; a message carries nothing beyond a
+ * token, a generation, a sign-out reason and that tab id.
  */
-export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenCoordinator {
-  validateCoordinatorOptions(options);
+type Message =
+  | { readonly type: "ask"; readonly tab: string }
+  | { readonly type: "token" | "answer"; readonly tab: string; readonly generation: number; readonly token?: OAuth2Token }
+  | { readonly type: "signed-out"; readonly tab: string; readonly generation: number; readonly reason: SignedOutEvent["reason"] };
+
+/** A sibling's token, or `undefined` when it is not an object with a `b64token` access token and a finite or absent expiry. */
+function readToken(value: unknown): OAuth2Token | undefined {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const { accessToken, expiresAt } = value as Record<string, unknown>;
+  if (typeof accessToken !== "string" || !(expiresAt === undefined || Number.isFinite(expiresAt))) {
+    return undefined;
+  }
+  const token: OAuth2Token = expiresAt === undefined ? { accessToken } : { accessToken, expiresAt: expiresAt as number };
+  try {
+    assertBearer(token);
+  } catch {
+    return undefined;
+  }
+  return token;
+}
+
+/** A sibling's message, or `undefined` for anything malformed: a sibling is another program, so nothing it sends is trusted. */
+function readMessage(data: unknown): Message | undefined {
+  if (typeof data !== "object" || data === null) {
+    return undefined;
+  }
+  const { type, tab, generation, token, reason } = data as Record<string, unknown>;
+  if (typeof tab !== "string" || tab === "") {
+    return undefined;
+  }
+  if (type === "ask") {
+    return { type, tab };
+  }
+  if (!Number.isSafeInteger(generation) || (generation as number) < 0) {
+    return undefined;
+  }
+  const at = generation as number;
+  if (type === "signed-out") {
+    return reason === "refused" || reason === "requested" ? { type, tab, generation: at, reason } : undefined;
+  }
+  if (type === "answer" && token === undefined) {
+    return { type, tab, generation: at };
+  }
+  const read = type === "token" || type === "answer" ? readToken(token) : undefined;
+  return read === undefined ? undefined : { type: type as "token" | "answer", tab, generation: at, token: read };
+}
+
+/** A random tab id; a tie between two tokens at one generation goes to the lower one. */
+function newTabId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** `navigator.locks` when the runtime has Web Locks, read from `globalThis` when a scope's state is created. */
+function platformLocks(): TokenCoordinatorLocks | undefined {
+  return detectCapability("webLocks", globalThis as RuntimeSource) ? (globalThis.navigator as Navigator).locks : undefined;
+}
+
+/** Opens a `BroadcastChannel` when the runtime has one, read from `globalThis` when a scope's state is created. */
+function platformChannel(): ((name: string) => TokenCoordinatorChannel) | undefined {
+  return detectCapability("broadcastChannel", globalThis as RuntimeSource) ? (name) => new BroadcastChannel(name) : undefined;
+}
+
+/**
+ * The state of one Coordination Scope in one realm, held in the realm's slot and shared by every
+ * coordinator created for the scope, from any copy of the package. The realm is one tab, so the
+ * token, the generation, the refresh in flight, the signed-out state, the tab id, the lock and the
+ * channel all belong here; a coordinator is only a handle that keeps the channel open.
+ */
+type ScopeCoordinator = Omit<TokenCoordinator, "close"> & {
+  /** Registers a handle and opens the channel if none is open; the returned close is idempotent, and the last one closes the channel. */
+  attach(): () => void;
+};
+
+function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordinator {
   const {
+    scope,
     source,
     clock = systemClock,
     scheduler = systemScheduler,
     refreshSkewMs = DEFAULT_REFRESH_SKEW_MS,
     refreshTimeoutMs = DEFAULT_REFRESH_TIMEOUT_MS,
+    askTimeoutMs = DEFAULT_ASK_TIMEOUT_MS,
   } = options;
   const fetch: HttpFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const locks = options.locks === undefined ? platformLocks() : (options.locks ?? undefined);
+  const openChannel = options.channel === undefined ? platformChannel() : (options.channel ?? undefined);
+  const name = `vipengele.http.token-coordinator:${scope}`;
+  const tab = newTabId();
   const signedOut = createEmitter<SignedOutEvent>();
 
   let held: Held | undefined;
@@ -201,57 +270,179 @@ export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenC
   let inFlight: Promise<CoordinatedToken> | undefined;
   /** Aborted, with the `OAuth2SignedOutError` as its reason, when the session signs out. */
   let session = new AbortController();
+  let channel: TokenCoordinatorChannel | undefined;
+  let attached = 0;
+  /** Ends the wait for answers early, once a sibling's token was adopted. */
+  let wakeAsk: (() => void) | undefined;
 
   function snapshot(current: Held): CoordinatedToken {
     return { token: current.token, generation: current.generation };
   }
 
-  /** Drops the token, moves the generation on and rejects every waiter with an `OAuth2SignedOutError`. */
-  function endSession(reason: SignedOutEvent["reason"]): number {
+  /** The held token when a request may use it: not rejected and not stale. */
+  function usable(): Held | undefined {
+    return held !== undefined && held.generation !== rejected && clock() < held.refreshAt ? held : undefined;
+  }
+
+  function post(message: Message): void {
+    channel?.postMessage(message);
+  }
+
+  const wire = (token: OAuth2Token): WireToken => ({ accessToken: token.accessToken, expiresAt: token.expiresAt });
+
+  /** Drops the token, moves the generation to `to` and rejects every waiter with an `OAuth2SignedOutError`. */
+  function endSession(reason: SignedOutEvent["reason"], to: number): void {
     held = undefined;
     rejected = undefined;
     inFlight = undefined;
-    generation = Math.max(generation, highestSeen) + 1;
-    highestSeen = generation;
+    generation = to;
+    highestSeen = Math.max(highestSeen, to);
     session.abort(new OAuth2SignedOutError({ reason }));
+  }
+
+  /** Signs this tab out and tells every sibling; a sibling hearing it never tells anyone again. */
+  function signOutEverywhere(reason: SignedOutEvent["reason"]): number {
+    endSession(reason, Math.max(generation, highestSeen) + 1);
+    post({ type: "signed-out", tab, generation, reason });
     return generation;
   }
 
   function install(token: OAuth2Token): CoordinatedToken {
     generation = Math.max(generation, highestSeen) + 1;
     highestSeen = generation;
-    held = { token, generation, refreshAt: refreshAtOf(token, clock(), refreshSkewMs) };
+    held = { token, generation, tab, refreshAt: refreshAtOf(token, clock(), refreshSkewMs) };
     rejected = undefined;
+    post({ type: "token", tab, generation, token: wire(token) });
     return snapshot(held);
   }
 
-  async function run(request: TokenCoordinatorRequest, reason: OAuth2TokenRequest["reason"], own: AbortSignal): Promise<CoordinatedToken> {
-    const attempt = (): Promise<OAuth2Token> =>
-      withDeadline(scheduler, refreshTimeoutMs, "the token refresh timed out", (signal) =>
-        obtainToken(source, { fetch: request.fetch, signal, clock, reason }),
-      );
-    let token: OAuth2Token;
-    try {
-      token = await attempt();
-    } catch (error) {
-      if (!isOAuth2TokenRefusedError(error) || own.aborted) {
-        throw error;
+  /**
+   * Takes a sibling's token when its generation is above this tab's, or equal to it while this tab
+   * holds nothing or holds a token from a higher tab id, so every tab of a tie converges on one token.
+   */
+  function adopt(token: OAuth2Token, at: number, from: string): void {
+    if (at < generation || (at === generation && held !== undefined && from >= held.tab)) {
+      return;
+    }
+    generation = at;
+    held = { token, generation: at, tab: from, refreshAt: refreshAtOf(token, clock(), refreshSkewMs) };
+    rejected = undefined;
+    wakeAsk?.();
+  }
+
+  function hear(message: Message): void {
+    if (message.type === "ask") {
+      const current = usable();
+      post({ type: "answer", tab, generation, ...(current === undefined ? {} : { token: wire(current.token) }) });
+      return;
+    }
+    highestSeen = Math.max(highestSeen, message.generation);
+    if (session.signal.aborted) {
+      return;
+    }
+    if (message.type === "signed-out") {
+      if (message.generation >= generation) {
+        endSession(message.reason, message.generation);
+        signedOut.emit({ reason: message.reason, generation });
       }
+      return;
+    }
+    if (message.token !== undefined) {
+      adopt(message.token, message.generation, message.tab);
+    } else if (held === undefined) {
+      generation = Math.max(generation, message.generation);
+    }
+  }
+
+  const onMessage = (event: { readonly data: unknown }): void => {
+    const message = readMessage(event.data);
+    if (message !== undefined && message.tab !== tab) {
+      hear(message);
+    }
+  };
+
+  /** Asks the siblings for a token and waits `askTimeoutMs` for their answers, or until one adopted. */
+  async function ask(): Promise<void> {
+    const woken = new AbortController();
+    wakeAsk = () => woken.abort();
+    post({ type: "ask", tab });
+    try {
+      await scheduler.sleep(askTimeoutMs, woken.signal);
+    } catch {
+      // Woken by an adopted token; the caller reads it.
+    } finally {
+      wakeAsk = undefined;
+    }
+  }
+
+  /** Runs `work` holding the scope's lock, when there are locks; the wait for the lock is bounded by `refreshTimeoutMs`. */
+  async function underLock<T>(work: () => Promise<T>): Promise<T> {
+    if (locks === undefined) {
+      return work();
+    }
+    const timer = new AbortController();
+    const gaveUp = new AbortController();
+    scheduler.sleep(refreshTimeoutMs, timer.signal).then(() => gaveUp.abort(tokenError("waiting for the token lock timed out")), noop);
+    try {
+      return await locks.request(name, { signal: gaveUp.signal }, () => {
+        timer.abort();
+        return work();
+      });
+    } catch (error) {
+      throw gaveUp.signal.aborted ? gaveUp.signal.reason : error;
+    } finally {
+      timer.abort();
+    }
+  }
+
+  async function run(request: TokenCoordinatorRequest, reason: OAuth2TokenRequest["reason"], own: AbortSignal): Promise<CoordinatedToken> {
+    if (held === undefined && channel !== undefined && askTimeoutMs > 0) {
+      await ask();
+      const answered = usable();
+      if (answered !== undefined) {
+        return snapshot(answered);
+      }
+    }
+    return underLock(async () => {
+      if (own.aborted) {
+        throw own.reason;
+      }
+      // A token usable now was adopted from a sibling that refreshed while this tab waited for the lock.
+      const moved = usable();
+      if (moved !== undefined) {
+        return snapshot(moved);
+      }
+      const attempt = (): Promise<OAuth2Token> =>
+        withDeadline(scheduler, refreshTimeoutMs, "the token refresh timed out", (signal) =>
+          obtainToken(source, { fetch: request.fetch, signal, clock, reason }),
+        );
+      let token: OAuth2Token;
       try {
         token = await attempt();
-      } catch (retried) {
-        if (isOAuth2TokenRefusedError(retried) && !own.aborted) {
-          const ended = endSession("refused");
-          signedOut.emit({ reason: "refused", generation: ended });
+      } catch (error) {
+        if (!isOAuth2TokenRefusedError(error) || own.aborted) {
+          throw error;
         }
-        throw retried;
+        // A refusal is most often a sibling's rotation landing first; its token, once heard, is the answer.
+        const sibling = usable();
+        if (sibling !== undefined) {
+          return snapshot(sibling);
+        }
+        try {
+          token = await attempt();
+        } catch (retried) {
+          if (isOAuth2TokenRefusedError(retried) && !own.aborted) {
+            signedOut.emit({ reason: "refused", generation: signOutEverywhere("refused") });
+          }
+          throw retried;
+        }
       }
-    }
-    if (own.aborted) {
-      throw own.reason;
-    }
-    assertBearer(token);
-    return install(token);
+      if (own.aborted) {
+        throw own.reason;
+      }
+      assertBearer(token);
+      return install(token);
+    });
   }
 
   function token(request: TokenCoordinatorRequest): Promise<CoordinatedToken> {
@@ -259,8 +450,9 @@ export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenC
     if (own.aborted) {
       return Promise.reject(own.reason);
     }
-    if (held !== undefined && held.generation !== rejected && clock() < held.refreshAt) {
-      return Promise.resolve(snapshot(held));
+    const current = usable();
+    if (current !== undefined) {
+      return Promise.resolve(snapshot(current));
     }
     const { signal } = request;
     if (signal?.aborted) {
@@ -288,7 +480,7 @@ export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenC
       return token(request);
     },
     async signOut() {
-      let event: SignedOutEvent = { reason: "requested", generation: endSession("requested") };
+      let event: SignedOutEvent = { reason: "requested", generation: signOutEverywhere("requested") };
       if (typeof source.signOut === "function") {
         const signOut = source.signOut.bind(source);
         try {
@@ -304,7 +496,88 @@ export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenC
         session = new AbortController();
       }
     },
-    close: noop,
     signedOut: signedOut.listenable,
+    attach() {
+      attached += 1;
+      if (channel === undefined && openChannel !== undefined) {
+        channel = openChannel(name);
+        channel.addEventListener("message", onMessage);
+      }
+      let detached = false;
+      return () => {
+        if (detached) {
+          return;
+        }
+        detached = true;
+        attached -= 1;
+        if (attached === 0 && channel !== undefined) {
+          channel.removeEventListener("message", onMessage);
+          channel.close();
+          channel = undefined;
+        }
+      };
+    },
+  };
+}
+
+/**
+ * Creates a {@link TokenCoordinator} for `scope`, wrapping `source`.
+ *
+ * **One state per scope per realm.** The token, its generation, the refresh in flight, the
+ * signed-out state, the tab id, the lock and the channel of a scope live behind a `globalThis` slot,
+ * so every coordinator created for the scope in a realm, from any copy of the package, shares them.
+ * The first call for a scope fixes its options; a later call's options are checked and otherwise
+ * ignored. Each coordinator is a handle: the channel stays open until every handle is closed.
+ *
+ * **Generation.** Every installed token takes `max(own, highest seen) + 1`, and a sign-out moves the
+ * generation on as well, so a request records the generation it was sent with and a 401 on an older
+ * one is answered with the held token instead of a refresh.
+ *
+ * **Staleness.** When a token is installed or adopted the coordinator fixes `refreshAt = expiresAt -
+ * min(refreshSkewMs, (expiresAt - now) / 2)`; a token without `expiresAt` is used until a server
+ * rejects it. An access token outside the RFC 6750 `b64token` charset is never installed and fails
+ * with an `OAuth2TokenError` that does not carry its value; a sibling's such token is ignored.
+ *
+ * **Tabs.** The scope names a Web Lock and a `BroadcastChannel`, each detected on `globalThis`
+ * unless injected, and each turned off by `null`; without them the coordinator coordinates within
+ * its realm alone. A coordinator holding no token asks its siblings first and waits `askTimeoutMs`:
+ * every sibling answers with its generation, and with its token when that token is not stale; the
+ * asker raises its generation to the highest answered and adopts a token without refreshing. With
+ * no token in hand, or holding a stale or rejected one, it refreshes under the lock, unless a
+ * sibling's token was adopted while it waited. A new token is broadcast with its generation, and a
+ * sibling's token is adopted only at a higher generation than the held one; at an equal generation
+ * the token from the lower tab id wins. Messages from a sibling are checked, malformed ones ignored,
+ * and never carry more than a token, a generation, a sign-out reason and a tab id.
+ *
+ * **Refresh.** One refresh runs at a time in a realm, and one at a time across tabs holding the
+ * lock; every request needing a token meanwhile waits on it, and a waiter's own signal aborts only
+ * that waiter. The wait for the lock and each call to the source run on a deadline of
+ * `refreshTimeoutMs`, failing with an `OAuth2TokenError` without a cause. A refusal
+ * (`OAuth2TokenRefusedError`) adopts a newer token a sibling broadcast meanwhile, or is retried
+ * once still holding the lock; a second refusal signs every tab out with reason `"refused"` without
+ * calling the source's `signOut`. Any other failure (`OAuth2TokenError`) rejects the waiters and
+ * leaves the held token and generation as they were; the next request tries again.
+ *
+ * **Sign-out.** A sign-out is broadcast to every sibling, which signs out with the same reason and
+ * generation without broadcasting again or calling its source's `signOut`. Once signed out, every
+ * waiter and every later request rejects with an `OAuth2SignedOutError` until `resume()`, and a
+ * refresh in flight when the sign-out landed discards its token.
+ *
+ * @throws HttpConfigError when `scope` is not a non-empty string, `source` has no `getToken` method,
+ *   `refreshSkewMs` is negative or not finite, `refreshTimeoutMs` is not a finite number above zero,
+ *   `askTimeoutMs` is negative or not finite, `fetch` or `channel` is not a function, or `locks` has
+ *   no `request` method.
+ */
+export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenCoordinator {
+  validateCoordinatorOptions(options);
+  const shared = scopeState(options.scope, () => createScopeCoordinator(options));
+  return {
+    current: shared.current,
+    token: shared.token,
+    refresh: shared.refresh,
+    signOut: shared.signOut,
+    resume: shared.resume,
+    close: shared.attach(),
+    signedOut: shared.signedOut,
   };
 }

@@ -125,4 +125,6 @@ for it, and a failure must not put a secret or a token into a message, a `cause`
 - A replayed call costs the breaker, limiter and bulkhead a second pass and starts a new retry budget.
 - A caller with a rotating or shared token supplies an `OAuth2TokenStore`; one with another grant
   supplies an `OAuth2TokenSource`.
+- A caller whose provider rotates the refresh token on every grant, with the token shared across
+  tabs, creates a `TokenCoordinator` (`0033-cross-tab-token-coordination-is-a-standalone-coordinator.md`).
 - Release notes are written at release time, not with this decision.

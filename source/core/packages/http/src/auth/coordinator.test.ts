@@ -15,6 +15,7 @@ import {
   type TokenCoordinatorLocks,
   type TokenCoordinatorOptions,
 } from "./coordinator";
+import { resetCoordinatorRealm } from "./coordinator-realm";
 import type { OAuth2SignOutRequest, OAuth2Token, OAuth2TokenRequest, OAuth2TokenSource } from "./token";
 
 const TOKEN_URL = "https://auth.test/oauth/token";
@@ -59,9 +60,18 @@ const unreachable = (): OAuth2TokenError =>
 const rawFetch: HttpFetch = async () => new Response("unused");
 const request = (signal?: AbortSignal) => ({ fetch: rawFetch, signal });
 
+/** One coordinator alone in its realm, with no lock and no channel unless `options` give them. */
 function setup(source: OAuth2TokenSource, options: Partial<TokenCoordinatorOptions> = {}) {
   const time = createManualTime(START);
-  const coordinator = createTokenCoordinator({ scope: "api", source, clock: time.clock, scheduler: time.scheduler, ...options });
+  const coordinator = createTokenCoordinator({
+    scope: "api",
+    source,
+    clock: time.clock,
+    scheduler: time.scheduler,
+    locks: null,
+    channel: null,
+    ...options,
+  });
   const events: SignedOutEvent[] = [];
   coordinator.signedOut.on((event) => events.push(event));
   return { time, coordinator, events };
@@ -90,6 +100,7 @@ const reasons = (source: { requests: OAuth2TokenRequest[] }): string[] => source
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  resetCoordinatorRealm();
 });
 
 describe("createTokenCoordinator tokens", () => {
@@ -586,7 +597,7 @@ describe("createTokenCoordinator options", () => {
 
   test.each([
     ["null locks and channel", { locks: null, channel: null }],
-    ["injected locks and channel", { locks, channel }],
+    ["injected locks and channel", { locks, channel, askTimeoutMs: 0 }],
     ["a zero askTimeoutMs", { askTimeoutMs: 0 }],
     ["a zero refreshSkewMs", { refreshSkewMs: 0 }],
   ])("accepts %s", async (_name, overrides) => {
@@ -601,5 +612,586 @@ describe("createTokenCoordinator options", () => {
 
     expect(platformLocks === undefined || typeof platformLocks.request === "function").toBe(true);
     expect(typeof platformChannel).toBe("function");
+  });
+});
+
+const NAME = "vipengele.http.token-coordinator:api";
+
+type Sent = { readonly name: string; readonly data: Record<string, unknown> };
+type Listener = (event: { readonly data: unknown }) => void;
+
+/**
+ * A fake BroadcastChannel network. A message reaches every other open channel of its name, cloned,
+ * on a microtask; `hold` models delivery lag by queueing messages until `release`. `inject` delivers
+ * a message from outside every coordinator at once.
+ */
+function createBus() {
+  const channels = new Set<{ readonly name: string; readonly listeners: Set<Listener> }>();
+  const sent: Sent[] = [];
+  let held: Array<() => void> | undefined;
+  function deliver(from: unknown, name: string, data: unknown): void {
+    for (const channel of [...channels]) {
+      if (channel !== from && channel.name === name) {
+        for (const listener of [...channel.listeners]) {
+          listener({ data: structuredClone(data) });
+        }
+      }
+    }
+  }
+  const open = (name: string): TokenCoordinatorChannel => {
+    const channel = { name, listeners: new Set<Listener>() };
+    channels.add(channel);
+    return {
+      postMessage(message) {
+        sent.push({ name, data: structuredClone(message) as Record<string, unknown> });
+        const send = () => deliver(channel, name, message);
+        if (held === undefined) {
+          queueMicrotask(send);
+        } else {
+          held.push(send);
+        }
+      },
+      addEventListener: (_type, listener) => channel.listeners.add(listener),
+      removeEventListener: (_type, listener) => channel.listeners.delete(listener),
+      close: () => channels.delete(channel),
+    };
+  };
+  return {
+    open,
+    sent,
+    of: (type: string) => sent.filter((m) => m.data.type === type).map((m) => m.data),
+    openChannels: () => channels.size,
+    hold() {
+      held = [];
+    },
+    release() {
+      const queued = held ?? [];
+      held = undefined;
+      for (const send of queued) {
+        send();
+      }
+    },
+    inject: (data: unknown) => deliver(undefined, NAME, data),
+  };
+}
+
+/** A fake LockManager: one holder per name, waiters granted in order, a waiter's abort rejects it with the signal's reason. */
+function createLocks() {
+  const waiting = new Map<string, Array<() => void>>();
+  const busy = new Set<string>();
+  const requested: string[] = [];
+  const next = (name: string): void => waiting.get(name)?.shift()?.();
+  const locks: TokenCoordinatorLocks = {
+    request<T>(name: string, { signal }: { readonly signal?: AbortSignal }, callback: (lock: unknown) => Promise<T>) {
+      requested.push(name);
+      return new Promise<T>((resolve, reject) => {
+        const queue = waiting.get(name) ?? [];
+        waiting.set(name, queue);
+        const onAbort = (): void => {
+          queue.splice(queue.indexOf(grant), 1);
+          reject(signal?.reason);
+        };
+        const grant = (): void => {
+          signal?.removeEventListener("abort", onAbort);
+          busy.add(name);
+          void Promise.resolve()
+            .then(() => callback(null))
+            .then(resolve, reject)
+            .finally(() => {
+              busy.delete(name);
+              next(name);
+            });
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+        queue.push(grant);
+        if (!busy.has(name)) {
+          next(name);
+        }
+      });
+    },
+  };
+  return { locks, requested };
+}
+
+/** Every tab of a test on one clock, one bus and one lock manager; each tab is a realm of its own. */
+function createTabs() {
+  const time = createManualTime(START);
+  const bus = createBus();
+  const { locks, requested } = createLocks();
+  function open(source: OAuth2TokenSource, options: Partial<TokenCoordinatorOptions> = {}) {
+    resetCoordinatorRealm();
+    const coordinator = createTokenCoordinator({
+      scope: "api",
+      source,
+      clock: time.clock,
+      scheduler: time.scheduler,
+      locks,
+      channel: bus.open,
+      ...options,
+    });
+    const events: SignedOutEvent[] = [];
+    coordinator.signedOut.on((event) => events.push(event));
+    return { coordinator, events };
+  }
+  /** The first token of a tab with no sibling to answer it: it asks, waits out the ask and refreshes. */
+  async function alone(coordinator: { token(r: ReturnType<typeof request>): Promise<unknown> }) {
+    const pending = coordinator.token(request());
+    await until(() => time.pendingSleeps === 1);
+    await time.advance(500);
+    return pending;
+  }
+  return { time, bus, locks, requested, open, alone };
+}
+
+const settle = (): Promise<void> => until(() => true).then(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+/** The tab id of the coordinator that broadcast `accessToken`. */
+function tabOf(bus: ReturnType<typeof createBus>, accessToken: string): string {
+  const message = bus.of("token").find((m) => (m.token as OAuth2Token).accessToken === accessToken);
+  return message?.tab as string;
+}
+
+describe("createTokenCoordinator across tabs", () => {
+  test("a tab holding no token asks, adopts a sibling's fresh token without refreshing, and nothing but token fields travels", async () => {
+    const tabs = createTabs();
+    const issued = { accessToken: "shared", expiresAt: START + HOUR, refreshToken: "never-sent" } as OAuth2Token;
+    const sourceA = scriptedSource(issued);
+    const a = tabs.open(sourceA);
+    await tabs.alone(a.coordinator);
+    const sourceB = scriptedSource({ accessToken: "unused" });
+    const b = tabs.open(sourceB);
+
+    const adopted = await b.coordinator.token(request());
+
+    expect(adopted).toEqual({ token: { accessToken: "shared", expiresAt: START + HOUR }, generation: 1 });
+    expect(sourceB.requests).toHaveLength(0);
+    expect(tabs.time.pendingSleeps).toBe(0);
+    expect(tabs.requested).toEqual([NAME]);
+    expect(tabs.bus.sent.map((m) => m.data.type)).toEqual(["ask", "token", "ask", "answer"]);
+    expect(tabs.bus.sent.every((m) => m.name === NAME)).toBe(true);
+    for (const { data } of tabs.bus.sent) {
+      expect(Object.keys(data).every((key) => ["type", "tab", "generation", "token", "reason"].includes(key))).toBe(true);
+      expect(Object.keys(data.token ?? {}).every((key) => ["accessToken", "expiresAt"].includes(key))).toBe(true);
+    }
+    expect(JSON.stringify(tabs.bus.sent)).not.toContain("never-sent");
+  });
+
+  test("a fresh tab joining tabs whose tokens are stale starts from their generation, refreshes above it, and they adopt its token", async () => {
+    const tabs = createTabs();
+    const sourceA = scriptedSource(
+      { accessToken: "a1", expiresAt: START + HOUR },
+      { accessToken: "a2", expiresAt: START + HOUR },
+      { accessToken: "a3", expiresAt: START + HOUR },
+    );
+    const a = tabs.open(sourceA);
+    await tabs.alone(a.coordinator);
+    await a.coordinator.refresh(request(), 1);
+    await a.coordinator.refresh(request(), 2);
+    const sourceB = scriptedSource({ accessToken: "unused" });
+    const b = tabs.open(sourceB);
+    expect((await b.coordinator.token(request())).generation).toBe(3);
+    await tabs.time.advance(HOUR);
+    const sourceC = scriptedSource({ accessToken: "c4", expiresAt: START + 3 * HOUR });
+    const c = tabs.open(sourceC);
+
+    const fresh = await tabs.alone(c.coordinator);
+    await settle();
+
+    expect(fresh).toEqual({ token: { accessToken: "c4", expiresAt: START + 3 * HOUR }, generation: 4 });
+    expect(
+      tabs.bus
+        .of("answer")
+        .slice(1)
+        .map((m) => [m.generation, m.token]),
+    ).toEqual([
+      [3, undefined],
+      [3, undefined],
+    ]);
+    expect(a.coordinator.current()).toEqual(fresh);
+    expect(b.coordinator.current()).toEqual(fresh);
+    expect(await a.coordinator.token(request())).toEqual(fresh);
+    expect(sourceA.requests).toHaveLength(3);
+    expect(sourceB.requests).toHaveLength(0);
+  });
+
+  test("two tokens at one generation, broadcast with lag, converge on the lower tab id's token", async () => {
+    const tabs = createTabs();
+    const a = tabs.open(scriptedSource({ accessToken: "a1" }, { accessToken: "a2" }));
+    await tabs.alone(a.coordinator);
+    const b = tabs.open(scriptedSource({ accessToken: "b2" }));
+    await b.coordinator.token(request());
+
+    tabs.bus.hold();
+    expect((await a.coordinator.refresh(request(), 1)).generation).toBe(2);
+    expect((await b.coordinator.refresh(request(), 1)).generation).toBe(2);
+    tabs.bus.release();
+    await settle();
+
+    const winner = tabOf(tabs.bus, "a2") < tabOf(tabs.bus, "b2") ? "a2" : "b2";
+    expect(a.coordinator.current()).toEqual({ token: { accessToken: winner }, generation: 2 });
+    expect(b.coordinator.current()).toEqual(a.coordinator.current());
+  });
+
+  test("two tabs asking at once never refresh concurrently, and the second adopts the first's token under the lock", async () => {
+    const tabs = createTabs();
+    let active = 0;
+    let most = 0;
+    const gate = deferred<void>();
+    const counted = (accessToken: string) =>
+      scriptedSource(async () => {
+        active += 1;
+        most = Math.max(most, active);
+        await gate.promise;
+        active -= 1;
+        return { accessToken };
+      });
+    const sourceA = counted("a");
+    const sourceB = counted("b");
+    const a = tabs.open(sourceA);
+    const b = tabs.open(sourceB);
+
+    const waiters = [a.coordinator.token(request()), b.coordinator.token(request())];
+    await until(() => tabs.time.pendingSleeps === 2);
+    await tabs.time.advance(500);
+    await until(() => sourceA.requests.length + sourceB.requests.length === 1);
+    await settle();
+    expect(sourceA.requests.length + sourceB.requests.length).toBe(1);
+    gate.resolve();
+    const [tokenA, tokenB] = await Promise.all(waiters);
+
+    expect(most).toBe(1);
+    expect(tokenA).toEqual(tokenB);
+    expect(tokenA?.generation).toBe(1);
+    expect(sourceA.requests.length + sourceB.requests.length).toBe(1);
+    expect(tabs.bus.of("answer").map((m) => m.generation)).toEqual([0, 0]);
+  });
+
+  test("a tab that raised its generation from an answer adopts a token answered at that generation", async () => {
+    const tabs = createTabs();
+    const source = scriptedSource({ accessToken: "unused" });
+    const c = tabs.open(source);
+
+    const pending = c.coordinator.token(request());
+    await until(() => tabs.bus.of("ask").length === 1);
+    tabs.bus.inject({ type: "answer", tab: "x", generation: 3 });
+    tabs.bus.inject({ type: "answer", tab: "y", generation: 3, token: { accessToken: "answered" } });
+
+    expect(await pending).toEqual({ token: { accessToken: "answered" }, generation: 3 });
+    expect(source.requests).toHaveLength(0);
+  });
+
+  test("a refusal adopts a newer token a sibling broadcast meanwhile instead of retrying", async () => {
+    const tabs = createTabs();
+    const source = scriptedSource(async () => {
+      tabs.bus.inject({ type: "token", tab: "sibling", generation: 7, token: { accessToken: "from-sibling" } });
+      throw refused();
+    });
+    const a = tabs.open(source);
+
+    const adopted = await tabs.alone(a.coordinator);
+
+    expect(adopted).toEqual({ token: { accessToken: "from-sibling" }, generation: 7 });
+    expect(source.requests).toHaveLength(1);
+    expect(a.events).toEqual([]);
+  });
+
+  test("a refusal is retried once holding the lock", async () => {
+    const tabs = createTabs();
+    const source = scriptedSource(refused(), { accessToken: "granted" });
+    const a = tabs.open(source, { askTimeoutMs: 0 });
+
+    expect(await a.coordinator.token(request())).toEqual({ token: { accessToken: "granted" }, generation: 1 });
+    expect(source.requests).toHaveLength(2);
+    expect(tabs.requested).toEqual([NAME]);
+  });
+
+  test("a second refusal signs every tab out with reason refused, and a sibling never broadcasts it again", async () => {
+    const tabs = createTabs();
+    const signOutA = vi.fn(async (_request: OAuth2SignOutRequest) => {});
+    const signOutB = vi.fn(async (_request: OAuth2SignOutRequest) => {});
+    const a = tabs.open(Object.assign(scriptedSource({ accessToken: "a1" }), { signOut: signOutA }));
+    await tabs.alone(a.coordinator);
+    const b = tabs.open(Object.assign(scriptedSource(refused()), { signOut: signOutB }));
+    await b.coordinator.token(request());
+
+    const error = await failureOf(() => b.coordinator.refresh(request(), 1));
+    await settle();
+
+    expect((error as { reason: string }).reason).toBe("refused");
+    expect(b.events).toEqual([{ reason: "refused", generation: 2 }]);
+    expect(a.events).toEqual([{ reason: "refused", generation: 2 }]);
+    expect(a.coordinator.current()).toBeUndefined();
+    expect(tabs.bus.of("signed-out")).toEqual([{ type: "signed-out", tab: expect.any(String), generation: 2, reason: "refused" }]);
+    expect(signOutA).not.toHaveBeenCalled();
+    expect(signOutB).not.toHaveBeenCalled();
+    expect(isOAuth2SignedOutError(await failureOf(() => a.coordinator.token(request())))).toBe(true);
+  });
+
+  test("signOut reaches every tab once, and only the tab signing out calls its source", async () => {
+    const tabs = createTabs();
+    const signOutA = vi.fn(async (_request: OAuth2SignOutRequest) => {});
+    const signOutB = vi.fn(async (_request: OAuth2SignOutRequest) => {});
+    const a = tabs.open(Object.assign(scriptedSource({ accessToken: "a1" }), { signOut: signOutA }));
+    await tabs.alone(a.coordinator);
+    const b = tabs.open(Object.assign(scriptedSource({ accessToken: "unused" }), { signOut: signOutB }));
+    await b.coordinator.token(request());
+
+    await a.coordinator.signOut();
+    await settle();
+
+    expect(a.events).toEqual([{ reason: "requested", generation: 2 }]);
+    expect(b.events).toEqual([{ reason: "requested", generation: 2 }]);
+    expect(signOutA).toHaveBeenCalledTimes(1);
+    expect(signOutB).not.toHaveBeenCalled();
+    expect(tabs.bus.of("signed-out")).toHaveLength(1);
+    expect(b.coordinator.current()).toBeUndefined();
+    expect(isOAuth2SignedOutError(await failureOf(() => b.coordinator.token(request())))).toBe(true);
+  });
+
+  test("a signed-out tab adopts no token, hears no second sign-out, and ignores a sign-out older than its generation", async () => {
+    const tabs = createTabs();
+    const a = tabs.open(scriptedSource({ accessToken: "a1" }));
+    await tabs.alone(a.coordinator);
+    const b = tabs.open(scriptedSource({ accessToken: "b1" }), { askTimeoutMs: 0 });
+    await b.coordinator.token(request());
+    await settle();
+    expect(b.coordinator.current()?.generation).toBe(1);
+
+    tabs.bus.inject({ type: "signed-out", tab: "x", generation: 0, reason: "requested" });
+    expect(a.events).toEqual([]);
+    await a.coordinator.signOut();
+    tabs.bus.inject({ type: "token", tab: "x", generation: 99, token: { accessToken: "late" } });
+    tabs.bus.inject({ type: "signed-out", tab: "x", generation: 99, reason: "refused" });
+
+    expect(a.coordinator.current()).toBeUndefined();
+    expect(a.events.map((e) => e.reason)).toEqual(["requested"]);
+  });
+
+  test("a transport failure signs nobody out and leaves every tab's token as it was", async () => {
+    const tabs = createTabs();
+    const failure = unreachable();
+    const a = tabs.open(scriptedSource({ accessToken: "a1" }));
+    await tabs.alone(a.coordinator);
+    const b = tabs.open(scriptedSource(failure));
+    await b.coordinator.token(request());
+
+    const error = await failureOf(() => b.coordinator.refresh(request(), 1));
+    await settle();
+
+    expect(error).toBe(failure);
+    expect(a.events).toEqual([]);
+    expect(b.events).toEqual([]);
+    expect(tabs.bus.of("signed-out")).toEqual([]);
+    expect(b.coordinator.current()).toEqual({ token: { accessToken: "a1" }, generation: 1 });
+    expect(a.coordinator.current()).toEqual(b.coordinator.current());
+  });
+
+  test("bounds the wait for the lock by refreshTimeoutMs and fails with an OAuth2TokenError", async () => {
+    const tabs = createTabs();
+    const release = deferred<void>();
+    void tabs.locks.request(NAME, {}, () => release.promise);
+    const source = scriptedSource({ accessToken: "later" });
+    const a = tabs.open(source, { askTimeoutMs: 0, refreshTimeoutMs: 2_000 });
+
+    const pending = failureOf(() => a.coordinator.token(request()));
+    await until(() => tabs.time.pendingSleeps === 1);
+    await tabs.time.advance(2_000);
+    const error = await pending;
+    release.resolve();
+
+    expect(isOAuth2TokenError(error)).toBe(true);
+    expect((error as Error).cause).toBeUndefined();
+    expect(source.requests).toHaveLength(0);
+    expect((await a.coordinator.token(request())).token.accessToken).toBe("later");
+  });
+
+  test("a sign-out while waiting for the lock never calls the source once the lock is granted", async () => {
+    const tabs = createTabs();
+    const release = deferred<void>();
+    void tabs.locks.request(NAME, {}, () => release.promise);
+    const source = scriptedSource({ accessToken: "discarded" });
+    const a = tabs.open(source, { askTimeoutMs: 0 });
+
+    const waiter = failureOf(() => a.coordinator.token(request()));
+    await until(() => tabs.requested.length === 2);
+    await a.coordinator.signOut();
+    release.resolve();
+    await settle();
+
+    expect(isOAuth2SignedOutError(await waiter)).toBe(true);
+    expect(source.requests).toHaveLength(0);
+    expect(a.coordinator.current()).toBeUndefined();
+  });
+
+  test("adopts a broadcast token only above its generation, or at it from a lower tab id", async () => {
+    const tabs = createTabs();
+    const a = tabs.open(scriptedSource({ accessToken: "own" }));
+    await tabs.alone(a.coordinator);
+    const own = a.coordinator.current();
+
+    tabs.bus.inject({ type: "token", tab: "x", generation: 0, token: { accessToken: "older" } });
+    tabs.bus.inject({ type: "token", tab: "g", generation: 1, token: { accessToken: "higher-tab" } });
+    tabs.bus.inject({ type: "answer", tab: "x", generation: 1 });
+    expect(a.coordinator.current()).toEqual(own);
+
+    tabs.bus.inject({ type: "token", tab: "0", generation: 1, token: { accessToken: "lower-tab" } });
+    expect(a.coordinator.current()).toEqual({ token: { accessToken: "lower-tab" }, generation: 1 });
+    tabs.bus.inject({ type: "token", tab: "x", generation: 5, token: { accessToken: "newer", expiresAt: START + HOUR } });
+    expect(a.coordinator.current()).toEqual({ token: { accessToken: "newer", expiresAt: START + HOUR }, generation: 5 });
+  });
+
+  test("ignores its own broadcasts", async () => {
+    const tabs = createTabs();
+    const a = tabs.open(scriptedSource({ accessToken: "own" }));
+    await tabs.alone(a.coordinator);
+    const tab = tabOf(tabs.bus, "own");
+    const sent = tabs.bus.sent.length;
+
+    tabs.bus.inject({ type: "token", tab, generation: 9, token: { accessToken: "echo" } });
+    tabs.bus.inject({ type: "ask", tab });
+    tabs.bus.inject({ type: "signed-out", tab, generation: 9, reason: "requested" });
+    await settle();
+
+    expect(a.coordinator.current()).toEqual({ token: { accessToken: "own" }, generation: 1 });
+    expect(a.events).toEqual([]);
+    expect(tabs.bus.sent).toHaveLength(sent);
+  });
+
+  const token = { accessToken: "valid" };
+  test.each([
+    ["null", null],
+    ["a string", "token"],
+    ["no tab", { type: "token", generation: 9, token }],
+    ["an empty tab", { type: "token", tab: "", generation: 9, token }],
+    ["a negative generation", { type: "token", tab: "x", generation: -1, token }],
+    ["a fractional generation", { type: "token", tab: "x", generation: 1.5, token }],
+    ["a string generation", { type: "token", tab: "x", generation: "9", token }],
+    ["an unknown sign-out reason", { type: "signed-out", tab: "x", generation: 9, reason: "bored" }],
+    ["a token message without a token", { type: "token", tab: "x", generation: 9 }],
+    ["a null token", { type: "token", tab: "x", generation: 9, token: null }],
+    ["a non-string access token", { type: "token", tab: "x", generation: 9, token: { accessToken: 5 } }],
+    ["an access token outside b64token", { type: "token", tab: "x", generation: 9, token: { accessToken: "bad token" } }],
+    ["a string expiresAt", { type: "answer", tab: "x", generation: 9, token: { accessToken: "valid", expiresAt: "soon" } }],
+    ["an infinite expiresAt", { type: "token", tab: "x", generation: 9, token: { accessToken: "valid", expiresAt: Infinity } }],
+    ["an unknown type", { type: "rotate", tab: "x", generation: 9, token }],
+  ])("ignores a message with %s", async (_name, data) => {
+    const tabs = createTabs();
+    const a = tabs.open(scriptedSource({ accessToken: "own" }));
+    await tabs.alone(a.coordinator);
+    const sent = tabs.bus.sent.length;
+
+    tabs.bus.inject(data);
+    await settle();
+
+    expect(a.coordinator.current()).toEqual({ token: { accessToken: "own" }, generation: 1 });
+    expect(a.events).toEqual([]);
+    expect(tabs.bus.sent).toHaveLength(sent);
+  });
+});
+
+describe("createTokenCoordinator without a lock or a channel", () => {
+  test("with both null, tabs neither talk nor lock and each refreshes on its own", async () => {
+    const tabs = createTabs();
+    const sourceA = scriptedSource({ accessToken: "a" });
+    const sourceB = scriptedSource({ accessToken: "b" });
+    const a = tabs.open(sourceA, { locks: null, channel: null });
+    const b = tabs.open(sourceB, { locks: null, channel: null });
+
+    expect((await a.coordinator.token(request())).token.accessToken).toBe("a");
+    expect((await b.coordinator.token(request())).token.accessToken).toBe("b");
+    expect(tabs.bus.sent).toEqual([]);
+    expect(tabs.requested).toEqual([]);
+  });
+
+  test("without a channel it never asks but still refreshes under the lock", async () => {
+    const tabs = createTabs();
+    const a = tabs.open(scriptedSource({ accessToken: "a" }), { channel: null });
+
+    expect((await a.coordinator.token(request())).token.accessToken).toBe("a");
+    expect(tabs.requested).toEqual([NAME]);
+    expect(tabs.bus.sent).toEqual([]);
+  });
+
+  test("without locks it asks, refreshes and broadcasts", async () => {
+    const tabs = createTabs();
+    const a = tabs.open(scriptedSource({ accessToken: "a" }), { locks: null });
+
+    expect((await tabs.alone(a.coordinator)) as unknown).toEqual({ token: { accessToken: "a" }, generation: 1 });
+    expect(tabs.requested).toEqual([]);
+    expect(tabs.bus.sent.map((m) => m.data.type)).toEqual(["ask", "token"]);
+  });
+
+  test("detects navigator.locks and BroadcastChannel on globalThis when neither is given", async () => {
+    const tabs = createTabs();
+    vi.stubGlobal("navigator", { locks: tabs.locks });
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class {
+        constructor(name: string) {
+          // biome-ignore lint/correctness/noConstructorReturn: a fake BroadcastChannel hands out a bus channel
+          return tabs.bus.open(name);
+        }
+      },
+    );
+    const a = tabs.open(scriptedSource({ accessToken: "a" }), { locks: undefined, channel: undefined });
+
+    await tabs.alone(a.coordinator);
+
+    expect(tabs.requested).toEqual([NAME]);
+    expect(tabs.bus.sent.map((m) => m.data.type)).toEqual(["ask", "token"]);
+  });
+
+  test("falls back to its realm alone when the runtime has neither", async () => {
+    const tabs = createTabs();
+    vi.stubGlobal("navigator", undefined);
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const a = tabs.open(scriptedSource({ accessToken: "a" }), { locks: undefined, channel: undefined });
+
+    expect((await a.coordinator.token(request())).token.accessToken).toBe("a");
+    expect(tabs.time.pendingSleeps).toBe(0);
+  });
+});
+
+describe("createTokenCoordinator handles", () => {
+  test("close stops a tab hearing its siblings, and its token keeps working", async () => {
+    const tabs = createTabs();
+    const a = tabs.open(scriptedSource({ accessToken: "a1" }, { accessToken: "a2" }));
+    await tabs.alone(a.coordinator);
+    const b = tabs.open(scriptedSource({ accessToken: "unused" }));
+    await b.coordinator.token(request());
+    expect(tabs.bus.openChannels()).toBe(2);
+
+    b.coordinator.close();
+    await a.coordinator.refresh(request(), 1);
+    await settle();
+
+    expect(tabs.bus.openChannels()).toBe(1);
+    expect(b.coordinator.current()).toEqual({ token: { accessToken: "a1" }, generation: 1 });
+    expect((await b.coordinator.token(request())).token.accessToken).toBe("a1");
+  });
+
+  test("coordinators for one scope in a realm share its state and the first one's options, and its channel until the last closes", async () => {
+    const time = createManualTime(START);
+    const bus = createBus();
+    const first = scriptedSource({ accessToken: "first" });
+    const second = scriptedSource({ accessToken: "second" });
+    const options = { scope: "api", clock: time.clock, scheduler: time.scheduler, locks: null, channel: bus.open, askTimeoutMs: 0 };
+    const one = createTokenCoordinator({ ...options, source: first });
+    const two = createTokenCoordinator({ ...options, source: second });
+
+    expect(await two.token(request())).toEqual({ token: { accessToken: "first" }, generation: 1 });
+    expect(one.current()).toEqual(two.current());
+    expect(second.requests).toHaveLength(0);
+    expect(bus.openChannels()).toBe(1);
+
+    one.close();
+    one.close();
+    expect(bus.openChannels()).toBe(1);
+    two.close();
+    expect(bus.openChannels()).toBe(0);
+    const three = createTokenCoordinator({ ...options, source: second });
+    expect(bus.openChannels()).toBe(1);
+    expect(three.current()).toEqual({ token: { accessToken: "first" }, generation: 1 });
+    three.close();
   });
 });
