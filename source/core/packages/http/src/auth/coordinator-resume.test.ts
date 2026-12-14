@@ -253,6 +253,66 @@ test("a resume the sibling ignores, older than its sign-out, fires nothing", asy
   expect(isOAuth2SignedOutError(await b.coordinator.token(request()).catch((error: unknown) => error))).toBe(true);
 });
 
+test("a closed handle's resume of the signed-out state it left in the slot reaches a signed-out sibling, which signs back in", async () => {
+  const { time, open } = openTabs();
+  const b = open(scriptedSource({ accessToken: "b1", expiresAt: START + HOUR }, { accessToken: "b2", expiresAt: START + HOUR }));
+  const first = b.coordinator.token(request());
+  await until(() => time.pendingSleeps === 1);
+  await time.advance(500);
+  await first;
+  const a = open(scriptedSource({ accessToken: "a1", expiresAt: START + HOUR }));
+  expect((await a.coordinator.token(request())).token.accessToken).toBe("b1");
+  await a.coordinator.signOut();
+  await settle();
+  expect(b.events.map((e) => e.reason)).toEqual(["requested"]);
+  a.coordinator.close();
+
+  a.coordinator.resume();
+  await settle();
+
+  expect(a.resumed).toEqual([{ generation: 2 }]);
+  expect(b.resumed).toEqual([{ generation: 2 }]);
+  const pending = b.coordinator.token(request()).then(
+    (token) => token,
+    (error: unknown) => error,
+  );
+  await until(() => time.pendingSleeps === 1);
+  await time.advance(500);
+  const outcome = await pending;
+  expect(isOAuth2SignedOutError(outcome)).toBe(false);
+  expect((outcome as { token: OAuth2Token }).token.accessToken).toBe("b2");
+});
+
+test("a resume whose one-shot channel fails to open still resumes this realm", async () => {
+  const time = createManualTime(START);
+  const bus = createBus();
+  let failing = false;
+  const channel = (name: string): TokenCoordinatorChannel => {
+    if (failing) {
+      throw new Error("no channel");
+    }
+    return bus.open(name);
+  };
+  const source = scriptedSource({ accessToken: "a1" }, { accessToken: "a2" });
+  const options = { scope: "api", source, clock: time.clock, scheduler: time.scheduler, locks: null, channel, askTimeoutMs: 0 };
+  const a = createTokenCoordinator(options);
+  const resumed: ResumedEvent[] = [];
+  a.resumed.on((event) => resumed.push(event));
+  await a.token(request());
+  await a.signOut();
+  a.close();
+  failing = true;
+
+  a.resume();
+
+  expect(resumed).toEqual([{ generation: 2 }]);
+  expect(bus.types).not.toContain("resumed");
+  failing = false;
+  const next = createTokenCoordinator(options);
+  expect((await next.token(request())).token.accessToken).toBe("a2");
+  next.close();
+});
+
 test("a resume heard while signed in fires nothing", async () => {
   const { bus, open } = openTabs();
   const b = open(scriptedSource({ accessToken: "b1" }));

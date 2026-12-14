@@ -337,6 +337,28 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
     channel?.postMessage(message);
   }
 
+  /**
+   * Posts a message every sibling must hear even when no handle holds the channel open, over one opened
+   * for it and closed right after. A channel that fails to open loses the message, never the local change.
+   */
+  function broadcast(message: Message): void {
+    if (channel !== undefined) {
+      channel.postMessage(message);
+      return;
+    }
+    if (openChannel === undefined) {
+      return;
+    }
+    let once: TokenCoordinatorChannel;
+    try {
+      once = openChannel(name);
+    } catch {
+      return;
+    }
+    once.postMessage(message);
+    once.close();
+  }
+
   const wire = (token: OAuth2Token): WireToken => ({ accessToken: token.accessToken, expiresAt: token.expiresAt });
 
   /**
@@ -361,14 +383,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
   function signOutEverywhere(reason: SignedOutEvent["reason"]): number {
     const to = Math.max(generation, highestSeen) + 1;
     endSession(reason, to, to);
-    const message: Message = { type: "signed-out", tab, generation, reason };
-    if (channel !== undefined) {
-      channel.postMessage(message);
-    } else if (openChannel !== undefined) {
-      const once = openChannel(name);
-      once.postMessage(message);
-      once.close();
-    }
+    broadcast({ type: "signed-out", tab, generation, reason });
     scopeState(scope, () => state);
     return generation;
   }
@@ -583,7 +598,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
     resume() {
       if (session.signal.aborted) {
         session = new AbortController();
-        post({ type: "resumed", tab, generation });
+        broadcast({ type: "resumed", tab, generation });
         resumed.emit({ generation });
         // A signed-out state no handle holds stays in the slot only to carry the sign-out.
         if (attached === 0) {
@@ -642,7 +657,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * it with a fresh state. An account switch goes through `signOut()`, which ends every tab's session.
  * A closed handle's `token()` and `refresh()` reject with an `OAuth2TokenError` and reach no state;
  * its `signOut()` acts on the scope's current state, or on its own when the slot holds none, and a
- * sign-out with no channel open is broadcast over one opened for it. Its `resume()` acts only on its
+ * sign-out or a resume with no channel open is broadcast over one opened for it. Its `resume()` acts only on its
  * own state while the slot still holds it, so a closed handle never ends a sign-out of a state a
  * later coordinator created, possibly with another source. A scope names
  * one issuer's session across the whole origin, since its channel reaches every tab of the origin, so
