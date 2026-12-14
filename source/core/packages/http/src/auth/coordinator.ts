@@ -292,7 +292,22 @@ type ScopeCoordinator = Omit<TokenCoordinator, "close"> & {
   isSignedOut(): boolean;
 };
 
-function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordinator {
+/** A scope's options with every default filled in; `locks` and `openChannel` are `undefined` when there are none. */
+type ScopeSettings = {
+  readonly scope: string;
+  readonly source: OAuth2TokenSource;
+  readonly fetch: HttpFetch;
+  readonly clock: Clock;
+  readonly scheduler: Scheduler;
+  readonly refreshSkewMs: number;
+  readonly refreshTimeoutMs: number;
+  readonly askTimeoutMs: number;
+  readonly locks: TokenCoordinatorLocks | undefined;
+  readonly openChannel: ((name: string) => TokenCoordinatorChannel) | undefined;
+};
+
+/** Fills in a scope's defaults, detecting the platform's locks and channel when the options name none. */
+function resolveScopeSettings(options: TokenCoordinatorOptions): ScopeSettings {
   const {
     scope,
     source,
@@ -302,9 +317,23 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
     refreshTimeoutMs = DEFAULT_REFRESH_TIMEOUT_MS,
     askTimeoutMs = DEFAULT_ASK_TIMEOUT_MS,
   } = options;
-  const fetch: HttpFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
-  const locks = options.locks === undefined ? platformLocks() : (options.locks ?? undefined);
-  const openChannel = options.channel === undefined ? platformChannel() : (options.channel ?? undefined);
+  return {
+    scope,
+    source,
+    fetch: options.fetch ?? ((input, init) => globalThis.fetch(input, init)),
+    clock,
+    scheduler,
+    refreshSkewMs,
+    refreshTimeoutMs,
+    askTimeoutMs,
+    locks: options.locks === undefined ? platformLocks() : (options.locks ?? undefined),
+    openChannel: options.channel === undefined ? platformChannel() : (options.channel ?? undefined),
+  };
+}
+
+function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordinator {
+  const { scope, source, fetch, clock, scheduler, refreshSkewMs, refreshTimeoutMs, askTimeoutMs, locks, openChannel } =
+    resolveScopeSettings(options);
   const name = `vipengele.http.token-coordinator:${scope}`;
   const tab = newTabId();
   const signedOut = createEmitter<SignedOutEvent>();
