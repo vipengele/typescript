@@ -456,4 +456,13 @@ describe("loggingFilter default logger", () => {
 
     expect(response.status).toBe(500);
   });
+
+  test("writes nothing for a 200 under the default warn threshold", async () => {
+    const sink = createTestSink();
+    Logging.configure((b) => b.ignoreEnvironment().addLevels({ other: "info" }).addSink(sink));
+
+    await chainOf(answering(200), loggingFilter())();
+
+    expect(sink.records).toEqual([]);
+  });
 });

@@ -1,7 +1,7 @@
 import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
 import { createRegistry, fixedBackoff } from "@vipengele/ts-core-resilience";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { logCircuitTransitions } from "./circuit-transitions";
 import * as barrel from "./index";
 
@@ -24,6 +24,10 @@ function setup() {
 const fail = () => Promise.reject(new Error("down"));
 
 describe("logCircuitTransitions", () => {
+  afterEach(() => {
+    Logging.reset();
+  });
+
   test("is exported from the barrel", () => {
     expect(barrel.logCircuitTransitions).toBe(logCircuitTransitions);
   });
@@ -78,11 +82,15 @@ describe("logCircuitTransitions", () => {
 
   test("writes through Logging.logger('vipengele.http') when given no logger", async () => {
     const { registry, breaker } = setup();
+    const sink = createTestSink();
+    Logging.configure((b) => b.ignoreEnvironment().addLevels({ "vipengele.http": "warn" }).addSink(sink));
     const unsubscribe = logCircuitTransitions(registry.events);
 
     await expect(breaker.execute(fail)).rejects.toThrow("down");
 
     unsubscribe();
-    expect(breaker.state).toBe("open");
+    expect(sink.records.map((r) => [r.category, r.level, r.message, r.attributes])).toEqual([
+      ["vipengele.http", "warn", "circuit breaker state changed", { name: "api", from: "closed", to: "open", reason: "failure-rate" }],
+    ]);
   });
 });
