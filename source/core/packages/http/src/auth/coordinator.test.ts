@@ -10,6 +10,7 @@ import {
 } from "../errors/http-errors";
 import {
   createTokenCoordinator,
+  type ResumedEvent,
   type SignedOutEvent,
   type TokenCoordinatorChannel,
   type TokenCoordinatorLocks,
@@ -74,7 +75,9 @@ function setup(source: OAuth2TokenSource, options: Partial<TokenCoordinatorOptio
   });
   const events: SignedOutEvent[] = [];
   coordinator.signedOut.on((event) => events.push(event));
-  return { time, coordinator, events };
+  const resumed: ResumedEvent[] = [];
+  coordinator.resumed.on((event) => resumed.push(event));
+  return { time, coordinator, events, resumed };
 }
 
 /** Hops real macrotasks until `condition` holds. */
@@ -510,15 +513,28 @@ describe("createTokenCoordinator sign-out", () => {
     expect(events.map((e) => e.reason)).toEqual(["requested"]);
   });
 
-  test("resume while signed in leaves the session, and a later sign-out still rejects its waiters", async () => {
+  test("resume fires resumed once with the generation it left the signed-out state at", async () => {
+    const { coordinator, resumed } = setup(scriptedSource({ accessToken: "first" }));
+
+    await coordinator.token(request());
+    await coordinator.signOut();
+    expect(resumed).toEqual([]);
+    coordinator.resume();
+    coordinator.resume();
+
+    expect(resumed).toEqual([{ generation: 2 }]);
+  });
+
+  test("resume while signed in leaves the session, fires nothing, and a later sign-out still rejects its waiters", async () => {
     const gate = deferred<OAuth2Token>();
-    const { coordinator } = setup(scriptedSource(() => gate.promise));
+    const { coordinator, resumed } = setup(scriptedSource(() => gate.promise));
 
     const waiter = failureOf(() => coordinator.token(request()));
     coordinator.resume();
     await coordinator.signOut();
 
     expect(isOAuth2SignedOutError(await waiter)).toBe(true);
+    expect(resumed).toEqual([]);
   });
 
   test("a throwing listener never stops the listeners after it, and an unsubscribed one hears nothing", async () => {
@@ -731,7 +747,9 @@ function createTabs() {
     });
     const events: SignedOutEvent[] = [];
     coordinator.signedOut.on((event) => events.push(event));
-    return { coordinator, events };
+    const resumed: ResumedEvent[] = [];
+    coordinator.resumed.on((event) => resumed.push(event));
+    return { coordinator, events, resumed };
   }
   /** The first token of a tab with no sibling to answer it: it asks, waits out the ask and refreshes. */
   async function alone(coordinator: { token(r: ReturnType<typeof request>): Promise<unknown> }) {
@@ -1136,7 +1154,7 @@ describe("createTokenCoordinator across tabs", () => {
     expect(tabs.bus.sent).toHaveLength(sent);
   });
 
-  test("a resume reaches every signed-out tab, which resumes without firing or broadcasting it again", async () => {
+  test("a resume reaches every signed-out tab, which resumes and fires resumed without broadcasting it again", async () => {
     const tabs = createTabs();
     const a = tabs.open(scriptedSource({ accessToken: "a1" }));
     await tabs.alone(a.coordinator);
@@ -1151,6 +1169,8 @@ describe("createTokenCoordinator across tabs", () => {
 
     expect(tabs.bus.of("resumed")).toEqual([{ type: "resumed", tab: tabs.bus.of("signed-out")[0]?.tab, generation: 2 }]);
     expect(b.events.map((e) => e.reason)).toEqual(["requested"]);
+    expect(a.resumed).toEqual([{ generation: 2 }]);
+    expect(b.resumed).toEqual([{ generation: 2 }]);
     expect(await b.coordinator.token(request())).toEqual({ token: { accessToken: "b3" }, generation: 3 });
     await settle();
     expect(tabs.bus.of("resumed")).toHaveLength(1);
@@ -1165,8 +1185,10 @@ describe("createTokenCoordinator across tabs", () => {
 
     tabs.bus.inject({ type: "resumed", tab: "x", generation: 1 });
     expect(isOAuth2SignedOutError(await failureOf(() => a.coordinator.token(request())))).toBe(true);
+    expect(a.resumed).toEqual([]);
 
     tabs.bus.inject({ type: "resumed", tab: "x", generation: 2 });
+    expect(a.resumed).toEqual([{ generation: 2 }]);
     expect(await a.coordinator.token(request())).toEqual({ token: { accessToken: "a3" }, generation: 3 });
     expect(a.events.map((e) => e.reason)).toEqual(["requested"]);
     expect(tabs.bus.of("resumed")).toEqual([]);
@@ -1189,9 +1211,10 @@ describe("createTokenCoordinator across tabs", () => {
 
     expect(isOAuth2SignedOutError(await failureOf(() => a.coordinator.token(request())))).toBe(true);
     expect(tabs.bus.of("resumed")).toEqual([]);
+    expect(a.resumed).toEqual([]);
   });
 
-  test("a resume heard while signed in leaves the session, so a later sign-out still rejects its waiters", async () => {
+  test("a resume heard while signed in leaves the session and fires nothing, so a later sign-out still rejects its waiters", async () => {
     const tabs = createTabs();
     const gate = deferred<OAuth2Token>();
     const a = tabs.open(
@@ -1206,6 +1229,7 @@ describe("createTokenCoordinator across tabs", () => {
     await settle();
     expect(a.coordinator.current()).toEqual({ token: { accessToken: "a1" }, generation: 1 });
     expect(tabs.bus.sent).toHaveLength(sent);
+    expect(a.resumed).toEqual([]);
     await a.coordinator.signOut();
     gate.resolve({ accessToken: "discarded" });
 

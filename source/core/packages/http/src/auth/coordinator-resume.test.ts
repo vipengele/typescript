@@ -2,7 +2,13 @@ import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { afterEach, expect, test } from "vitest";
 import type { HttpFetch } from "../context";
 import { isOAuth2SignedOutError } from "../errors/http-errors";
-import { createTokenCoordinator, type SignedOutEvent, type TokenCoordinatorChannel, type TokenCoordinatorLocks } from "./coordinator";
+import {
+  createTokenCoordinator,
+  type ResumedEvent,
+  type SignedOutEvent,
+  type TokenCoordinatorChannel,
+  type TokenCoordinatorLocks,
+} from "./coordinator";
 import { resetCoordinatorRealm } from "./coordinator-realm";
 import type { OAuth2Token, OAuth2TokenRequest, OAuth2TokenSource } from "./token";
 
@@ -120,7 +126,9 @@ function openTabs() {
     });
     const events: SignedOutEvent[] = [];
     coordinator.signedOut.on((event) => events.push(event));
-    return { coordinator, events };
+    const resumed: ResumedEvent[] = [];
+    coordinator.resumed.on((event) => resumed.push(event));
+    return { coordinator, events, resumed };
   }
   return { time, bus, open };
 }
@@ -205,4 +213,54 @@ test("a sibling tab follows a resume in another tab: once that tab signs back in
   expect(isOAuth2SignedOutError(outcome)).toBe(false);
   expect(["a2", "b1"]).toContain((outcome as { token: OAuth2Token }).token.accessToken);
   expect(b.events.map((e) => e.reason)).toEqual(["requested"]);
+});
+
+/** Two tabs sharing a1 at generation 1, both signed out by `a` at generation 2. */
+async function signedOutPair() {
+  const tabs = openTabs();
+  const a = tabs.open(scriptedSource({ accessToken: "a1", expiresAt: START + HOUR }));
+  const first = a.coordinator.token(request());
+  await until(() => tabs.time.pendingSleeps === 1);
+  await tabs.time.advance(500);
+  await first;
+  const b = tabs.open(scriptedSource({ accessToken: "b1", expiresAt: START + HOUR }));
+  await b.coordinator.token(request());
+  await a.coordinator.signOut();
+  await settle();
+  return { ...tabs, a, b };
+}
+
+test("a signed-out sibling resumed by a broadcast fires resumed once with the resume's generation", async () => {
+  const { a, b } = await signedOutPair();
+  expect(b.events).toEqual([{ reason: "requested", generation: 2 }]);
+
+  a.coordinator.resume();
+  await settle();
+  a.coordinator.resume();
+  await settle();
+
+  expect(b.resumed).toEqual([{ generation: 2 }]);
+});
+
+test("a resume the sibling ignores, older than its sign-out, fires nothing", async () => {
+  const { bus, b } = await signedOutPair();
+  const stale = bus.open("vipengele.http.token-coordinator:api");
+
+  stale.postMessage({ type: "resumed", tab: "elsewhere", generation: 1 });
+  await settle();
+
+  expect(b.resumed).toEqual([]);
+  expect(isOAuth2SignedOutError(await b.coordinator.token(request()).catch((error: unknown) => error))).toBe(true);
+});
+
+test("a resume heard while signed in fires nothing", async () => {
+  const { bus, open } = openTabs();
+  const b = open(scriptedSource({ accessToken: "b1" }));
+  const sibling = bus.open("vipengele.http.token-coordinator:api");
+
+  sibling.postMessage({ type: "resumed", tab: "elsewhere", generation: 5 });
+  await settle();
+
+  expect(b.resumed).toEqual([]);
+  expect(b.events).toEqual([]);
 });

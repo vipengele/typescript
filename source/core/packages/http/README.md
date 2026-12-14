@@ -105,6 +105,7 @@ import { HttpClient, createTokenCoordinator } from "@vipengele/ts-core-http";
 
 const coordinator = createTokenCoordinator({ scope: "api", source: mySessionSource });
 coordinator.signedOut.on(({ reason }) => showSignIn(reason));
+coordinator.resumed.on(() => checkIdentity());
 
 const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ coordinator }).build();
 ```
@@ -133,7 +134,10 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ 
 - `coordinator.signOut()` calls the source's optional `signOut`, drops the token and signs every tab
   out. `signedOut` fires in every tab with `reason` `"requested"` or `"refused"`, and every waiting or
   later request rejects with an `OAuth2SignedOutError` until `coordinator.resume()`, which every tab
-  of the scope follows: each leaves the signed-out state and acquires a token again. `close()`
+  of the scope follows: each leaves the signed-out state, fires `resumed` with the resume's
+  `generation` and acquires a token again. The next token is whatever session the source now has,
+  possibly another user's, so an app holding per-user state resets it on `signedOut` and may check
+  identity on `resumed` before sending requests. `close()`
   releases the handle; the channel closes once every handle for the scope is closed, since an open
   channel keeps a Node process alive.
 - Web Locks and `BroadcastChannel` are detected on `globalThis` (`detectCapability("webLocks")`,

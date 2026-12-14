@@ -2,6 +2,7 @@ export { type ClientCredentialsOptions, clientCredentials } from "./client-crede
 export {
   type CoordinatedToken,
   createTokenCoordinator,
+  type ResumedEvent,
   type SignedOutEvent,
   type TokenCoordinator,
   type TokenCoordinatorChannel,

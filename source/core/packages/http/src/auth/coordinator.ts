@@ -82,6 +82,12 @@ export type SignedOutEvent = {
   readonly error?: unknown;
 };
 
+/** Fired once a coordinator leaves the signed-out state; it never carries a token. */
+export type ResumedEvent = {
+  /** The generation of the resume that ended the signed-out state. */
+  readonly generation: number;
+};
+
 /** Holds one token for a Coordination Scope, refreshes it single-flight and signs the scope out. */
 export interface TokenCoordinator {
   /** The held token and its generation, stale or not; `undefined` when none is held. */
@@ -100,7 +106,7 @@ export interface TokenCoordinator {
   signOut(): Promise<void>;
   /**
    * Leaves the signed-out state, so the next request acquires a token again, and tells every sibling
-   * of the scope to leave it too. Does nothing while signed in.
+   * of the scope to leave it too, and fires `resumed`. Does nothing while signed in.
    */
   resume(): void;
   /**
@@ -108,8 +114,17 @@ export interface TokenCoordinator {
    * handle for the scope in the realm is closed; the token keeps working in this realm.
    */
   close(): void;
-  /** Fires on every sign-out, whether `signOut()` asked for it or the source refused twice. */
+  /**
+   * Fires on every sign-out, whether `signOut()` asked for it or the source refused twice. An app
+   * holding per-user state resets it here.
+   */
   readonly signedOut: Listenable<SignedOutEvent>;
+  /**
+   * Fires whenever this tab leaves the signed-out state, through its own `resume()` or a sibling's.
+   * The next request acquires whatever session the source now has, possibly another user's, so an
+   * app holding per-user state may check identity here before sending requests.
+   */
+  readonly resumed: Listenable<ResumedEvent>;
 }
 
 /** The held token, when it turns stale, and the tab that installed it, which a tie at its generation is settled by. */
@@ -281,6 +296,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
   const name = `vipengele.http.token-coordinator:${scope}`;
   const tab = newTabId();
   const signedOut = createEmitter<SignedOutEvent>();
+  const resumed = createEmitter<ResumedEvent>();
 
   let held: Held | undefined;
   let generation = 0;
@@ -378,6 +394,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
       // session; this one stays signed out.
       if (session.signal.aborted && message.generation >= signedOutAt) {
         session = new AbortController();
+        resumed.emit({ generation: message.generation });
       }
       return;
     }
@@ -541,9 +558,11 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
       if (session.signal.aborted) {
         session = new AbortController();
         post({ type: "resumed", tab, generation });
+        resumed.emit({ generation });
       }
     },
     signedOut: signedOut.listenable,
+    resumed: resumed.listenable,
     source,
     attach() {
       attached += 1;
@@ -618,11 +637,12 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * waiter and every later request rejects with an `OAuth2SignedOutError` until `resume()`, and a
  * refresh in flight when the sign-out landed discards its token. A signed-out tab never adopts a
  * sibling's token; only a resume leaves the signed-out state. `resume()` is broadcast with the
- * generation the tab holds, and every signed-out sibling that hears it resumes too, without
- * broadcasting again or firing anything, unless the sign-out that ended its session was at a higher
- * generation than the one resumed. A resumed tab
- * holds no token and acquires one as a fresh tab does: it asks its siblings, else refreshes under
- * the lock.
+ * generation the tab holds and fires `resumed`, and every signed-out sibling that hears it resumes
+ * too and fires `resumed`, without broadcasting again, unless the sign-out that ended its session was
+ * at a higher generation than the one resumed; a resume heard while signed in fires nothing. An app
+ * holding per-user state resets it on `signedOut` and may check identity on `resumed` before sending
+ * requests, since the next token is whatever session the source now has. A resumed tab holds no
+ * token and acquires one as a fresh tab does: it asks its siblings, else refreshes under the lock.
  *
  * @throws HttpConfigError when `scope` is not a non-empty string, `source` has no `getToken` method,
  *   `refreshSkewMs` is negative or not finite, `refreshTimeoutMs` is not a finite number above zero,
@@ -647,5 +667,6 @@ export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenC
     resume: shared.resume,
     close: shared.attach(),
     signedOut: shared.signedOut,
+    resumed: shared.resumed,
   };
 }

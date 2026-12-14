@@ -11,6 +11,7 @@ export {
   type OAuth2TokenSource,
   type OAuth2TokenStore,
   oauth2Filter,
+  type ResumedEvent,
   type SignedOutEvent,
   type TokenCoordinator,
   type TokenCoordinatorChannel,

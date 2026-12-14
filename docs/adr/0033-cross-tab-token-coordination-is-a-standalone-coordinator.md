@@ -89,10 +89,15 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
    sign-out lands discards its token. A signed-out tab never adopts a sibling's token, so
    `resume()` is broadcast as a `resumed` message carrying the tab id and generation: every tab of
    the scope leaves the signed-out state, unless the sign-out that ended its session was at a
-   higher generation than the one resumed, without broadcasting it again or firing anything, and acquires a token the way a fresh
-   tab does. `signedOut` is a `Listenable` with
-   `reason: "refused" | "requested"`, fired in every tab; a failed logout call still signs the tab
-   out and reports the failure on the event. Requests waiting on a token reject with an
+   higher generation than the one resumed, fires `resumed` without broadcasting it again, and
+   acquires a token the way a fresh tab does; a resume heard while signed in fires nothing.
+   `signedOut` is a `Listenable` with `reason: "refused" | "requested"`, fired in every tab; a
+   failed logout call still signs the tab out and reports the failure on the event. `resumed` is a
+   `Listenable` with the `generation` of the resume that ended the signed-out state, fired in the
+   resuming tab and in every sibling that follows it, and never carries a token. A resumed tab
+   acquires whatever session the provider now has, possibly another user's, so an app holding
+   per-user state resets it on `signedOut` and may check identity on `resumed` before sending
+   requests. Requests waiting on a token reject with an
    `OAuth2SignedOutError` (`http.oauth2-signed-out`) and its guard, from `./errors`.
 
 8. **Waiting is bounded.** `refreshTimeoutMs` bounds the wait for the lock and each `getToken`
