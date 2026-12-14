@@ -494,6 +494,8 @@ ruled out before the check it could be mistaken for.
   carrier can be built, not that a store is propagating a value.
 - `sendBeacon` — `navigator.sendBeacon` can queue a request that outlives the page.
 - `processExitHooks` — `process.on` can register a handler that runs as the process exits.
+- `webLocks` — `navigator.locks.request` can take a lock shared by every context of the origin.
+- `broadcastChannel` — `BroadcastChannel` can message every same-origin context.
 
 **Memoisation** — without a `source`, each answer is read from `globalThis` lazily, the first time
 it is asked for, and memoised (the runtime once, each capability on its own) for the life of the

@@ -5,10 +5,13 @@ import * as errors from "./index";
 import {
   HTTP_CONFIG_ERROR_CODE,
   HTTP_STATUS_ERROR_CODE,
+  OAUTH2_SIGNED_OUT_ERROR_CODE,
   OAUTH2_TOKEN_ERROR_CODE,
   OAUTH2_TOKEN_REFUSED_ERROR_CODE,
+  OAuth2SignedOutError,
   OAuth2TokenError,
   OAuth2TokenRefusedError,
+  isOAuth2SignedOutError,
   isOAuth2TokenError,
   isOAuth2TokenRefusedError,
   HttpConfigError,
@@ -41,6 +44,8 @@ const tokenUrl = `https://user:${password}@auth.example.com/token?client_secret=
 const makeRefused = () => new OAuth2TokenRefusedError({ tokenUrl, status: 401, error: "invalid_client" });
 const makeToken = () => new OAuth2TokenError({ tokenUrl, reason: "unexpected response shape", status: 500 });
 
+const makeSignedOut = () => new OAuth2SignedOutError({ reason: "refused" });
+
 const cases = [
   {
     name: "HttpStatusError",
@@ -70,6 +75,14 @@ const cases = [
     literal: "http.oauth2-token",
     make: makeToken,
     guard: isOAuth2TokenError,
+  },
+  {
+    // biome-ignore lint/security/noSecrets: a class name, flagged only for its entropy
+    name: "OAuth2SignedOutError",
+    code: OAUTH2_SIGNED_OUT_ERROR_CODE,
+    literal: "http.oauth2-signed-out",
+    make: makeSignedOut,
+    guard: isOAuth2SignedOutError,
   },
 ];
 
@@ -289,4 +302,18 @@ test("every exported *_CODE starts with http.", () => {
   for (const code of codes) {
     expect(code).toMatch(/^http\./);
   }
+});
+
+// biome-ignore lint/security/noSecrets: a class name, flagged only for its entropy
+describe("OAuth2SignedOutError", () => {
+  test("carries the reason and a fixed message", () => {
+    expect(makeSignedOut().reason).toBe("refused");
+    expect(new OAuth2SignedOutError({ reason: "requested" }).message).toBe("OAuth2 session signed out: requested");
+  });
+
+  test("keeps a cause when one is given", () => {
+    const cause = new Error("root");
+
+    expect(new OAuth2SignedOutError({ reason: "refused" }, { cause }).cause).toBe(cause);
+  });
 });

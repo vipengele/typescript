@@ -21,9 +21,19 @@ export type OAuth2TokenRequest = {
   readonly reason: "initial" | "expired" | "rejected";
 };
 
+/** What a {@link OAuth2TokenSource} is given to end a session. */
+export type OAuth2SignOutRequest = {
+  /** The fetch any sign-out request goes through. */
+  readonly fetch: HttpFetch;
+  /** Aborted when the sign-out deadline passes; the sign-out request must honour it. */
+  readonly signal: AbortSignal;
+};
+
 /** Acquires a token; `clientCredentials` is the built-in implementation. */
 export interface OAuth2TokenSource {
   getToken(request: OAuth2TokenRequest): Promise<OAuth2Token>;
+  /** Ends the session at the issuer, for instance by revoking the held token. A source with nothing to end omits it. */
+  signOut?(request: OAuth2SignOutRequest): Promise<void>;
 }
 
 /** Where a filter keeps the token it holds; a store may be shared between filters. */

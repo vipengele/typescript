@@ -16,6 +16,6 @@ zone, built by `LocalDateTime#atZone`, `LocalDate#atStartOfDay` and `Instant#atZ
 `systemScheduler` are exported from the package root next to `Clock`. `./runtime` holds
 `detectRuntime` (`browser`, `worker`, `node`, `deno`, `bun`, `edge` or `unknown`) and
 `detectCapability` (`consoleStyling`, `ansiColour`, `asyncContext`, `sendBeacon`,
-`processExitHooks`). Ask it before reaching for `window`, `process` or another global directly. The
+`processExitHooks`, `webLocks`, `broadcastChannel`). Ask it before reaching for `window`, `process` or another global directly. The
 umbrella `@vipengele/ts` re-exports the numeric, locale, date-time, scope, attributes and redaction
 surface, but not `./runtime`.
