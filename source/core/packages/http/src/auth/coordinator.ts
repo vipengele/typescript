@@ -761,8 +761,9 @@ export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenC
   try {
     detach = shared.attach();
   } catch (error) {
-    // A failed attach leaves no handle on the state, since a state with a handle already holds its channel and
-    // never opens one again. Left in the slot it would block every other source; a signed-out one stays to carry the sign-out.
+    // A failed attach leaves the state with no handle: it fails only while opening the channel of a state no handle
+    // holds. Left in the slot, the next coordinator with the same source would reuse it with this call's options, its
+    // channel factory included, instead of starting afresh; a signed-out state stays to carry the sign-out.
     if (!shared.isSignedOut()) {
       releaseScopeState(scope, shared);
     }

@@ -115,15 +115,13 @@ describe("createTokenCoordinator when the channel factory throws", () => {
     other.close();
   });
 
-  test("leaves the state released when the factory throws once, so a retry with the same source opens afresh", () => {
-    let calls = 0;
-    const channel = () => (++calls === 1 ? throwing() : quietChannel());
+  test("opens afresh on a retry with the same source and a working channel", () => {
     const first = source();
 
-    expect(() => create({ source: first, channel })).toThrow(failure);
-    const retried = create({ source: first, channel });
+    expect(() => create({ source: first, channel: throwing })).toThrow(failure);
 
-    expect(calls).toBe(2);
+    const retried = create({ source: first, channel: quietChannel });
+    expect(retried.current()).toBeUndefined();
     retried.close();
   });
 
