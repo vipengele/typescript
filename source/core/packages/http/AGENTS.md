@@ -68,7 +68,8 @@ filters, ADR-0030 (`0030-http-resilience-filters.md`) and, for the OAuth2 filter
   `filter(oauth2Filter(options))` when `authorize` is given; without it the builder holds a `DeferredOAuth2`
   in the filter list and `build()` binds it to the `baseUrl` origin, one filter per origin, throwing
   `HttpConfigError` without a `baseUrl`). `OAuth2FilterOptions.authorize` is required on the bare filter. `OAuth2TokenRefusedError`
-  (`http.oauth2-token-refused`) and `OAuth2TokenError` (`http.oauth2-token`) live in `errors/http-errors.ts`.
+  (`http.oauth2-token-refused`) and `OAuth2TokenError` (`http.oauth2-token`) live in `errors/http-errors.ts`, as does `OAuth2SignedOutError`
+  (`http.oauth2-signed-out`, with a `reason` of `"refused"` or `"requested"`). `OAuth2TokenSource.signOut` is optional and takes an `OAuth2SignOutRequest` (`fetch`, `signal`).
   Invariants:
   - The token request goes through the raw `ctx.fetch`, never `next`, so no filter sees it.
   - No token value, secret or response content reaches an error message or its `cause`; a `cause` is

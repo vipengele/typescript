@@ -6,7 +6,7 @@ chain of filters for cross-cutting behaviour, and typed errors.
 | Entry point | What it holds |
 |-------------|---------------|
 | `@vipengele/ts-core-http` | `HttpClient`, `filter`, `Order`, `oauth2Filter`, `clientCredentials`, `isOneShotBody` and the types, plus the errors |
-| `@vipengele/ts-core-http/errors` | `HttpStatusError`, `HttpConfigError`, `OAuth2TokenRefusedError`, `OAuth2TokenError` and their guards |
+| `@vipengele/ts-core-http/errors` | `HttpStatusError`, `HttpConfigError`, `OAuth2TokenRefusedError`, `OAuth2TokenError`, `OAuth2SignedOutError` and their guards |
 | `@vipengele/ts-core-http/logging` | `loggingFilter`, `logCircuitTransitions` and `LoggingFilterOptions`; needs the optional peer `@vipengele/ts-core-observability` |
 
 ```sh
@@ -84,7 +84,9 @@ from a token the server rejects. The decisions are in
   `OAuth2TokenError` is every other failure and has a `cause` only for a thrown `fetch` error or an
   error from a custom source. Their messages carry the redacted token URL and a status, never a
   secret, a token or the endpoint's response; a token that is not a valid bearer token fails
-  without its value.
+  without its value. `OAuth2SignedOutError` (`reason`) reports a session that has been signed out; its
+  message never carries a token. An `OAuth2TokenSource` may implement the optional `signOut` to end the
+  session at the issuer.
 
 Every client built from `extend()` of one client shares its filter, so it shares the token and the
 in-flight refresh. The shared filter keeps the origin the first client was built with, even when the
@@ -258,6 +260,7 @@ try {
 | `HttpConfigError` | `http.config` | `isHttpConfigError` |
 | `OAuth2TokenRefusedError` (`status`, `error`) | `http.oauth2-token-refused` | `isOAuth2TokenRefusedError` |
 | `OAuth2TokenError` | `http.oauth2-token` | `isOAuth2TokenError` |
+| `OAuth2SignedOutError` (`reason`: `"refused"` or `"requested"`) | `http.oauth2-signed-out` | `isOAuth2SignedOutError` |
 | `HttpError` (the base) | any `http.*` | `isHttpError` |
 
 Guards match on `code`, never on class identity, so they hold across two resolved copies of the package.
