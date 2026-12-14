@@ -225,8 +225,51 @@ describe("loggingFilter", () => {
     expectNoSecrets(sink);
   });
 
+  test("scrubs a URL an attempt context and an inner filter changed, and rethrows the error unchanged", async () => {
+    const { sink, logging } = setup();
+    const retryTime: ManualTime = createManualTime(START);
+    const retry = retryFilter(createRetry("http", { maxAttempts: 1, backoff: fixedBackoff(100) }, retryTime));
+    const sign = filter({
+      name: "sign",
+      order: Order.RETRY + 1,
+      handle: (ctx, next) => {
+        ctx.request.url.searchParams.set("api_key", "k3y-secret");
+        return next(ctx);
+      },
+    });
+    const failure = new Error("placeholder");
+    const fetch: HttpFetch = async (input) => {
+      failure.message = `fetch failed for ${String(input)}`;
+      throw failure;
+    };
+
+    const error = await failureOf(() => chainOf(fetch, logging, retry, sign)());
+
+    expect(error).toBe(failure);
+    expect(failure.message).toContain("k3y-secret");
+    expect(only(sink).attributes["error.message"]).toBe("fetch failed for https://api.test/things?page=2&api_key=[REDACTED]");
+    expect(JSON.stringify(sink.records)).not.toContain("k3y-secret");
+  });
+
+  test("keeps sentence punctuation outside a redacted URL in the message", async () => {
+    const { sink, logging } = setup();
+    const fetch: HttpFetch = async () => {
+      throw new Error(
+        "redirected to (https://other.test/a?token=s3cr3t) then https://other.test/b?token=s3cr3t, and https://other.test/c?token=s3cr3t.",
+      );
+    };
+
+    await failureOf(() => chainOf(fetch, logging)());
+
+    expect(only(sink).attributes["error.message"]).toBe(
+      // biome-ignore lint/security/noSecrets: the redacted form of the thrown message, flagged only for its shape
+      "redirected to (https://other.test/a?token=[REDACTED]) then https://other.test/b?token=[REDACTED], and https://other.test/c?token=[REDACTED].",
+    );
+    expectNoSecrets(sink);
+  });
+
   test.each([
-    ["a string", "failed at https://alice:hunter2@api.test/", "string", "failed at https://alice:hunter2@api.test/"],
+    ["a string", "failed at https://alice:hunter2@api.test/", "string", "failed at https://[REDACTED]:[REDACTED]@api.test/"],
     ["an error with a numeric code", Object.assign(new Error("nope"), { code: 42 }), "Error", "nope"],
     ["an object without a prototype", Object.create(null), "object", "a value of type object"],
   ])("describes %s", async (_label, thrown, type, message) => {

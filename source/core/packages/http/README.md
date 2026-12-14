@@ -196,7 +196,7 @@ const client = HttpClient.builder().filter(loggingFilter()).build();
 - A status below 400 logs at `info`, a 4xx at `warn`, a 5xx at `error`. A throw logs at `error`, or at
   `warn` when the caller's own signal aborted, and is rethrown as it is.
 - A thrown error is never passed to the Logger as an error value: the record carries `error.type`,
-  `error.code` and an `error.message` with the request URL redacted.
+  `error.code` and an `error.message` with every URL in it redacted.
 - The logger defaults to `Logging.logger("vipengele.http")`, and a category with nothing configured
   resolves to `warn`, so success records appear only once `vipengele.http` is at `info`. `logger` and
   `clock` replace the defaults.

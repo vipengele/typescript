@@ -17,6 +17,11 @@ export type LoggingFilterOptions = {
 
 const MESSAGE = "http request";
 
+const TRAILING_PUNCTUATION = /[.,;:!]+$/;
+
+/** A URL-shaped run of text: a scheme, `://`, then everything up to whitespace, a quote, an angle bracket or a parenthesis. */
+const URL_IN_TEXT = /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()]+/gi;
+
 /** A redacted `Headers` as a record of lower-cased name to value, repeated names joined as `Headers.get` joins them. */
 function headerRecord(headers: Headers): Record<string, string> {
   const record: Record<string, string> = {};
@@ -29,7 +34,8 @@ function headerRecord(headers: Headers): Record<string, string> {
 
 /**
  * The type, code and message of a thrown value, with every raw URL in `rawUrls` replaced by its
- * `redactUrl` form in the message. Read structurally, so a `DOMException` or an error from another realm
+ * `redactUrl` form in the message and every other URL-shaped substring passed through `redactUrl`, its
+ * trailing sentence punctuation kept outside the URL. Read structurally, so a `DOMException` or an error from another realm
  * is described like an `Error`; a value with no string `message` is described through `String`, or
  * by its type when that conversion throws.
  */
@@ -44,6 +50,10 @@ function describeThrown(error: unknown, rawUrls: readonly string[]): AttributesI
   for (const raw of rawUrls) {
     message = message.replaceAll(raw, redactUrl(raw));
   }
+  message = message.replace(URL_IN_TEXT, (match) => {
+    const url = match.replace(TRAILING_PUNCTUATION, "");
+    return redactUrl(url) + match.slice(url.length);
+  });
   return {
     "error.type": typeof fields.name === "string" ? fields.name : typeof error,
     ...(typeof fields.code === "string" ? { "error.code": fields.code } : {}),
@@ -66,8 +76,8 @@ function describeThrown(error: unknown, rawUrls: readonly string[]): AttributesI
  * A thrown value is never handed to the Logger as an error: a `fetch` failure quotes the whole URL,
  * userinfo and secret parameters included, and the Logger's redaction matches keys, not text inside
  * a message. The record carries `error.type` (its `name`), `error.code` (when it is a string) and
- * `error.message` with every occurrence of the request's URL replaced by the redacted URL; no stack
- * and no cause.
+ * `error.message` with every URL in it, the request's or any other a `fetch` error quotes (a retry
+ * attempt's, a redirect target), passed through `redactUrl`; no stack and no cause.
  *
  * With `headers: true` the record also carries `http.request.headers` and, when there is a response,
  * `http.response.headers`, each through `redactHeaders`. A body or a `Response` never reaches a
