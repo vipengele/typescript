@@ -84,7 +84,7 @@ filters, ADR-0030 (`0030-http-resilience-filters.md`) and, for the OAuth2 filter
     holds the bound filter, so `extend()` shares that instance and its origin.
 - `src/logging/` holds `./logging` (ADR-0032), never re-exported from the root: `logging-filter.ts`
   (`loggingFilter`, `"logging"` at `Order.OBSERVABILITY`, one `"http request"` record per call; the
-  attributes are a thunk, the URL goes through `redactUrl`, and a thrown value is described by
+  attributes are a thunk, `url.full` is redacted like a URL in a message, and a thrown value is described by
   `error.type`/`error.code`/a message with every URL in it redacted, never passed to the Logger as an
   error) and `circuit-transitions.ts` (`logCircuitTransitions`, a `warn` per `circuit-state-changed`
   event, subscribed only when called).

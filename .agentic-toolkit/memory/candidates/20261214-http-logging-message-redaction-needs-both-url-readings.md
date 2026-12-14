@@ -18,5 +18,4 @@ userinfo at the start of the authority and parameters after a `?`.
 Each reading alone leaked a secret under a reviewer's trace; the union closes both. Both passes are linear: a
 regex for the scheme or for trailing punctuation backtracks quadratically on a long message, so the scan uses
 `indexOf("://")` and bounded back-walks (tests with 200k-character messages in `logging-filter.test.ts`).
-Known limit: a nested URL after a query whose password holds a raw `://` still leaks, and `url.full` runs only
-`redactUrl`, so nested userinfo in a query value reaches it unredacted.
+Known limit: a nested URL after a query whose password holds a raw `://` still leaks.

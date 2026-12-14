@@ -189,7 +189,7 @@ import { loggingFilter } from "@vipengele/ts-core-http/logging";
 const client = HttpClient.builder().filter(loggingFilter()).build();
 ```
 
-- The record carries `http.request.method`, `url.full` (through `redactUrl`),
+- The record carries `http.request.method`, `url.full` (redacted like a URL in a message),
   `http.response.status_code` (absent when the call threw), `http.duration_ms`, `http.attempts` and
   `http.circuit_state` (absent without a circuit breaker). `headers: true` adds the request and
   response headers through `redactHeaders`; a body is never logged.

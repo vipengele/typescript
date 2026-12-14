@@ -443,6 +443,19 @@ describe("loggingFilter", () => {
     expectNoSecrets(sink);
   });
 
+  test("writes no nested URL userinfo in a query value under a non-secret key", async () => {
+    const { sink, logging } = setup();
+    // biome-ignore lint/security/noSecrets: a fake credential the test asserts never reaches a record
+    const nested = "https://a.test/cb?next=https://alice:hunter2@b.test/";
+
+    await chainOf(answering(200), logging)({ url: new URL(nested) });
+
+    const full = String(only(sink).attributes["url.full"]);
+    expect(full).toMatch(/^https:\/\/a\.test\/cb\?next=/);
+    expect(full).not.toContain("alice");
+    expect(full).not.toContain("hunter2");
+  });
+
   test("writes no body and no Response, and leaves the response unread", async () => {
     const { sink, logging } = setup({ headers: true });
 

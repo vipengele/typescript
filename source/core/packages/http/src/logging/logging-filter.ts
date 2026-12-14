@@ -138,7 +138,7 @@ function describeThrown(error: unknown, rawUrls: readonly string[]): AttributesI
  * A filter, named `"logging"` at {@link Order.OBSERVABILITY}, that writes one record, `"http request"`,
  * per logical call through `options.logger`, once the rest of the chain has returned or thrown.
  *
- * The record carries `http.request.method`, `url.full` (the URL through `redactUrl`, as a string),
+ * The record carries `http.request.method`, `url.full` (the URL redacted like a URL in a message, as a string),
  * `http.response.status_code` (absent when the call threw), `http.duration_ms` on `options.clock`,
  * `http.attempts` (the retry filter's count under `HttpResilienceAttributes.attempts`, else the
  * context's `attempt`) and `http.circuit_state` (the circuit breaker filter's state, absent without
@@ -185,7 +185,7 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
       } finally {
         const duration = clock() - started;
         const attributes = (): AttributesInput => {
-          const url = redactUrl(href);
+          const url = redactUrlsInText(redactUrl(href));
           const attempts = ctx.attributes.get(HttpResilienceAttributes.attempts);
           const circuitState = ctx.attributes.get(HttpResilienceAttributes.circuitState);
           return {
