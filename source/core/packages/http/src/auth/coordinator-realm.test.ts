@@ -225,13 +225,13 @@ describe("createTokenCoordinator with a refresh in flight on a released state", 
     return { realm, held, pending, two, signedOut };
   }
 
-  test("refused twice, signs nothing out, so a replacement state stays signed in", async () => {
+  test("a refusal on a released state is not retried and signs nothing out, so a replacement state stays signed in", async () => {
     const { realm, held, pending, two, signedOut } = await orphan();
 
     held.answer().reject(new OAuth2TokenRefusedError({ tokenUrl: "https://auth.test/oauth/token", status: 400, error: "invalid_grant" }));
 
     await expect(pending).rejects.toSatisfy(isOAuth2TokenRefusedError);
-    expect(held.calls()).toBe(2);
+    expect(held.calls()).toBe(1);
     expect(realm.of("signed-out")).toEqual([]);
     expect(signedOut).toEqual([]);
     await expect(two.token(request)).resolves.toMatchObject({ token: { accessToken: "two" }, generation: 1 });
@@ -248,5 +248,80 @@ describe("createTokenCoordinator with a refresh in flight on a released state", 
     expect(realm.of("token").map((m) => (m.token as OAuth2Token).accessToken)).toEqual(["two"]);
     expect(two.current()).toMatchObject({ token: { accessToken: "two" }, generation: 1 });
     two.close();
+  });
+
+  test("a refresh waiting for the lock when the state is released never calls the source", async () => {
+    const time = createManualTime(START);
+    const realm = createRealmChannels();
+    let grant!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      grant = resolve;
+    });
+    let calls = 0;
+    const source: OAuth2TokenSource = {
+      getToken: async () => {
+        calls += 1;
+        return { accessToken: "late", expiresAt: START + HOUR };
+      },
+    };
+    const one = createTokenCoordinator({
+      scope: "api",
+      source,
+      clock: time.clock,
+      scheduler: time.scheduler,
+      locks: { request: (_name, _options, callback) => gate.then(() => callback(undefined)) },
+      askTimeoutMs: 0,
+      channel: realm.open,
+    });
+    const pending = one.token(request);
+    pending.catch(() => {});
+    one.close();
+
+    grant();
+
+    await expect(pending).rejects.toSatisfy(isOAuth2TokenError);
+    await expect(pending).rejects.toThrow("the token coordinator is closed");
+    expect(calls).toBe(0);
+    expect(realm.of("signed-out")).toEqual([]);
+  });
+
+  test("a retry refused after the state is released signs nothing out", async () => {
+    const time = createManualTime(START);
+    const realm = createRealmChannels();
+    const refusal = () => new OAuth2TokenRefusedError({ tokenUrl: "https://auth.test/oauth/token", status: 400, error: "invalid_grant" });
+    let calls = 0;
+    let second!: { reject(error: unknown): void };
+    const source: OAuth2TokenSource = {
+      getToken() {
+        calls += 1;
+        if (calls === 1) {
+          return Promise.reject(refusal());
+        }
+        return new Promise<OAuth2Token>((_resolve, reject) => {
+          second = { reject };
+        });
+      },
+    };
+    const one = createTokenCoordinator({
+      scope: "api",
+      source,
+      clock: time.clock,
+      scheduler: time.scheduler,
+      locks: null,
+      askTimeoutMs: 0,
+      channel: realm.open,
+    });
+    const pending = one.token(request);
+    pending.catch(() => {});
+    for (let hops = 0; hops < 50 && calls < 2; hops++) {
+      await Promise.resolve();
+    }
+    expect(calls).toBe(2);
+    one.close();
+
+    second.reject(refusal());
+
+    await expect(pending).rejects.toSatisfy(isOAuth2TokenRefusedError);
+    expect(realm.of("signed-out")).toEqual([]);
   });
 });

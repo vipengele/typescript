@@ -519,6 +519,9 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
       if (own.aborted) {
         throw own.reason;
       }
+      if (released) {
+        throw tokenError("the token coordinator is closed");
+      }
       // A token usable now was adopted from a sibling that refreshed while this tab waited for the lock.
       const moved = usable();
       if (moved !== undefined) {
@@ -533,6 +536,9 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
         token = await attempt();
       } catch (error) {
         if (!isOAuth2TokenRefusedError(error) || own.aborted) {
+          throw error;
+        }
+        if (released) {
           throw error;
         }
         // A refusal is most often a sibling's rotation landing first; its token, once heard, is the answer.
@@ -675,8 +681,9 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * state. An account switch goes through `signOut()`, which ends every tab's session.
  * A closed handle's `token()` and `refresh()` reject with an `OAuth2TokenError` and reach no state, and
  * its `current()` returns `undefined`, so it never hands out a token a later sign-out ended. A refresh
- * already running when the state is released installs no token and, refused twice, signs nothing out,
- * rejecting its waiters with the refusal or an `OAuth2TokenError`, so it never reaches a replacement state;
+ * already running when the state is released installs no token and signs nothing out, and once the
+ * state is released a refresh makes no further call to the source, rejecting its waiters with the refusal or
+ * an `OAuth2TokenError`, so it never reaches a replacement state;
  * its `signOut()` acts on the scope's current state, or on its own when the slot holds none, and a
  * sign-out or a resume with no channel open is broadcast over one opened for it. Its `resume()` acts only on its
  * own state while the slot still holds it, so a closed handle never ends a sign-out of a state a
