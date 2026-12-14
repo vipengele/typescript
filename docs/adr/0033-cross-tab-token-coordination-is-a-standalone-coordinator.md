@@ -38,8 +38,9 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
    is one issuer's session across the origin; an account switch goes through `signOut()`, which ends
    every tab's session. A source rebuilt by a hot reload or a component mounting again then works
    without a page reload. A signed-out state is the exception: it stays in the slot with its channel
-   closed, so the next coordinator with the same source stays signed out until `resume()` instead of
-   signing back in, and one with a different source releases it and starts on a fresh state. A
+   closed and its listener removed, so it hears no sibling while no coordinator for the scope is open
+   and a resume broadcast then is not heard in this realm. The next coordinator with the same source
+   stays signed out until its own `resume()` instead of signing back in, and one with a different source releases it and starts on a fresh state. A
    closed handle's `token()` and `refresh()` reject with an `OAuth2TokenError` and never reach a
    state, so a refresh never runs on a released state beside its replacement. Its `signOut()` acts
    on the scope's current state, or on its own when the slot holds none: a sign-out is the caller's

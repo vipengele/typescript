@@ -652,9 +652,11 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * closed. Once every coordinator for the scope is closed the channel closes and the state is
  * released, and the next coordinator for the scope starts as a fresh tab of the scope, with its own
  * source, tab id, listeners and channel: it may adopt a sibling's token, since a scope is one
- * issuer's session across the origin. A signed-out state is kept instead, so the next coordinator
- * with the same source stays signed out until `resume()`, and one with a different source replaces
- * it with a fresh state. An account switch goes through `signOut()`, which ends every tab's session.
+ * issuer's session across the origin. A signed-out state is kept instead: its channel is closed and
+ * its listener removed, so it hears no sibling while no coordinator for the scope is open and a
+ * resume broadcast then is not heard in this realm. The next coordinator with the same source stays
+ * signed out until its own `resume()`, and one with a different source replaces it with a fresh
+ * state. An account switch goes through `signOut()`, which ends every tab's session.
  * A closed handle's `token()` and `refresh()` reject with an `OAuth2TokenError` and reach no state;
  * its `signOut()` acts on the scope's current state, or on its own when the slot holds none, and a
  * sign-out or a resume with no channel open is broadcast over one opened for it. Its `resume()` acts only on its
