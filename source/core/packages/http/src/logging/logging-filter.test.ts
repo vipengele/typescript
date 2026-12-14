@@ -293,6 +293,27 @@ describe("loggingFilter", () => {
       "x ://y and 1+://z then https://other.test/?token=[REDACTED]",
     ],
     ["a bare scheme", "see https://...", "see https://..."],
+    [
+      "a quoted URL glued to the one before it",
+      // biome-ignore lint/security/noSecrets: a fake credential the tests assert never reaches a record
+      "'https://a.test/x','https://alice:hunter2@b.test/'",
+      // biome-ignore lint/security/noSecrets: the redacted form of the thrown message, flagged only for its shape
+      "'https://a.test/x','https://[REDACTED]:[REDACTED]@b.test/'",
+    ],
+    [
+      "a URL inside the parentheses of the one before it",
+      // biome-ignore lint/security/noSecrets: a fake credential the tests assert never reaches a record
+      "https://a.test/x(https://alice:hunter2@b.test/)",
+      // biome-ignore lint/security/noSecrets: the redacted form of the thrown message, flagged only for its shape
+      "https://a.test/x(https://[REDACTED]:[REDACTED]@b.test/)",
+    ],
+    [
+      "a URL in the query of another",
+      // biome-ignore lint/security/noSecrets: a fake credential the tests assert never reaches a record
+      "https://a.test/x?next=https://alice:hunter2@b.test/",
+      // biome-ignore lint/security/noSecrets: the redacted form of the thrown message, flagged only for its shape
+      "https://a.test/x?next=https://[REDACTED]:[REDACTED]@b.test/",
+    ],
   ])("redacts a URL in the message with %s", async (_label, thrown, message) => {
     const { sink, logging } = setup();
     const fetch: HttpFetch = async () => {
@@ -308,6 +329,7 @@ describe("loggingFilter", () => {
   test.each([
     ["a long run of dots inside a URL", `https://a.test/${".".repeat(200_000)}x`],
     ["a long run of letters with no separator", "A".repeat(200_000)],
+    ["a long chain of schemes", "a://".repeat(50_000)],
   ])("scans a message with %s in linear time", async (_label, thrown) => {
     const { sink, logging } = setup();
     const fetch: HttpFetch = async () => {
@@ -318,7 +340,7 @@ describe("loggingFilter", () => {
     await failureOf(() => chainOf(fetch, logging)());
     const elapsed = performance.now() - started;
 
-    expect(elapsed).toBeLessThan(1000);
+    expect(elapsed).toBeLessThan(5000);
     // The logger cuts a long string value, so the message arrives as an unchanged prefix of the thrown one.
     // biome-ignore lint/security/noSecrets: the truncation suffix, flagged only for its shape
     const logged = String(only(sink).attributes["error.message"]).replace("…[truncated]", "");

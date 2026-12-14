@@ -28,7 +28,7 @@ const SENTENCE_PUNCTUATION = ".,;:!";
 
 /**
  * `message` with every URL-shaped run — a scheme starting with a letter, `://`, then everything up to
- * whitespace, `"`, `<` or `>` — passed through `redactUrl`. Trailing sentence punctuation, a `)` with
+ * whitespace, `"`, `<`, `>` or the scheme of the next `scheme://` — passed through `redactUrl`. Trailing sentence punctuation, a `)` with
  * no `(` to close and a `'` with no `'` to pair stay outside the URL. One linear scan: every character
  * is walked a bounded number of times, so a long message cannot stall the caller.
  */
@@ -48,15 +48,23 @@ function redactUrlsInText(message: string): string {
       scanned = separator + 3;
       continue;
     }
+    // An unencoded `://` inside a password ends the URL there, before its `@`, so that userinfo is left as text.
+    const next = message.indexOf("://", separator + 3);
+    const limit = next === -1 ? message.length : next;
     let end = separator + 3;
     let opens = 0;
     let closes = 0;
     let quotes = 0;
-    for (; end < message.length && !URL_TERMINATOR.test(message.charAt(end)); end++) {
+    for (; end < limit && !URL_TERMINATOR.test(message.charAt(end)); end++) {
       const character = message.charAt(end);
       opens += character === "(" ? 1 : 0;
       closes += character === ")" ? 1 : 0;
       quotes += character === "'" ? 1 : 0;
+    }
+    if (end === next) {
+      while (end > separator + 3 && SCHEME_CHARACTER.test(message.charAt(end - 1))) {
+        end--;
+      }
     }
     let urlEnd = end;
     while (urlEnd > separator + 3) {
