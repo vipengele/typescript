@@ -127,7 +127,8 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ 
   signs nobody out, and the next request tries again.
 - `coordinator.signOut()` calls the source's optional `signOut`, drops the token and signs every tab
   out. `signedOut` fires in every tab with `reason` `"requested"` or `"refused"`, and every waiting or
-  later request rejects with an `OAuth2SignedOutError` until `coordinator.resume()`. `close()`
+  later request rejects with an `OAuth2SignedOutError` until `coordinator.resume()`, which every tab
+  of the scope follows: each leaves the signed-out state and acquires a token again. `close()`
   releases the handle; the channel closes once every handle for the scope is closed, since an open
   channel keeps a Node process alive.
 - Web Locks and `BroadcastChannel` are detected on `globalThis` (`detectCapability("webLocks")`,

@@ -98,7 +98,10 @@ export interface TokenCoordinator {
    * source's `signOut` when it has one and fires `signedOut`. Resolves once the event fired; never rejects.
    */
   signOut(): Promise<void>;
-  /** Leaves the signed-out state, so the next request acquires a token again. */
+  /**
+   * Leaves the signed-out state, so the next request acquires a token again, and tells every sibling
+   * of the scope to leave it too. Does nothing while signed in.
+   */
   resume(): void;
   /**
    * Releases this handle, once however often it is called. The scope's channel closes when every
@@ -171,6 +174,7 @@ type WireToken = { readonly accessToken: string; readonly expiresAt?: number };
  */
 type Message =
   | { readonly type: "ask"; readonly tab: string }
+  | { readonly type: "resumed"; readonly tab: string; readonly generation: number }
   | { readonly type: "token" | "answer"; readonly tab: string; readonly generation: number; readonly token?: OAuth2Token }
   | { readonly type: "signed-out"; readonly tab: string; readonly generation: number; readonly reason: SignedOutEvent["reason"] };
 
@@ -208,6 +212,9 @@ function readMessage(data: unknown): Message | undefined {
     return undefined;
   }
   const at = generation as number;
+  if (type === "resumed") {
+    return { type, tab, generation: at };
+  }
   if (type === "signed-out") {
     return reason === "refused" || reason === "requested" ? { type, tab, generation: at, reason } : undefined;
   }
@@ -337,6 +344,13 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
       return;
     }
     highestSeen = Math.max(highestSeen, message.generation);
+    if (message.type === "resumed") {
+      // A resume older than this tab's sign-out was meant for an earlier session; this one stays signed out.
+      if (session.signal.aborted && message.generation >= generation) {
+        session = new AbortController();
+      }
+      return;
+    }
     if (session.signal.aborted) {
       return;
     }
@@ -494,6 +508,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
     resume() {
       if (session.signal.aborted) {
         session = new AbortController();
+        post({ type: "resumed", tab, generation });
       }
     },
     signedOut: signedOut.listenable,
@@ -561,7 +576,12 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * **Sign-out.** A sign-out is broadcast to every sibling, which signs out with the same reason and
  * generation without broadcasting again or calling its source's `signOut`. Once signed out, every
  * waiter and every later request rejects with an `OAuth2SignedOutError` until `resume()`, and a
- * refresh in flight when the sign-out landed discards its token.
+ * refresh in flight when the sign-out landed discards its token. A signed-out tab never adopts a
+ * sibling's token; only a resume leaves the signed-out state. `resume()` is broadcast with the
+ * generation the tab holds, and every signed-out sibling that hears it resumes too, without
+ * broadcasting again or firing anything, unless it signed out at a higher generation. A resumed tab
+ * holds no token and acquires one as a fresh tab does: it asks its siblings, else refreshes under
+ * the lock.
  *
  * @throws HttpConfigError when `scope` is not a non-empty string, `source` has no `getToken` method,
  *   `refreshSkewMs` is negative or not finite, `refreshTimeoutMs` is not a finite number above zero,

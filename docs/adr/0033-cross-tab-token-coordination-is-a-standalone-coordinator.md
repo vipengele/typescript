@@ -69,7 +69,11 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
    the token, bumps the generation and broadcasts. A sign-out caused by a second refusal does not
    call the source's `signOut`: the provider-side cookie is left alone. A coordinator stays signed
    out, rejecting every request with the error, until `resume()`; a refresh in flight when a
-   sign-out lands discards its token. `signedOut` is a `Listenable` with
+   sign-out lands discards its token. A signed-out tab never adopts a sibling's token, so
+   `resume()` is broadcast as a `resumed` message carrying the tab id and generation: every tab of
+   the scope leaves the signed-out state, unless it signed out at a higher generation than the one
+   resumed, without broadcasting it again or firing anything, and acquires a token the way a fresh
+   tab does. `signedOut` is a `Listenable` with
    `reason: "refused" | "requested"`, fired in every tab; a failed logout call still signs the tab
    out and reports the failure on the event. Requests waiting on a token reject with an
    `OAuth2SignedOutError` (`http.oauth2-signed-out`) and its guard, from `./errors`.
