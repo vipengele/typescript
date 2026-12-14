@@ -17,6 +17,7 @@ stale closed handle must never undo a sign-out a later coordinator with another 
 (`coordinator-stale-resume.test.ts`). A different `source` for a scope with an open handle throws
 `HttpConfigError`; with no open handle it replaces the state.
 
-Alternatives tried and dropped (see the rejected paragraph in the ADR): rebinding one shared state to a
-new source. It kept old listeners, a stale `highestSeen` and live closed handles, and each of those
-produced a security finding in review.
+A scope's state is never rebound to a new source: a different source gets a fresh state. A rebound state
+would keep the listeners registered through closed handles, carry a `highestSeen` heard while detached
+into the new session, and let closed handles reach the new session (ADR-0033, decision 2, rejected:
+rebinding a closed scope's state to a new source).
