@@ -284,6 +284,8 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
 
   let held: Held | undefined;
   let generation = 0;
+  /** The generation of the sign-out that ended the session; a resume below it is ignored. */
+  let signedOutAt = 0;
   /** The highest generation any sibling has reported; a new token is installed above it. */
   let highestSeen = 0;
   /** The generation of the held token a server last rejected. */
@@ -311,19 +313,24 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
 
   const wire = (token: OAuth2Token): WireToken => ({ accessToken: token.accessToken, expiresAt: token.expiresAt });
 
-  /** Drops the token, moves the generation to `to` and rejects every waiter with an `OAuth2SignedOutError`. */
-  function endSession(reason: SignedOutEvent["reason"], to: number): void {
+  /**
+   * Drops the token, moves the generation to `to`, records `at` as the sign-out's own generation and
+   * rejects every waiter with an `OAuth2SignedOutError`.
+   */
+  function endSession(reason: SignedOutEvent["reason"], to: number, at: number): void {
     held = undefined;
     rejected = undefined;
     inFlight = undefined;
     generation = to;
+    signedOutAt = at;
     highestSeen = Math.max(highestSeen, to);
     session.abort(new OAuth2SignedOutError({ reason }));
   }
 
   /** Signs this tab out and tells every sibling; a sibling hearing it never tells anyone again. */
   function signOutEverywhere(reason: SignedOutEvent["reason"]): number {
-    endSession(reason, Math.max(generation, highestSeen) + 1);
+    const to = Math.max(generation, highestSeen) + 1;
+    endSession(reason, to, to);
     post({ type: "signed-out", tab, generation, reason });
     return generation;
   }
@@ -367,8 +374,9 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
     }
     highestSeen = Math.max(highestSeen, message.generation);
     if (message.type === "resumed") {
-      // A resume older than this tab's sign-out was meant for an earlier session; this one stays signed out.
-      if (session.signal.aborted && message.generation >= generation) {
+      // A resume older than the sign-out that ended this tab's session was meant for an earlier
+      // session; this one stays signed out.
+      if (session.signal.aborted && message.generation >= signedOutAt) {
         session = new AbortController();
       }
       return;
@@ -380,7 +388,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
       // A requested sign-out ends the session whatever token this tab installed meanwhile; a refused
       // one leaves a tab holding a newer token signed in, since that token is the refusal's answer.
       if (message.reason === "requested" || message.generation >= generation) {
-        endSession(message.reason, Math.max(generation, message.generation));
+        endSession(message.reason, Math.max(generation, message.generation), message.generation);
         signedOut.emit({ reason: message.reason, generation });
       }
       return;
@@ -611,7 +619,8 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * refresh in flight when the sign-out landed discards its token. A signed-out tab never adopts a
  * sibling's token; only a resume leaves the signed-out state. `resume()` is broadcast with the
  * generation the tab holds, and every signed-out sibling that hears it resumes too, without
- * broadcasting again or firing anything, unless it signed out at a higher generation. A resumed tab
+ * broadcasting again or firing anything, unless the sign-out that ended its session was at a higher
+ * generation than the one resumed. A resumed tab
  * holds no token and acquires one as a fresh tab does: it asks its siblings, else refreshes under
  * the lock.
  *

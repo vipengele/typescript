@@ -37,16 +37,23 @@ const settle = (): Promise<void> => until(() => true).then(() => new Promise((re
 
 type Listener = (event: { readonly data: unknown }) => void;
 
-/** A fake BroadcastChannel network: a message reaches every other open channel of its name, cloned, on a microtask. */
+/**
+ * A fake BroadcastChannel network: a message reaches every other open channel of its name, cloned, on
+ * a microtask. While `connected` is false, a message posted is lost.
+ */
 function createBus() {
   const channels = new Set<{ readonly name: string; readonly listeners: Set<Listener> }>();
   const types: string[] = [];
+  const state = { connected: true };
   const open = (name: string): TokenCoordinatorChannel => {
     const channel = { name, listeners: new Set<Listener>() };
     channels.add(channel);
     return {
       postMessage(message) {
         types.push((message as { type: string }).type);
+        if (!state.connected) {
+          return;
+        }
         queueMicrotask(() => {
           for (const other of [...channels]) {
             if (other !== channel && other.name === name) {
@@ -62,7 +69,7 @@ function createBus() {
       close: () => channels.delete(channel),
     };
   };
-  return { open, types };
+  return { open, types, state };
 }
 
 /** A fake LockManager: one holder per name, waiters granted in order. */
@@ -97,7 +104,7 @@ afterEach(() => {
   resetCoordinatorRealm();
 });
 
-test("a sibling tab follows a resume in another tab: once that tab signs back in, the sibling's requests get its token", async () => {
+function openTabs() {
   const time = createManualTime(START);
   const bus = createBus();
   const locks = createLocks();
@@ -115,6 +122,53 @@ test("a sibling tab follows a resume in another tab: once that tab signs back in
     coordinator.signedOut.on((event) => events.push(event));
     return { coordinator, events };
   }
+  return { time, bus, open };
+}
+
+test("a tab that signed out at a lower generation than it held resumes on a resume at the sign-out's generation", async () => {
+  const { time, bus, open } = openTabs();
+  const a = open(scriptedSource({ accessToken: "a1", expiresAt: START + HOUR }));
+  const first = a.coordinator.token(request());
+  await until(() => time.pendingSleeps === 1);
+  await time.advance(500);
+  await first;
+  const b = open(
+    scriptedSource(
+      { accessToken: "b1", expiresAt: START + HOUR },
+      { accessToken: "b2", expiresAt: START + HOUR },
+      { accessToken: "b3", expiresAt: START + HOUR },
+    ),
+  );
+  expect((await b.coordinator.token(request())).token.accessToken).toBe("a1");
+
+  bus.state.connected = false;
+  await b.coordinator.refresh(request(), 1);
+  await b.coordinator.refresh(request(), 2);
+  bus.state.connected = true;
+  expect(a.coordinator.current()?.generation).toBe(1);
+  expect(b.coordinator.current()?.generation).toBe(3);
+
+  await a.coordinator.signOut();
+  await settle();
+  expect(a.events).toEqual([{ reason: "requested", generation: 2 }]);
+  expect(b.events.map((e) => e.reason)).toEqual(["requested"]);
+
+  a.coordinator.resume();
+  await settle();
+  const pending = b.coordinator.token(request()).then(
+    (token) => token,
+    (error: unknown) => error,
+  );
+  await settle();
+  await time.advance(500);
+  const outcome = await pending;
+
+  expect(isOAuth2SignedOutError(outcome)).toBe(false);
+  expect((outcome as { token: OAuth2Token }).token.accessToken).toBe("b3");
+});
+
+test("a sibling tab follows a resume in another tab: once that tab signs back in, the sibling's requests get its token", async () => {
+  const { time, bus, open } = openTabs();
   /** A tab's request that asks its siblings first, waits out the ask and refreshes. */
   async function askingRequest(coordinator: { token(r: ReturnType<typeof request>): Promise<unknown> }) {
     const pending = coordinator.token(request());
