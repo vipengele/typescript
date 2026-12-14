@@ -48,6 +48,8 @@ guarded.
    circular. The package depends on `@vipengele/ts-core-common` (`VipengeleError`) and
    `@vipengele/ts-core-redaction` (`redactUrl`) only. *Rejected: a built-in logging filter.* It
    would force the cycle.
+   Partly superseded by `0032-http-logging-filter-over-an-optional-observability-peer.md`: a logging
+   filter ships under the opt-in `./logging` sub-path, over an optional peer on observability.
 
 5. **Terminals differ in what a status means, and the conversion happens after the chain.**
    - `send()` resolves with the raw `Response`; it raises `HttpStatusError` for status 400 and
@@ -114,7 +116,8 @@ guarded.
 
 - A filter is the one extension point. Retry, circuit breaking, rate limiting, timeouts and
   bulkheads from `@vipengele/ts-core-resilience` and a caller's own logging or auth are all
-  filters placed by `Order`.
+  filters placed by `Order`. A logging filter is also built in, partly superseding this line
+  (`0032-http-logging-filter-over-an-optional-observability-peer.md`).
 - A filter that retries must give each attempt a replayable body or a fresh one-shot body.
 - A caller who wants a status as an error from `send` sets `throwOnError`; one who wants to branch on
   a status uses `exchange`.

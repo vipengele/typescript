@@ -93,11 +93,15 @@ filter chain already has bands (`Order`) placed to nest them.
     package is `sideEffects: false`, so a consumer that imports no filter pays for none.
     *Rejected: a `./resilience` sub-path.* Tree-shaking already keeps it out, and a second entry
     point needs a `tsup` entry and an `exports` key kept in step.
+    Partly superseded by `0032-http-logging-filter-over-an-optional-observability-peer.md`, which adds
+    a `./logging` sub-path.
 
 12. **`@vipengele/ts-core-http` depends on `@vipengele/ts-core-resilience`.** Both are packages of
     the core project, so the dependency is a `workspace:*` link and needs no cross-project pin
     (`0009-a-cross-project-dependency-is-an-exact-pin-linked-locally.md`). The package still does not depend on
     `@vipengele/ts-core-observability`.
+    Partly superseded by `0032-http-logging-filter-over-an-optional-observability-peer.md`, which
+    makes it an optional peer dependency used only under `./logging`.
 
 ## Consequences
 
