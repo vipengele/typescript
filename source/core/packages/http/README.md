@@ -124,8 +124,9 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ 
   origin. A signed-out state is kept instead: the next coordinator with the same source stays signed
   out until `resume()`, and one with a different source starts on a fresh state. An account switch
   goes through `signOut()`, which ends every tab's session. A closed coordinator's `token()` and
-  `refresh()` reject with an `OAuth2TokenError`; its `signOut()` and `resume()` act on the scope's
-  current state, and a sign-out with no channel open is broadcast over one opened for it. The
+  `refresh()` reject with an `OAuth2TokenError`; its `signOut()` ends whichever session the scope
+  holds, and a sign-out with no channel open is broadcast over one opened for it, while its
+  `resume()` restarts only the state it was created on, and only while the scope still holds it. The
   channel reaches every tab of the origin, so a scope names one issuer's session and must be unique
   per issuer across the origin. A coordinator is one session per realm, never per-user state in a
   server realm that many users share.

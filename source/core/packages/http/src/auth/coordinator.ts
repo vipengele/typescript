@@ -106,15 +106,17 @@ export interface TokenCoordinator {
   signOut(): Promise<void>;
   /**
    * Leaves the signed-out state, so the next request acquires a token again, and tells every sibling
-   * of the scope to leave it too, and fires `resumed`. Does nothing while signed in.
+   * of the scope to leave it too, and fires `resumed`. Does nothing while signed in, or once this
+   * handle is closed and the scope's state is no longer the one it was created on.
    */
   resume(): void;
   /**
    * Releases this handle, once however often it is called. When every handle for the scope in the
    * realm is closed, the scope's channel closes, and its state is released unless it is signed out, so
    * the next coordinator for the scope starts afresh or finds the sign-out. Once closed, this handle's
-   * `token()` and `refresh()` reject with an `OAuth2TokenError`, and its `signOut()` and `resume()` act
-   * on the scope's current state.
+   * `token()` and `refresh()` reject with an `OAuth2TokenError`, its `signOut()` acts on the scope's
+   * current state, and its `resume()` acts only on the state it was created on while the scope still
+   * holds that state, so it never ends a sign-out another coordinator's state is in.
    */
   close(): void;
   /**
@@ -639,8 +641,10 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
  * with the same source stays signed out until `resume()`, and one with a different source replaces
  * it with a fresh state. An account switch goes through `signOut()`, which ends every tab's session.
  * A closed handle's `token()` and `refresh()` reject with an `OAuth2TokenError` and reach no state;
- * its `signOut()` and `resume()` act on the scope's current state, or on its own when the slot holds
- * none, and a sign-out with no channel open is broadcast over one opened for it. A scope names
+ * its `signOut()` acts on the scope's current state, or on its own when the slot holds none, and a
+ * sign-out with no channel open is broadcast over one opened for it. Its `resume()` acts only on its
+ * own state while the slot still holds it, so a closed handle never ends a sign-out of a state a
+ * later coordinator created, possibly with another source. A scope names
  * one issuer's session across the whole origin, since its channel reaches every tab of the origin, so
  * it must be unique per issuer there; a coordinator holds one session for its realm, never per-user
  * state in a server realm many users share.
@@ -713,14 +717,20 @@ export function createTokenCoordinator(options: TokenCoordinatorOptions): TokenC
   const detach = shared.attach();
   let closed = false;
   const closedError = (): Promise<never> => Promise.reject(tokenError("the token coordinator is closed"));
-  /** The state a sign-out or resume acts on: the scope's current one once this handle is closed. */
+  /** The state a sign-out acts on: the scope's current one once this handle is closed, since ending a session fails safe. */
   const live = (): ScopeCoordinator => (closed ? ((peekScopeState(scope) as ScopeCoordinator | undefined) ?? shared) : shared);
   return {
     current: shared.current,
     token: (request) => (closed ? closedError() : shared.token(request)),
     refresh: (request, rejectedGeneration) => (closed ? closedError() : shared.refresh(request, rejectedGeneration)),
     signOut: () => live().signOut(),
-    resume: () => live().resume(),
+    resume() {
+      // A closed handle resuming another state would undo a sign-out it never issued, and let the
+      // next request call that state's source.
+      if (!closed || peekScopeState(scope) === shared) {
+        shared.resume();
+      }
+    },
     close() {
       closed = true;
       detach();

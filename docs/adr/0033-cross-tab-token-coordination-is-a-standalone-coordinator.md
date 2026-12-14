@@ -41,11 +41,14 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
    closed, so the next coordinator with the same source stays signed out until `resume()` instead of
    signing back in, and one with a different source releases it and starts on a fresh state. A
    closed handle's `token()` and `refresh()` reject with an `OAuth2TokenError` and never reach a
-   state, so a refresh never runs on a released state beside its replacement. Its `signOut()` and
-   `resume()` act on the scope's current state, or on its own when the slot holds none: a sign-out
-   is the caller's intent for the scope, so it reaches the live session and every sibling tab, over a
+   state, so a refresh never runs on a released state beside its replacement. Its `signOut()` acts
+   on the scope's current state, or on its own when the slot holds none: a sign-out is the caller's
+   intent for the scope and fails safe, so it reaches the live session and every sibling tab, over a
    channel opened for the message when none is open, and the signed-out state goes back into the
-   slot. Its listeners stay on the state it was created on and never hear a later one.
+   slot. Its `resume()` reaches only its own state, and only while the slot still holds it: a resume
+   reaching a later coordinator's state would undo a sign-out the closed handle never issued and let
+   that state's source be called again. Its listeners stay on the state it was created on and never
+   hear a later one.
    Because the `BroadcastChannel` is origin-wide, a scope names one issuer's session and is unique
    per issuer across the origin; a coordinator is one session per realm, not per-user state in a
    server realm many users share.
@@ -56,9 +59,9 @@ anything the caller must call, such as a sign-out, cannot hang off the filter.
 
    *Rejected: rebinding a closed scope's state to a new source.* One state outliving its handles
    keeps the listeners registered through a closed handle and carries generations heard while
-   detached into the new session. A closed handle reaches the new state only through `signOut()` and
-   `resume()`, which end or restart the scope's session whichever source holds it, never through a
-   token request.
+   detached into the new session. A closed handle reaches the new state only through `signOut()`,
+   which ends whichever session the scope holds; its `resume()` reaches only its own state, and it
+   never reaches the new state through a token request.
 
 3. **A generation is one monotonic number shared by every tab of a scope, and every token carries
    it.** A refresh sets it to `max(own, highest seen) + 1` and broadcasts it with the token. A tab
