@@ -325,6 +325,11 @@ const client = HttpClient.builder()
   own; `fallbackResponseStore(primary, secondary)` composes that.
 - A request with its own `If-None-Match`, `If-Modified-Since`, `If-Match`, `If-Unmodified-Since`,
   `If-Range` or `Range`, or that is not a replayable GET or HEAD, bypasses the store.
+- Sign-out is the integrator's job. The filter sits outside `Order.AUTH`, so `"stale-ok"` answers a
+  signed-out user's entries from the store (from disk with `indexedDbResponseStore`), and a `401` or
+  `403` deletes nothing. `partition` must stop returning that user's Partition, and the app deletes the
+  entries on sign-out, for example `coordinator.signedOut.on(() => store.deletePartition(partitionOf(user)))`
+  or `store.clear()`.
 
 The decisions are in `docs/adr/0035-response-cache-revalidates-every-read-and-never-substitutes-a-stored-response.md`.
 

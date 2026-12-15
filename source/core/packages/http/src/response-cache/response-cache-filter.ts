@@ -138,6 +138,11 @@ function keep(store: ResponseStore, key: ResponseKey, ctx: HttpContext, response
  * Any other response is returned as it is, a failure never replaced by the entry: a `404` deletes
  * the entry, a storable `200` replaces it in the background, and nothing else touches it. A store
  * call that fails never fails the request.
+ *
+ * The filter sits outside authentication and knows nothing of sign-out: `"stale-ok"` keeps answering
+ * a signed-out user's entries, and a `401` or `403` deletes nothing. `partition` must stop returning
+ * that user's Partition, and the app deletes the entries itself on sign-out, for example
+ * `coordinator.signedOut.on(() => store.deletePartition(partition))` or `store.clear()`.
  */
 export function responseCacheFilter(options: ResponseCacheFilterOptions): Filter {
   const { store, partition, clock = systemClock } = options;
