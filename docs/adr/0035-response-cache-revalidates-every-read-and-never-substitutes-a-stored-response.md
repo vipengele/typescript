@@ -31,12 +31,13 @@ answered from the store never reaches authentication and never forces a token re
    and `undefined` bypasses the store entirely, read and write. The key is Partition, method and URL;
    `Authorization` and `Cookie` are never part of it, so a rotated token still hits.
    A request that carries its own `If-None-Match`, `If-Modified-Since`, `If-Match`,
-   `If-Unmodified-Since`, `If-Range` or `Range`, or that is not a replayable GET or HEAD, bypasses too.
+   `If-Unmodified-Since`, `If-Range` or `Range`, or `Cache-Control: no-store`, or that is not a replayable GET or HEAD, bypasses too.
 
 5. **One entry per Partition, method and URL, matched on `Vary`.** The entry records the `Vary`
    header names and the request's values for them; a lookup hits only when the current request has
    the same values, and a miss on mismatch is replaced by the new response. `Vary: *`, `no-store`
-   and a response with no validator are never stored.
+   and a response with no validator are never stored, and a `200` that cannot be kept deletes the
+   entry under its key.
    *Rejected: several variants per URL. A client that alternates between two variants of one URL
    misses on each request, in exchange for a store with one entry per key and a prefix delete that
    stays a prefix match on the URL.*

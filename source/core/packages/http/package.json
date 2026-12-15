@@ -39,6 +39,10 @@
       "types": "./dist/logging/index.d.ts",
       "default": "./dist/logging/index.js"
     },
+    "./response-cache": {
+      "types": "./dist/response-cache/index.d.ts",
+      "default": "./dist/response-cache/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -64,6 +68,7 @@
     }
   },
   "devDependencies": {
-    "@vipengele/ts-core-observability": "workspace:*"
+    "@vipengele/ts-core-observability": "workspace:*",
+    "fake-indexeddb": "6.2.9"
   }
 }

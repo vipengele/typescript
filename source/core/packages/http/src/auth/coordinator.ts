@@ -2,6 +2,7 @@ import { type Clock, type Scheduler, systemClock, systemScheduler } from "@vipen
 import { detectCapability, type RuntimeSource } from "@vipengele/ts-core-common/runtime";
 import type { Listenable } from "@vipengele/ts-core-resilience";
 import type { HttpFetch } from "../context";
+import { createEmitter } from "../emitter";
 import { HttpConfigError, isOAuth2TokenRefusedError, OAuth2SignedOutError } from "../errors/http-errors";
 import { peekScopeState, releaseScopeState, scopeState } from "./coordinator-realm";
 import type { OAuth2Token, OAuth2TokenRequest, OAuth2TokenSource } from "./token";
@@ -134,36 +135,6 @@ export interface TokenCoordinator {
 
 /** The held token, when it turns stale, and the tab that installed it, which a tie at its generation is settled by. */
 type Held = CoordinatedToken & { readonly refreshAt: number; readonly tab: string };
-
-type Emitter<E> = { readonly listenable: Listenable<E>; emit(event: E): void };
-
-/**
- * Each `on` call is its own subscription, and `emit` walks a snapshot. A throwing listener is
- * swallowed and never stops the listeners after it, so a sign-out always completes.
- */
-function createEmitter<E>(): Emitter<E> {
-  let listeners: ReadonlyArray<{ readonly listener: (event: E) => void }> = [];
-  return {
-    listenable: {
-      on(listener) {
-        const subscription = { listener };
-        listeners = [...listeners, subscription];
-        return () => {
-          listeners = listeners.filter((s) => s !== subscription);
-        };
-      },
-    },
-    emit(event) {
-      for (const { listener } of listeners) {
-        try {
-          listener(event);
-        } catch {
-          // A listener's failure must not reach the sign-out or the listeners after it.
-        }
-      }
-    },
-  };
-}
 
 function validateCoordinatorOptions(options: TokenCoordinatorOptions): void {
   const { scope, fetch, askTimeoutMs, locks, channel } = options;
