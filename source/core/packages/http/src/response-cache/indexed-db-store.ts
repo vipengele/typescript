@@ -137,8 +137,9 @@ function evictAndPut(store: IDBObjectStore, factory: IDBFactory, guard: Guard, r
 
 /**
  * A {@link ResponseStore} in the IndexedDB database `name`, bounded by `maxBytes` across every
- * connection to it. Reading an entry records its use, and a write deletes least-recently-used
- * entries until it fits; an entry larger than `maxBytes` is never stored. A write the quota refuses
+ * connection to it. A read runs in a `readonly` transaction; the use it records follows in a
+ * transaction of its own, whose failure never changes what the read returned, and which writes
+ * nothing for an entry deleted in between. A write deletes least-recently-used entries until it fits; an entry larger than `maxBytes` is never stored. A write the quota refuses
  * is retried once after deleting enough for it not to grow the store, then skipped. Every call runs
  * its own transaction. A `versionchange` from another connection closes this one, and the next call
  * opens it again. A missing `indexedDB` or a failed open is reported once and makes every later call
@@ -206,26 +207,30 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
     });
   };
 
-  /** Runs `body` in a transaction on the open connection; `false` when the call became a bypass, which is reported. */
+  /**
+   * Runs `body` in a `mode` transaction on the open connection; resolves the connection once it
+   * commits, or `undefined` when the call became a bypass, which is reported.
+   */
   const run = async (
     operation: ResponseStoreOperation,
+    mode: IDBTransactionMode,
     body: (store: IDBObjectStore, guard: Guard, factory: IDBFactory) => void,
     failureKind: (error: unknown) => ResponseStoreEventKind | undefined = () => (operation === "get" ? "read-failed" : "write-failed"),
-  ): Promise<boolean> => {
+  ): Promise<Connection | undefined> => {
     connection ??= connect(operation);
     const open = await connection;
     if (open === undefined) {
-      return false;
+      return undefined;
     }
-    const failure = await runTransaction(open.database, "readwrite", (store, guard) => body(store, guard, open.factory));
+    const failure = await runTransaction(open.database, mode, (store, guard) => body(store, guard, open.factory));
     if (failure === undefined) {
-      return true;
+      return open;
     }
     const kind = failureKind(failure.error);
     if (kind !== undefined) {
       events.emit({ kind, operation, error: failure.error });
     }
-    return false;
+    return undefined;
   };
 
   /** Runs a write; a quota refusal is retried once with `retryBudget`, then reported as `quota-exceeded`. */
@@ -240,10 +245,11 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
       quota = isQuotaError(error);
       return quota ? undefined : "write-failed";
     };
-    await run(operation, (store, guard, factory) => body(store, guard, factory, firstBudget), quietOnQuota);
+    await run(operation, "readwrite", (store, guard, factory) => body(store, guard, factory, firstBudget), quietOnQuota);
     if (quota) {
       await run(
         operation,
+        "readwrite",
         (store, guard, factory) => body(store, guard, factory, retryBudget),
         (error) => (isQuotaError(error) ? "quota-exceeded" : "write-failed"),
       );
@@ -251,8 +257,8 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
   };
 
   /** Deletes every row of `partition` whose URL starts with `urlPrefix`, walking the URL index from that prefix. */
-  const deleteFrom = (operation: ResponseStoreOperation, partition: string, urlPrefix: string): Promise<boolean> =>
-    run(operation, (store, guard, factory) => {
+  const deleteFrom = (operation: ResponseStoreOperation, partition: string, urlPrefix: string): Promise<Connection | undefined> =>
+    run(operation, "readwrite", (store, guard, factory) => {
       const start = [partition, urlPrefix];
       const scan = store.index(BY_URL).openKeyCursor();
       scan.onsuccess = guard(() => {
@@ -275,14 +281,25 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
   return {
     async get(key) {
       let found: StoredResponse | undefined;
-      const read = await run("get", (store, guard) => {
+      const open = await run("get", "readonly", (store, guard) => {
+        const request = store.get(idOf(key));
+        request.onsuccess = guard(() => {
+          found = (request.result as Row | undefined)?.response;
+        });
+      });
+      if (open === undefined || found === undefined) {
+        return undefined;
+      }
+      // The use is recorded best-effort, on the same connection so a closed one reports nothing.
+      // The row is read again: writing back the one read above would resurrect an entry a delete
+      // or clear removed in between.
+      await runTransaction(open.database, "readwrite", (store, guard) => {
         const request = store.get(idOf(key));
         request.onsuccess = guard(() => {
           const row = request.result as Row | undefined;
           if (row === undefined) {
             return;
           }
-          found = row.response;
           const latest = store.index(BY_USE).openKeyCursor(null, "prev");
           latest.onsuccess = guard(() => {
             const [usedAt] = (latest.result as IDBCursor).key as [number, number];
@@ -290,7 +307,7 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
           });
         });
       });
-      return read ? found : undefined;
+      return found;
     },
     async put(key, response) {
       const size = sizeOf(key, response);
@@ -322,7 +339,7 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
       });
     },
     async delete(key) {
-      await run("delete", (store) => {
+      await run("delete", "readwrite", (store) => {
         store.delete(idOf(key));
       });
     },
@@ -333,7 +350,7 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
       await deleteFrom("deleteMatching", partition, urlPrefix);
     },
     async clear() {
-      await run("clear", (store) => {
+      await run("clear", "readwrite", (store) => {
         store.clear();
       });
     },

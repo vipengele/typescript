@@ -147,6 +147,69 @@ describe("indexedDbResponseStore", () => {
     expect(held).toHaveLength(3);
   });
 
+  describe("recording a read's use", () => {
+    it("reads in a readonly transaction and records the use in a readwrite one after it", async () => {
+      const modes: (IDBTransactionMode | undefined)[] = [];
+      const { store } = open({
+        script: {
+          transaction: (database, names, mode) => {
+            modes.push(mode);
+            return database.transaction(names, mode);
+          },
+        },
+      });
+      await store.put(A, response("a"));
+      modes.length = 0;
+      await store.get(A);
+      await store.get(B);
+      expect(modes).toEqual(["readonly", "readwrite", "readonly"]);
+    });
+
+    it("returns the entry, and reports nothing, when recording its use fails", async () => {
+      let refuse = false;
+      const { store, events } = open({
+        script: {
+          put: (target, value) => {
+            if (refuse) {
+              throw quotaError();
+            }
+            return target.put(value);
+          },
+        },
+      });
+      const stored = response("a");
+      await store.put(A, stored);
+      refuse = true;
+      expect(await store.get(A)).toEqual(stored);
+      expect(events).toEqual([]);
+    });
+
+    it("writes nothing for an entry deleted between the read and the use", async () => {
+      let deleting: Promise<void> | undefined;
+      const context = open({
+        script: {
+          transaction: (database, names, mode) => {
+            const transaction = database.transaction(names, mode);
+            // Created after the read's transaction and before the use's, so it runs between them.
+            if (mode === "readonly" && deleting === undefined) {
+              deleting = context.store.deletePartition("p");
+            }
+            return transaction;
+          },
+        },
+      });
+      const stored = response("a");
+      const other = key("q", A.url);
+      await context.store.put(A, stored);
+      await context.store.put(other, response("q"));
+      expect(await context.store.get(A)).toEqual(stored);
+      await deleting;
+      expect(await context.store.get(A)).toBeUndefined();
+      expect(bodyOf(await context.store.get(other))).toBe("q");
+      expect(context.events).toEqual([]);
+    });
+  });
+
   describe("touch", () => {
     it("updates the validation time and headers of an existing entry", async () => {
       const { store } = open();
