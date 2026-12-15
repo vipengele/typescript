@@ -151,7 +151,8 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
 - `source/ts/` — `@vipengele/ts`, the framework's batteries-included umbrella package
   (`packages/ts/`, nested so `release.yml`'s publish-order globbing sees it). Its name is a
   deliberate exception to the `@vipengele/ts-<project>-<package>` convention (ADR-0003). It
-  depends on `@vipengele/ts-core-common` and `@vipengele/ts-core-redaction` — a pin plus a
+  depends on `@vipengele/ts-core-common`, `@vipengele/ts-core-redaction`, `@vipengele/ts-core-http` and
+  `@vipengele/ts-core-resilience` — a pin plus a
   `link:` override in its `pnpm-workspace.yaml` for each (ADR-0009) — and re-exports `Numeric`
   from `@vipengele/ts-core-common`'s `./types/numeric` sub-path, `Locale` (with `HourCycle`,
   `IsoWeekday`, `NameStyle`) from its `./locale` sub-path, `LocalDate`, `LocalTime`,
@@ -163,7 +164,9 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
   detectors `valueDetectors`, `jwt`, `bearerToken`, `creditCard`, `email`, `awsAccessKey`,
   `githubToken` and `stripeKey` (with `RedactionPolicy`, `KeyMatcher`, `Detector`, `RedactOptions`,
   `RedactStringOptions`, `MaskOptions`, `PseudonymizeOptions`, `Replacement`) from
-  `@vipengele/ts-core-redaction`.
+  `@vipengele/ts-core-redaction`, and every name on the root of `@vipengele/ts-core-http` and of
+  `@vipengele/ts-core-resilience`, named individually and not aliased (ADR-0036); their `./logging` and
+  `./response-cache` sub-paths are not re-exported.
 - A sub-path of `@vipengele/ts-core-common` needs both a `tsup.config.ts` entry and a
   `package.json` `exports` key; `src/package-exports.test.ts` fails when either is missing.
 - `.github/actions/changed-projects` — the projects a change affects; CI builds only those.

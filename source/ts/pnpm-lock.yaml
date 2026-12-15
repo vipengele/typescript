@@ -165,7 +165,9 @@ settings:
 overrides:
   chokidar: 4.0.1
   '@vipengele/ts-core-common': link:../core/packages/common
+  '@vipengele/ts-core-http': link:../core/packages/http
   '@vipengele/ts-core-redaction': link:../core/packages/redaction
+  '@vipengele/ts-core-resilience': link:../core/packages/resilience
 
 importers:
 
@@ -201,9 +203,15 @@ importers:
       '@vipengele/ts-core-common':
         specifier: link:../../../core/packages/common
         version: link:../../../core/packages/common
+      '@vipengele/ts-core-http':
+        specifier: link:../../../core/packages/http
+        version: link:../../../core/packages/http
       '@vipengele/ts-core-redaction':
         specifier: link:../../../core/packages/redaction
         version: link:../../../core/packages/redaction
+      '@vipengele/ts-core-resilience':
+        specifier: link:../../../core/packages/resilience
+        version: link:../../../core/packages/resilience
 
 packages:
 

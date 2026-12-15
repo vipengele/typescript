@@ -18,4 +18,4 @@ zone, built by `LocalDateTime#atZone`, `LocalDate#atStartOfDay` and `Instant#atZ
 `detectCapability` (`consoleStyling`, `ansiColour`, `asyncContext`, `sendBeacon`,
 `processExitHooks`, `webLocks`, `broadcastChannel`). Ask it before reaching for `window`, `process` or another global directly. The
 umbrella `@vipengele/ts` re-exports the numeric, locale, date-time, scope, attributes and redaction
-surface, but not `./runtime`.
+surface and the roots of the http and resilience packages, but not `./runtime`.

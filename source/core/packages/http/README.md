@@ -17,6 +17,8 @@ pnpm add @vipengele/ts-core-http
 Runs in the browser and in Node 24+. ESM only, side-effect free. It sends through `fetch` and has
 no HTTP dependency; the decisions behind it are in
 [ADR-0029](../../../../docs/adr/0029-http-client-is-a-fetch-filter-chain.md).
+A walkthrough of building a client, writing filters and testing is in the
+[usage guide](https://github.com/vipengele/typescript/blob/main/docs/guides/http.md).
 
 ## Quick example
 
