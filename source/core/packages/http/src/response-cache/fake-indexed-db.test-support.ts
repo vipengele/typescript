@@ -42,9 +42,11 @@ export function pendingOpen(): PendingOpen {
 /** Replacements for the calls a store makes on the objects `factory` hands out; each receives the real object. */
 export type IndexedDbScript = {
   readonly open?: (factory: IDBFactory, name: string, version?: number) => IDBOpenDBRequest;
-  readonly transaction?: (database: IDBDatabase, names: string, mode?: IDBTransactionMode) => IDBTransaction;
+  readonly transaction?: (database: IDBDatabase, names: string | string[], mode?: IDBTransactionMode) => IDBTransaction;
   readonly get?: (store: IDBObjectStore, key: IDBValidKey) => IDBRequest;
   readonly put?: (store: IDBObjectStore, value: unknown) => IDBRequest;
+  /** Observes each `continue` on a key cursor opened over the index named `index`, before it runs. */
+  readonly continued?: (index: string) => void;
 };
 
 /**
@@ -69,16 +71,35 @@ function intercept<T extends object>(target: T, overrides: Record<string, (targe
 
 /** `factory`, with the calls `script` names replaced on every database, transaction and object store it opens. */
 export function scriptedIndexedDb(factory: IDBFactory, script: IndexedDbScript): IDBFactory {
+  const cursor = (real: IDBCursor, index: string): IDBCursor =>
+    intercept(real, {
+      continue:
+        (target) =>
+        (...key: [IDBValidKey?]) => {
+          script.continued?.(index);
+          target.continue(...key);
+        },
+    });
+  const keyCursor = (real: IDBRequest<IDBCursor | null>, index: string): IDBRequest<IDBCursor | null> =>
+    intercept(real, { result: (target) => (target.result === null ? null : cursor(target.result, index)) });
+  const index = (real: IDBIndex): IDBIndex =>
+    intercept(real, {
+      openKeyCursor:
+        (target) =>
+        (...args: Parameters<IDBIndex["openKeyCursor"]>) =>
+          keyCursor(target.openKeyCursor(...args), target.name),
+    });
   const store = (real: IDBObjectStore): IDBObjectStore =>
     intercept(real, {
       get: (target) => (key: IDBValidKey) => (script.get ?? ((s, k) => s.get(k)))(target, key),
       put: (target) => (value: unknown) => (script.put ?? ((s, v) => s.put(v)))(target, value),
+      index: (target) => (name: string) => index(target.index(name)),
     });
   const transaction = (real: IDBTransaction): IDBTransaction =>
     intercept(real, { objectStore: (target) => (name: string) => store(target.objectStore(name)) });
   const database = (real: IDBDatabase): IDBDatabase =>
     intercept(real, {
-      transaction: (target) => (names: string, mode?: IDBTransactionMode) =>
+      transaction: (target) => (names: string | string[], mode?: IDBTransactionMode) =>
         transaction((script.transaction ?? ((d, n, m) => d.transaction(n, m)))(target, names, mode)),
     });
   const request = (real: IDBOpenDBRequest): IDBOpenDBRequest => intercept(real, { result: (target) => database(target.result) });

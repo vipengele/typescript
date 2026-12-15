@@ -39,6 +39,8 @@ const bodyOf = (stored: StoredResponse | undefined): string | undefined =>
 const A = key("p", "https://a/a");
 const B = key("p", "https://a/b");
 const C = key("p", "https://a/c");
+const D = key("p", "https://a/d");
+const E = key("p", "https://a/e");
 /** Three entries of this size each: `A`, `B` and `C` with a ten-byte body. */
 const ENTRY = sizeOf(A, response("0123456789"));
 
@@ -145,6 +147,117 @@ describe("indexedDbResponseStore", () => {
     const held = (await Promise.all(keys.map((k) => first.get(k)))).filter((stored) => stored !== undefined);
     expect(held.length * ENTRY).toBeLessThanOrEqual(maxBytes);
     expect(held).toHaveLength(3);
+  });
+
+  describe("the running total", () => {
+    /** Counts each step a key cursor takes over the `use` index while `during` runs. */
+    async function stepsOverUse(steps: { count: number }, during: () => Promise<void>): Promise<number> {
+      steps.count = 0;
+      await during();
+      return steps.count;
+    }
+
+    /** Twenty keys, each of whose entries with a ten-byte body is {@link PADDED} bytes. */
+    const keys = Array.from({ length: 20 }, (_, index) => key("p", `https://a/${String(index).padStart(2, "0")}`));
+    const PADDED = sizeOf(key("p", "https://a/00"), response("0123456789"));
+
+    function counted(maxBytes: number) {
+      const steps = { count: 0 };
+      const context = open({
+        maxBytes,
+        script: {
+          continued: (index) => {
+            if (index === "use") {
+              steps.count += 1;
+            }
+          },
+        },
+      });
+      return { ...context, steps };
+    }
+
+    it("a put under the bound deletes nothing and steps over no other entry", async () => {
+      const { store, steps } = counted(30 * PADDED);
+      for (const k of keys) {
+        await store.put(k, response("0123456789"));
+      }
+      expect(await stepsOverUse(steps, () => store.put(key("p", "https://a/xx"), response("0123456789")))).toBe(0);
+      expect(await stepsOverUse(steps, () => store.touch(keys[0] as ResponseKey, { validatedAt: 2, headers: HEADERS }))).toBe(0);
+      const held = await Promise.all(keys.map((k) => store.get(k)));
+      expect(held.every((stored) => stored !== undefined)).toBe(true);
+    });
+
+    it("a put past the bound steps over only the entries it deletes", async () => {
+      const { store, steps } = counted(20 * PADDED);
+      for (const k of keys) {
+        await store.put(k, response("0123456789"));
+      }
+      expect(await stepsOverUse(steps, () => store.put(key("p", "https://a/xx"), response("0123456789")))).toBe(1);
+      expect(await store.get(keys[0] as ResponseKey)).toBeUndefined();
+      expect(bodyOf(await store.get(keys[1] as ResponseKey))).toBe("0123456789");
+    });
+
+    /** Puts `keys` into a store bounded at three entries, and expects every one of them still held. */
+    async function fillsToTheBound(store: ResponseStore, keys: ResponseKey[], held: ResponseKey[]): Promise<void> {
+      for (const k of keys) {
+        await store.put(k, response("0123456789"));
+      }
+      const found = await Promise.all(held.map((k) => store.get(k)));
+      expect(found.map(bodyOf)).toEqual(held.map(() => "0123456789"));
+    }
+
+    it("counts a replaced entry once", async () => {
+      const { store } = open({ maxBytes: 3 * ENTRY });
+      await fillsToTheBound(store, [A, B, A], [A, B]);
+      await fillsToTheBound(store, [C], [A, B, C]);
+    });
+
+    it("drops a deleted entry, and nothing for one never stored", async () => {
+      const { store } = open({ maxBytes: 3 * ENTRY });
+      await fillsToTheBound(store, [A, B, C], [A, B, C]);
+      await store.delete(B);
+      await store.delete(D);
+      await fillsToTheBound(store, [D], [A, C, D]);
+    });
+
+    it("drops the entries deletePartition removes", async () => {
+      const { store } = open({ maxBytes: 3 * ENTRY });
+      const other = key("q", A.url);
+      await fillsToTheBound(store, [A, B, other], [A, B, other]);
+      await store.deletePartition("p");
+      await fillsToTheBound(store, [C, D], [other, C, D]);
+    });
+
+    it("drops the entries deleteMatching removes", async () => {
+      const { store } = open({ maxBytes: 3 * ENTRY });
+      await fillsToTheBound(store, [A, B, C], [A, B, C]);
+      await store.deleteMatching("p", B.url);
+      await fillsToTheBound(store, [D], [A, C, D]);
+    });
+
+    it("starts from nothing after clear", async () => {
+      const { store } = open({ maxBytes: 3 * ENTRY });
+      await fillsToTheBound(store, [A, B, C], [A, B, C]);
+      await store.clear();
+      await fillsToTheBound(store, [C, D, E], [C, D, E]);
+    });
+
+    it("drops the entries an eviction deletes", async () => {
+      const { store } = open({ maxBytes: 3 * ENTRY });
+      await fillsToTheBound(store, [A, B, C, D], [B, C, D]);
+      expect(await store.get(A)).toBeUndefined();
+      await store.delete(B);
+      await fillsToTheBound(store, [E], [C, D, E]);
+    });
+
+    it("counts a touched entry at its new size, and drops one a touch deletes", async () => {
+      const { store } = open({ maxBytes: 3 * ENTRY });
+      await fillsToTheBound(store, [A, B, C], [A, B, C]);
+      await store.touch(B, { validatedAt: 9, headers: HEADERS });
+      await store.touch(C, { validatedAt: 9, headers: [["etag", `"${"x".repeat(3 * ENTRY)}"`]] });
+      expect(await store.get(C)).toBeUndefined();
+      await fillsToTheBound(store, [D], [A, B, D]);
+    });
   });
 
   describe("recording a read's use", () => {
@@ -480,6 +593,9 @@ describe("indexedDbResponseStore", () => {
       const { store, events } = open({
         script: {
           put: (target, value) => {
+            if (target.name !== "responses") {
+              return target.put(value);
+            }
             puts += 1;
             return puts === 2 ? target.add(value) : target.put(value);
           },
