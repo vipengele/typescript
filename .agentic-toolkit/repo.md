@@ -144,6 +144,10 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     the URL through `redactUrl`, a thrown error described by `error.type`/`error.code`/a redacted
     `error.message`, headers only with `headers: true`) and `logCircuitTransitions(events, logger?)`;
     `@vipengele/ts-core-observability` is an optional peer needed only for `./logging` (ADR-0032).
+    `responseCacheFilter` (`./response-cache`, at `Order.RESPONSE_CACHE`, 150, outside `Order.AUTH`) keeps a GET or
+    HEAD `200` in a `ResponseStore` (`memoryResponseStore`, `indexedDbResponseStore`, composed with
+    `fallbackResponseStore`) under a required Partition and revalidates every read, serving a stored
+    response with an `Age` header and never in place of a failure (ADR-0035).
 - `source/ts/` — `@vipengele/ts`, the framework's batteries-included umbrella package
   (`packages/ts/`, nested so `release.yml`'s publish-order globbing sees it). Its name is a
   deliberate exception to the `@vipengele/ts-<project>-<package>` convention (ADR-0003). It

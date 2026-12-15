@@ -1,12 +1,13 @@
 # @vipengele/ts-core-http
 
-HTTP client over `fetch`. Entry points: `.` (everything but logging, errors included), `./errors` and
-`./logging`. Run commands
+HTTP client over `fetch`. Entry points: `.` (everything but logging and the response cache, errors included), `./errors`,
+`./logging` and `./response-cache`. Run commands
 from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`, `pnpm format:check`).
 The decisions are in ADR-0029 (`0029-http-client-is-a-fetch-filter-chain.md`) and, for the resilience
 filters, ADR-0030 (`0030-http-resilience-filters.md`) and, for the OAuth2 filter, ADR-0031
 (`0031-oauth2-filter-single-flight-refresh-and-replay-once.md`) and, for the logging filter, ADR-0032
-(`0032-http-logging-filter-over-an-optional-observability-peer.md`).
+(`0032-http-logging-filter-over-an-optional-observability-peer.md`) and, for the response cache,
+ADR-0035 (`0035-response-cache-revalidates-every-read-and-never-substitutes-a-stored-response.md`).
 
 ## Errors (`src/errors/http-errors.ts`)
 
@@ -27,7 +28,7 @@ filters, ADR-0030 (`0030-http-resilience-filters.md`) and, for the OAuth2 filter
 - `request-builder.ts` holds the immutable `RequestBuilder` and its terminals. The status conversion
   happens there, after the chain returns; `send` converts only under `throwOnError`, `json`, `text`
   and `void` always, `exchange` never.
-- `filter.ts` holds `Filter`, `filter()` (validates and freezes), `Next` and `Order`. `chain.ts` holds
+- `filter.ts` holds `Filter`, `filter()` (validates and freezes), `Next` and `Order` (`RESPONSE_CACHE` is 150, between `OBSERVABILITY` and `AUTH`). `chain.ts` holds
   `sortFilters` (ascending by `order`, registration order among ties, a tie needs `allowsOrderTie` on
   every filter at that order), `compose` and `compileChain`.
 - `context.ts` holds `HttpContext`. `attempt` is 1 for the root context and one more per `fork()`;
@@ -99,6 +100,13 @@ filters, ADR-0030 (`0030-http-resilience-filters.md`) and, for the OAuth2 filter
   `error.type`/`error.code`/a message with every URL in it redacted, never passed to the Logger as an
   error) and `circuit-transitions.ts` (`logCircuitTransitions`, a `warn` per `circuit-state-changed`
   event, subscribed only when called).
+- `src/response-cache/` holds `./response-cache` (ADR-0035), never re-exported from the root:
+  `response-cache-filter.ts` (`responseCacheFilter`, `"response-cache"` at `Order.RESPONSE_CACHE`,
+  `ResponseCacheMode`), `store.ts` (the `ResponseStore` contract), `memory-store.ts`,
+  `indexed-db-store.ts`, `fallback-store.ts` (`fallbackResponseStore`) and `vary.ts` (`Vary` matching).
+  Every `"revalidate"` read asks the server; a served response carries `Age` and a failed revalidation
+  is never replaced by the stored one. `src/emitter.ts` holds `createEmitter`, the listener list the
+  stores' `events` and the token coordinator share.
 - Dependencies are `@vipengele/ts-core-common`, `@vipengele/ts-core-redaction` and
   `@vipengele/ts-core-resilience`, resolved through their built `dist/`. `@vipengele/ts-core-observability`
   is an optional peer, imported only under `src/logging/` and so needed only by `./logging` (ADR-0032).

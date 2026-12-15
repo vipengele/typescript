@@ -8,6 +8,7 @@ chain of filters for cross-cutting behaviour, and typed errors.
 | `@vipengele/ts-core-http` | `HttpClient`, `filter`, `Order`, `oauth2Filter`, `clientCredentials`, `sameOriginRefreshTokenSource`, `createTokenCoordinator`, `isOneShotBody` and the types, plus the errors |
 | `@vipengele/ts-core-http/errors` | `HttpStatusError`, `HttpConfigError`, `OAuth2TokenRefusedError`, `OAuth2TokenError`, `OAuth2SignedOutError` and their guards |
 | `@vipengele/ts-core-http/logging` | `loggingFilter`, `logCircuitTransitions` and `LoggingFilterOptions`; needs the optional peer `@vipengele/ts-core-observability` |
+| `@vipengele/ts-core-http/response-cache` | `responseCacheFilter`, `ResponseCacheMode`, `ResponseStore`, `memoryResponseStore`, `indexedDbResponseStore`, `fallbackResponseStore` and the types |
 
 ```sh
 pnpm add @vipengele/ts-core-http
@@ -198,6 +199,7 @@ the same context, `next(ctx)` with another, and calling it again reruns everythi
 | `Order` | Value |
 |---------|-------|
 | `OBSERVABILITY` | 100 |
+| `RESPONSE_CACHE` | 150 |
 | `AUTH` | 200 |
 | `RETRY` | 1000 |
 | `CIRCUIT_BREAKER` | 1100 |
@@ -292,6 +294,39 @@ const client = HttpClient.builder().filter(loggingFilter()).build();
   change of a registry's `events` and returns the `Unsubscribe`; nothing subscribes unless it is called.
 
 The decisions are in `docs/adr/0032-http-logging-filter-over-an-optional-observability-peer.md`.
+
+## Response cache
+
+`responseCacheFilter({ store, partition })`, from `@vipengele/ts-core-http/response-cache`, is a filter
+named `"response-cache"` at `Order.RESPONSE_CACHE`, outside retry and the circuit breaker and outside
+`Order.AUTH`, so a response answered from the store never reaches authentication. It keeps a GET or
+HEAD `200` next to its `ETag` or `Last-Modified` and, on the next identical read, sends the validator
+and turns a `304` into the stored response.
+
+```ts
+import { memoryResponseStore, responseCacheFilter } from "@vipengele/ts-core-http/response-cache";
+
+const client = HttpClient.builder()
+  .filter(responseCacheFilter({ store: memoryResponseStore(), partition: () => "user-1" }))
+  .build();
+```
+
+- `partition(ctx)` is required and names whose request it is; `undefined` leaves the store out of the
+  call, read and write. The key is Partition, method and URL, never `Authorization` or `Cookie`, and
+  an entry is matched on `Vary`.
+- `ResponseCacheMode`, an attribute key set through `RequestBuilder.attribute`, is `"revalidate"` (the
+  default: every read asks the server, no freshness lifetimes) or `"stale-ok"` (a matching entry
+  answers without a request).
+- A response served from the store carries `Age`, in whole seconds since the entry was last
+  validated, and the request URL as `url`; a `304` answer carries `Age: 0`.
+- A failed revalidation is returned as it is, never replaced by the stored response. A `404` deletes
+  the entry.
+- A store failure never fails a request. `indexedDbResponseStore` never falls back to memory on its
+  own; `fallbackResponseStore(primary, secondary)` composes that.
+- A request with its own `If-None-Match`, `If-Modified-Since`, `If-Match`, `If-Unmodified-Since`,
+  `If-Range` or `Range`, or that is not a replayable GET or HEAD, bypasses the store.
+
+The decisions are in `docs/adr/0035-response-cache-revalidates-every-read-and-never-substitutes-a-stored-response.md`.
 
 ## One-shot bodies
 
