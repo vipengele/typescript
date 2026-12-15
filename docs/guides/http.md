@@ -213,7 +213,7 @@ network. A registry takes a `clock` and a `scheduler`, so `createManualTime` fro
 import { HttpClient } from "@vipengele/ts-core-http";
 import { createRegistry } from "@vipengele/ts-core-resilience";
 import { createManualTime } from "@vipengele/ts-core-common/testing";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 test("a 503 is retried after its backoff", async () => {
   const time = createManualTime();
@@ -232,6 +232,7 @@ test("a 503 is retried after its backoff", async () => {
     .build();
 
   const pending = client.get("/things").exchange();
+  await vi.waitFor(() => expect(time.pendingSleeps).toBe(1));
   await time.advance(60_000);
   const response = await pending;
 
@@ -240,4 +241,4 @@ test("a 503 is retried after its backoff", async () => {
 });
 ```
 
-`advance` settles the sleeps the policies registered; do not combine it with `vi.useFakeTimers()`.
+`advance` fires only the sleeps already registered, so the test waits for the backoff sleep first. Do not combine it with `vi.useFakeTimers()`.
