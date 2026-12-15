@@ -254,6 +254,25 @@ The IndexedDB store a Transport or Sink writes to when it cannot deliver a batch
 it is created and when the network returns. It is opt-in, bounded, and keeps what it holds over what
 arrives.
 
+**Response Cache**:
+The Filter that keeps an HTTP response next to its validator (`ETag` or `Last-Modified`) and, on the
+next identical read, asks the server whether it changed and answers from what it kept when it did
+not. It decides no freshness of its own, and a refresh that fails is returned as a failure, never
+replaced by what it kept; a caller who wants the kept response asks for it instead of refreshing.
+_Avoid_: HTTP cache (it is private to one user and one Partition), token cache (a Token Store holds
+tokens)
+
+**Response Store**:
+Where a Response Cache keeps its entries: in memory, or in IndexedDB bounded by size. A store that
+cannot open, read or write makes that call a bypass and reports it; it never fails a request.
+_Avoid_: Token Store (holds OAuth2 tokens), Offline Queue (holds undelivered bodies)
+
+**Partition**:
+The name a Response Cache keys every entry under, standing for whose requests they are. A request
+with no Partition is neither served from the store nor written to it. Entries of two Partitions never
+meet.
+_Avoid_: tenant, namespace, user id (what a Partition stands for is the caller's choice)
+
 **Locale**:
 The language-and-region convention a number or a date is read and written in. Defaults to the
 Runtime's own and can be constructed to override it. One value serves numbers and dates, so the two
