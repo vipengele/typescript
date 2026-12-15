@@ -81,6 +81,9 @@ const encoder = new TextEncoder();
 
 const idOf = ({ partition, method, url }: ResponseKey): IDBValidKey => [partition, method, url];
 
+/** The entry under `key` as a string, so it can key a `Map`. */
+const entryOf = (key: ResponseKey): string => JSON.stringify(idOf(key));
+
 const headerBytes = (headers: StoredResponse["headers"]): number => encoder.encode(JSON.stringify(headers)).byteLength;
 
 const sizeOf = ({ partition, method, url }: ResponseKey, response: StoredResponse): number =>
@@ -295,7 +298,8 @@ function evictAndPut(
  * One generation, kept beside them too, covers every Partition: a delete of any Partition, on any
  * connection, drops every put whose generation was read before it, a missed fill for the others. A write the quota refuses
  * is retried once after deleting enough for it not to grow the store, then skipped; the retry is skipped too
- * when another write on this store was issued after the refused one, so it never lands over that write. Every call runs
+ * when a later write to the same entry, or a `clear`, `deletePartition` or `deleteMatching`, was issued on this store
+ * after the refused one, so it never lands over that write. Every call runs
  * its own transaction. A `versionchange` from another connection closes this one, and the next call
  * opens it again. A missing `indexedDB` or a failed open is reported once and makes every later call
  * a bypass. An open that is `blocked` or outlasts {@link OPEN_DEADLINE_MS} is reported as
@@ -306,8 +310,12 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
   const { maxBytes } = options;
   const events = createEmitter<ResponseStoreEvent>();
   let connection: Promise<Connection | undefined> | undefined;
-  /** How many writes this store has issued; every mutating call counts itself synchronously, before it awaits. */
-  let writes = 0;
+  /** Numbers every mutating call in the order it was issued; each takes its number synchronously, before it awaits. */
+  let sequence = 0;
+  /** The number of the latest `clear`, `deletePartition` or `deleteMatching` issued. */
+  let wide = 0;
+  /** The number of the latest pending put, touch or delete of each entry, keyed by {@link entryOf}; a settled one leaves no trace. */
+  const latest = new Map<string, number>();
 
   const connect = (operation: ResponseStoreOperation): Promise<Connection | undefined> => {
     const factory = options.indexedDB ?? (globalThis.indexedDB as IDBFactory | undefined);
@@ -393,12 +401,35 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
   };
 
   /**
-   * Runs a write; a quota refusal is retried once with `retryBudget`, then reported as `quota-exceeded`. The
-   * retry runs in a second transaction, so a write issued in the gap would commit first and be overwritten by
-   * it; the retry is skipped and reported as `quota-exceeded` when any write was issued after this one.
+   * Numbers a put, touch or delete of `key` and runs it as `call`, forgetting the number once it settles unless
+   * a later call on the same entry has taken its place.
    */
-  const write = async (operation: "put" | "touch", body: (stores: Stores, guard: Guard, factory: IDBFactory, budget: Budget) => void) => {
-    const issued = writes;
+  const claim = async (key: ResponseKey, call: (entry: string, mine: number) => Promise<unknown>): Promise<void> => {
+    const entry = entryOf(key);
+    const mine = ++sequence;
+    latest.set(entry, mine);
+    try {
+      await call(entry, mine);
+    } finally {
+      if (latest.get(entry) === mine) {
+        latest.delete(entry);
+      }
+    }
+  };
+
+  /**
+   * Runs write number `mine` of `entry`; a quota refusal is retried once with `retryBudget`, then reported as
+   * `quota-exceeded`. The retry runs in a second transaction, so a write issued in the gap would commit first and
+   * be overwritten by it; the retry reads the total and the entry's size afresh, so only a later put, touch or
+   * delete of the same entry, or a `clear`, `deletePartition` or `deleteMatching`, conflicts with it, and when one
+   * was issued the retry is skipped and reported as `quota-exceeded`.
+   */
+  const write = async (
+    operation: "put" | "touch",
+    entry: string,
+    mine: number,
+    body: (stores: Stores, guard: Guard, factory: IDBFactory, budget: Budget) => void,
+  ) => {
     let quota: Failure | undefined;
     const firstBudget: Budget = () => maxBytes;
     const retryBudget: Budget = (others) => Math.min(maxBytes, others);
@@ -410,7 +441,7 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
     if (quota === undefined) {
       return;
     }
-    if (writes !== issued) {
+    if (latest.get(entry) !== mine || wide > mine) {
       events.emit({ kind: "quota-exceeded", operation, error: quota.error });
       return;
     }
@@ -424,7 +455,7 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
 
   /** Deletes every row of `partition` whose URL starts with `urlPrefix`, walking the URL index from that prefix. */
   const deleteFrom = (operation: ResponseStoreOperation, partition: string, urlPrefix: string): Promise<Connection | undefined> => {
-    writes += 1;
+    wide = ++sequence;
     return run(operation, "readwrite", (stores, guard, factory) => {
       const { meta } = stores;
       advanceGeneration(meta, guard);
@@ -504,58 +535,61 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
       return open === undefined ? undefined : found;
     },
     async put(key, response, generation) {
-      writes += 1;
       const size = sizeOf(key, response);
       if (size > maxBytes) {
         return;
       }
       const { partition, method, url } = key;
       const { body, ...metadata } = response;
-      await write("put", (stores, guard, factory, budget) =>
-        readGeneration(stores.meta, guard, (current) => {
-          if (generation !== undefined && generation !== current) {
-            return;
-          }
-          readTotal(stores.meta, guard, (total) =>
-            findSize(stores.responses, factory, guard, key, (replaced) =>
-              evictAndPut(stores, factory, guard, { partition, method, url, size, response: metadata }, body, total, replaced, budget),
-            ),
-          );
-        }),
+      await claim(key, (entry, mine) =>
+        write("put", entry, mine, (stores, guard, factory, budget) =>
+          readGeneration(stores.meta, guard, (current) => {
+            if (generation !== undefined && generation !== current) {
+              return;
+            }
+            readTotal(stores.meta, guard, (total) =>
+              findSize(stores.responses, factory, guard, key, (replaced) =>
+                evictAndPut(stores, factory, guard, { partition, method, url, size, response: metadata }, body, total, replaced, budget),
+              ),
+            );
+          }),
+        ),
       );
     },
     async touch(key, { validatedAt, headers }) {
-      writes += 1;
-      await write("touch", (stores, guard, factory, budget) =>
-        readTotal(stores.meta, guard, (total) => {
-          const id = idOf(key);
-          const request = stores.responses.get(id);
-          request.onsuccess = guard(() => {
-            const row = request.result as Row | undefined;
-            if (row === undefined) {
-              return;
-            }
-            const response = { ...row.response, validatedAt, headers };
-            const size = row.size - headerBytes(row.response.headers) + headerBytes(headers);
-            if (size > maxBytes) {
-              deleteEntry(stores, id);
-              writeTotal(stores.meta, total - row.size);
-              return;
-            }
-            const { partition, method, url } = row;
-            evictAndPut(stores, factory, guard, { partition, method, url, size, response }, undefined, total, row.size, budget);
-          });
-        }),
+      await claim(key, (entry, mine) =>
+        write("touch", entry, mine, (stores, guard, factory, budget) =>
+          readTotal(stores.meta, guard, (total) => {
+            const id = idOf(key);
+            const request = stores.responses.get(id);
+            request.onsuccess = guard(() => {
+              const row = request.result as Row | undefined;
+              if (row === undefined) {
+                return;
+              }
+              const response = { ...row.response, validatedAt, headers };
+              const size = row.size - headerBytes(row.response.headers) + headerBytes(headers);
+              if (size > maxBytes) {
+                deleteEntry(stores, id);
+                writeTotal(stores.meta, total - row.size);
+                return;
+              }
+              const { partition, method, url } = row;
+              evictAndPut(stores, factory, guard, { partition, method, url, size, response }, undefined, total, row.size, budget);
+            });
+          }),
+        ),
       );
     },
     async delete(key) {
-      writes += 1;
-      await run("delete", "readwrite", (stores, guard, factory) =>
-        readTotal(stores.meta, guard, (total) =>
-          findSize(stores.responses, factory, guard, key, (size) => {
-            deleteEntry(stores, idOf(key));
-            writeTotal(stores.meta, total - size);
-          }),
+      await claim(key, () =>
+        run("delete", "readwrite", (stores, guard, factory) =>
+          readTotal(stores.meta, guard, (total) =>
+            findSize(stores.responses, factory, guard, key, (size) => {
+              deleteEntry(stores, idOf(key));
+              writeTotal(stores.meta, total - size);
+            }),
+          ),
         ),
       );
     },
@@ -566,7 +600,7 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
       await deleteFrom("deleteMatching", partition, urlPrefix);
     },
     async clear() {
-      writes += 1;
+      wide = ++sequence;
       await run("clear", "readwrite", ({ responses, bodies, meta }, guard) => {
         advanceGeneration(meta, guard);
         responses.clear();

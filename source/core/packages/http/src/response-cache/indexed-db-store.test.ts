@@ -885,6 +885,93 @@ describe("indexedDbResponseStore", () => {
       expect(events).toEqual([]);
     });
 
+    describe("writes issued in the gap before a retry", () => {
+      /** A store whose next `refusals.count` object-store puts the quota refuses. */
+      function refusing(maxBytes?: number) {
+        const refusals = { count: 0 };
+        const handle = open({
+          maxBytes,
+          script: {
+            put: (target, value) => {
+              if (refusals.count > 0) {
+                refusals.count -= 1;
+                throw quotaError();
+              }
+              return target.put(value);
+            },
+          },
+        });
+        return { ...handle, refusals };
+      }
+
+      const quotaExceeded = { kind: "quota-exceeded", operation: "put", error: expect.objectContaining({ name: "QuotaExceededError" }) };
+
+      it("retries every refused put of a different entry, so a burst of fills is stored", async () => {
+        const { store, events, factory, name, refusals } = refusing();
+        for (const held of [C, D, E]) {
+          await store.put(held, response("0123456789"));
+        }
+        refusals.count = 2;
+        await Promise.all([store.put(A, response("0123456789")), store.put(B, response("0123456789"))]);
+        expect(bodyOf(await store.get(A))).toBe("0123456789");
+        expect(bodyOf(await store.get(B))).toBe("0123456789");
+        expect((await consistent(factory, name)).sort()).toEqual([A.url, B.url, E.url]);
+        expect(events).toEqual([]);
+      });
+
+      it("skips the retry when a later put of the same entry was issued, keeping the later value", async () => {
+        const { store, events, refusals } = refusing();
+        refusals.count = 1;
+        await Promise.all([store.put(A, response("v1")), store.put(A, response("v2"))]);
+        expect(bodyOf(await store.get(A))).toBe("v2");
+        expect(events).toEqual([quotaExceeded]);
+      });
+
+      it("skips the retry when a deletePartition was issued, so the delete is not overwritten", async () => {
+        const { store, events, factory, name, refusals } = refusing();
+        refusals.count = 1;
+        await Promise.all([store.put(A, response("a")), store.deletePartition("p")]);
+        expect(await store.get(A)).toBeUndefined();
+        expect(await consistent(factory, name)).toEqual([]);
+        expect(events).toEqual([quotaExceeded]);
+      });
+
+      it("still retries when only an oversize put of another entry was issued", async () => {
+        const { store, events, refusals } = refusing(10 * ENTRY);
+        refusals.count = 1;
+        await Promise.all([store.put(A, response("a")), store.put(B, response("x".repeat(20 * ENTRY)))]);
+        expect(bodyOf(await store.get(A))).toBe("a");
+        expect(await store.get(B)).toBeUndefined();
+        expect(events).toEqual([]);
+      });
+
+      it("forgets every entry's latest write once its writes have settled", async () => {
+        const set = vi.spyOn(Map.prototype, "set");
+        try {
+          const { store, refusals } = refusing();
+          await store.put(A, response("v0"));
+          refusals.count = 1;
+          await Promise.all([
+            store.put(A, response("v1")),
+            store.touch(A, { validatedAt: 5, headers: HEADERS }),
+            store.put(A, response("v2")),
+            store.delete(A),
+          ]);
+          const maps = new Set(
+            set.mock.calls.flatMap(([id, value], i) =>
+              typeof value === "number" && id === JSON.stringify([A.partition, A.method, A.url]) ? [set.mock.contexts[i]] : [],
+            ),
+          );
+          expect(maps.size).toBe(1);
+          for (const map of maps) {
+            expect((map as Map<unknown, unknown>).size).toBe(0);
+          }
+        } finally {
+          set.mockRestore();
+        }
+      });
+    });
+
     it("reports a retry that fails another way as write-failed", async () => {
       const failures: unknown[] = [quotaError(), "disk"];
       const { store, events } = open({
