@@ -5,7 +5,7 @@ chain of filters for cross-cutting behaviour, and typed errors.
 
 | Entry point | What it holds |
 |-------------|---------------|
-| `@vipengele/ts-core-http` | `HttpClient`, `filter`, `Order`, `oauth2Filter`, `clientCredentials`, `createTokenCoordinator`, `isOneShotBody` and the types, plus the errors |
+| `@vipengele/ts-core-http` | `HttpClient`, `filter`, `Order`, `oauth2Filter`, `clientCredentials`, `sameOriginRefreshTokenSource`, `createTokenCoordinator`, `isOneShotBody` and the types, plus the errors |
 | `@vipengele/ts-core-http/errors` | `HttpStatusError`, `HttpConfigError`, `OAuth2TokenRefusedError`, `OAuth2TokenError`, `OAuth2SignedOutError` and their guards |
 | `@vipengele/ts-core-http/logging` | `loggingFilter`, `logCircuitTransitions` and `LoggingFilterOptions`; needs the optional peer `@vipengele/ts-core-observability` |
 
@@ -80,7 +80,7 @@ from a token the server rejects. The decisions are in
   its 401 is returned and the next request refreshes. The store is never cleared. The replay goes
   through the retry filter again with a fresh budget.
 - The filters raise two errors, both reached through the root and `./errors`.
-  `OAuth2TokenRefusedError` (`status`, `error`) means the token endpoint answered 400 or 401;
+  `OAuth2TokenRefusedError` (`status`, `error`) means the token endpoint refused the request (400 or 401 from `clientCredentials`, 401 from `sameOriginRefreshTokenSource`);
   `OAuth2TokenError` is every other failure and has a `cause` only for a thrown `fetch` error or an
   error from a custom source. Their messages carry the redacted token URL and a status, never a
   secret, a token or the endpoint's response; a token that is not a valid bearer token fails
@@ -91,6 +91,18 @@ from a token the server rejects. The decisions are in
 Every client built from `extend()` of one client shares its filter, so it shares the token and the
 in-flight refresh. The shared filter keeps the origin the first client was built with, even when the
 extension sets another `baseUrl`; calling `.oauth2()` on the extension builds a new filter for it.
+
+### Same-origin refresh token
+
+`sameOriginRefreshTokenSource({ url, logoutUrl?, origin?, headers? })` is the token source for a
+browser app whose refresh token is an `HttpOnly` cookie on its own origin. It holds no secret: each
+refresh POSTs to `url` with `credentials: "same-origin"`, and the endpoint answers with an OAuth2
+token response that must carry `expires_in`. `url` and `logoutUrl` are bound to the page origin, which
+`origin` sets where `globalThis.location` has none; `headers` are sent on both POSTs, for instance a
+CSRF header. `signOut` exists when `logoutUrl` is given. Only a 401 from `url` is an
+`OAuth2TokenRefusedError`. Where the provider rotates the refresh cookie, give the source to
+`createTokenCoordinator` as `source` so tabs do not race. The decisions are in
+`docs/adr/0034-same-origin-refresh-token-source.md`.
 
 ### Cross-tab coordination
 

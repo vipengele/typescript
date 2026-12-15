@@ -29,7 +29,7 @@ export type OAuth2SignOutRequest = {
   readonly signal: AbortSignal;
 };
 
-/** Acquires a token; `clientCredentials` is the built-in implementation. */
+/** Acquires a token; `clientCredentials` and `sameOriginRefreshTokenSource` are the built-in implementations. */
 export interface OAuth2TokenSource {
   getToken(request: OAuth2TokenRequest): Promise<OAuth2Token>;
   /** Ends the session at the issuer, for instance by revoking the held token. A source with nothing to end omits it. */

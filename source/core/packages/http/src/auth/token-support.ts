@@ -133,3 +133,58 @@ export function validateTokenOptions(
     throw new HttpConfigError(`${owner} needs a finite refreshTimeoutMs above zero, got ${String(refreshTimeoutMs)}`);
   }
 }
+
+/** Reads `response`'s body as JSON; a body that is empty, unreadable or not JSON gives `undefined`. */
+export async function readJson(response: Response): Promise<unknown> {
+  try {
+    return JSON.parse(await response.text());
+  } catch {
+    // A body that is unreadable or not JSON has no usable content; the platform error can quote it.
+    return undefined;
+  }
+}
+
+/** What {@link parseTokenPayload} needs besides the payload. */
+export type TokenPayloadContext = {
+  /** The token endpoint URL a failure names. */
+  readonly tokenUrl: string | URL;
+  /** The status the endpoint answered with, carried by a failure when given. */
+  readonly status?: number;
+  /** The moment `expires_in` counts from, in epoch milliseconds. */
+  readonly now: number;
+  /** Whether a payload without `expires_in` fails instead of giving a token with no `expiresAt`. */
+  readonly requireExpiry: boolean;
+};
+
+/**
+ * Reads an OAuth2 token response. `access_token` must be a non-empty string; an absent `token_type`
+ * reads as `Bearer` and any other value but `Bearer` (case-insensitively) fails; `expires_in` must
+ * be a finite number above zero (a numeric string counts). Every failure is an
+ * {@link OAuth2TokenError} with a fixed reason and no `cause`, since a parse error can quote the value.
+ */
+export function parseTokenPayload(payload: unknown, context: TokenPayloadContext): OAuth2Token {
+  const { tokenUrl, status, now, requireExpiry } = context;
+  const fail = (reason: string): OAuth2TokenError =>
+    new OAuth2TokenError({ tokenUrl, reason, ...(status === undefined ? {} : { status }) });
+  if (typeof payload !== "object" || payload === null) {
+    throw fail("the response is not a JSON object");
+  }
+  const { access_token: accessToken, token_type: tokenType, expires_in: expiresIn } = payload as Record<string, unknown>;
+  if (typeof accessToken !== "string" || accessToken === "") {
+    throw fail("the response has no access_token");
+  }
+  if (tokenType !== undefined && (typeof tokenType !== "string" || tokenType.toLowerCase() !== "bearer")) {
+    throw fail("the token_type is not Bearer");
+  }
+  if (expiresIn === undefined) {
+    if (requireExpiry) {
+      throw fail("invalid expires_in");
+    }
+    return { accessToken };
+  }
+  const seconds = typeof expiresIn === "string" && expiresIn.trim() !== "" ? Number(expiresIn) : expiresIn;
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) {
+    throw fail("invalid expires_in");
+  }
+  return { accessToken, expiresAt: now + seconds * 1000 };
+}

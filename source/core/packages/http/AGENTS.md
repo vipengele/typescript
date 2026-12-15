@@ -63,7 +63,7 @@ filters, ADR-0030 (`0030-http-resilience-filters.md`) and, for the OAuth2 filter
     in `client.ts` replaces the set.
 - `src/auth/` holds the OAuth2 filter (ADR-0031), exported from the root only: `token.ts` (the
   `OAuth2Token`, `OAuth2TokenRequest`, `OAuth2TokenSource` and `OAuth2TokenStore` types),
-  `client-credentials.ts` (`clientCredentials`) and `oauth2-filter.ts` (`oauth2Filter` at `Order.AUTH`;
+  `client-credentials.ts` (`clientCredentials`), `same-origin-refresh-token.ts` (`sameOriginRefreshTokenSource`, a cookie refresh token bound to the page origin, ADR-0034) and `oauth2-filter.ts` (`oauth2Filter` at `Order.AUTH`;
   `builder.oauth2()` in `client.ts` takes `OAuth2Options`, where `authorize` is optional, and is
   `filter(oauth2Filter(options))` when `authorize` is given; without it the builder holds a `DeferredOAuth2`
   in the filter list and `build()` binds it to the `baseUrl` origin, one filter per origin, throwing

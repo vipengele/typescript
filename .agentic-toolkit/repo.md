@@ -132,7 +132,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `Idempotency-Key` header; `Retry-After` honoured up to `maxRetryAfterMs`), and
     `HttpResilienceAttributes` names the attributes they record (ADR-0030). `oauth2Filter` (at
     `Order.AUTH`, `HttpClient.builder().oauth2()`, which authorizes only the `baseUrl` origin unless given `authorize`) sends a bearer token from an `OAuth2TokenSource`
-    (`clientCredentials` is the built-in one) kept in an `OAuth2TokenStore`, refreshes it single-flight
+    (`clientCredentials` and `sameOriginRefreshTokenSource`, a cookie refresh token on the page origin, ADR-0034, are the built-in ones) kept in an `OAuth2TokenStore`, refreshes it single-flight
     with a deadline and replays a 401 once, never a one-shot body; `OAuth2TokenRefusedError` and
     `OAuth2TokenError` come from `./errors` with guards (ADR-0031). `createTokenCoordinator({ scope, source })`
     shares one token between every tab of a scope over Web Locks and a `BroadcastChannel` (falling back to

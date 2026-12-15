@@ -1,6 +1,7 @@
 import { HttpConfigError, OAuth2TokenError, OAuth2TokenRefusedError } from "../errors/http-errors";
 import { resolveUrl } from "../url";
-import type { OAuth2Token, OAuth2TokenRequest, OAuth2TokenSource } from "./token";
+import type { OAuth2TokenRequest, OAuth2TokenSource } from "./token";
+import { parseTokenPayload, readJson } from "./token-support";
 
 /** Options for {@link clientCredentials}. */
 export type ClientCredentialsOptions = {
@@ -54,9 +55,6 @@ export function clientCredentials(options: ClientCredentialsOptions): OAuth2Toke
     throw new HttpConfigError("clientCredentials needs a non-empty clientId");
   }
 
-  const fail = (reason: string, status?: number): OAuth2TokenError =>
-    new OAuth2TokenError({ tokenUrl, reason, ...(status === undefined ? {} : { status }) });
-
   const buildInit = (request: OAuth2TokenRequest): RequestInit => {
     const body = new URLSearchParams(params);
     body.set("grant_type", "client_credentials");
@@ -71,26 +69,6 @@ export function clientCredentials(options: ClientCredentialsOptions): OAuth2Toke
       body.set("client_secret", clientSecret);
     }
     return { method: "POST", headers, body, signal: request.signal };
-  };
-
-  const readJson = async (response: Response): Promise<unknown> => {
-    try {
-      return JSON.parse(await response.text());
-    } catch {
-      // A body that is unreadable or not JSON has no usable content; the platform error can quote it.
-      return undefined;
-    }
-  };
-
-  const expiresAtOf = (expiresIn: unknown, now: number): number | undefined => {
-    if (expiresIn === undefined) {
-      return undefined;
-    }
-    const seconds = typeof expiresIn === "string" && expiresIn.trim() !== "" ? Number(expiresIn) : expiresIn;
-    if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) {
-      throw fail("invalid expires_in");
-    }
-    return now + seconds * 1000;
   };
 
   return {
@@ -113,23 +91,10 @@ export function clientCredentials(options: ClientCredentialsOptions): OAuth2Toke
       }
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
-        throw fail("unexpected status", response.status);
+        throw new OAuth2TokenError({ tokenUrl, reason: "unexpected status", status: response.status });
       }
 
-      const payload = await readJson(response);
-      if (typeof payload !== "object" || payload === null) {
-        throw fail("the response is not a JSON object");
-      }
-      const { access_token: accessToken, token_type: tokenType, expires_in: expiresIn } = payload as Record<string, unknown>;
-      if (typeof accessToken !== "string" || accessToken === "") {
-        throw fail("the response has no access_token");
-      }
-      if (tokenType !== undefined && (typeof tokenType !== "string" || tokenType.toLowerCase() !== "bearer")) {
-        throw fail("the token_type is not Bearer");
-      }
-      const expiresAt = expiresAtOf(expiresIn, request.clock());
-      const token: OAuth2Token = expiresAt === undefined ? { accessToken } : { accessToken, expiresAt };
-      return token;
+      return parseTokenPayload(await readJson(response), { tokenUrl, now: request.clock(), requireExpiry: false });
     },
   };
 }
