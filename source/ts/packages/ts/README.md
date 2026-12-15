@@ -13,10 +13,17 @@ depends on a single package. It re-exports:
 - `Scope`, `normalizeAttributes` (with its types) and `VipengeleError`;
 - from redaction, `redact`, `secretKeys`, `composePolicies`, `redactUrl`, `redactQueryString` and
   `redactHeaders` (with `RedactionPolicy`, `KeyMatcher`, `RedactOptions`, `RedactStringOptions`,
-  `Replacement`).
+  `Replacement`);
+- the root of `@vipengele/ts-core-http` (`HttpClient`, `filter`, `Order`, the OAuth2 and resilience
+  filters, `HttpStatusError` and the other errors with their guards, and their types) and the root of
+  `@vipengele/ts-core-resilience` (`createRetry`, `createTimeout`, `createCircuitBreaker`,
+  `createRateLimiter`, `createBulkhead`, `compose`, `createRegistry`, `defaultRegistry`, the
+  `ResilienceError` family and their types).
 
-Runtime detection, the logger and the error reporter are not re-exported; import them from
-`@vipengele/ts-core-common/runtime` and `@vipengele/ts-core-observability`.
+Runtime detection, the logger, the error reporter, the http `./logging` and `./response-cache`
+sub-paths are not re-exported; import them from `@vipengele/ts-core-common/runtime`,
+`@vipengele/ts-core-observability`, `@vipengele/ts-core-http/logging` and
+`@vipengele/ts-core-http/response-cache`.
 
 ```sh
 pnpm add @vipengele/ts

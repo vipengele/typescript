@@ -15,6 +15,8 @@ import {
   isUnknownZoneError as coreIsUnknownZoneError,
   isZoneResolutionError as coreIsZoneResolutionError,
 } from "@vipengele/ts-core-common/types/date-time";
+import * as http from "@vipengele/ts-core-http";
+import * as resilience from "@vipengele/ts-core-resilience";
 import { expect, test } from "vitest";
 import type {
   Attributes,
@@ -41,6 +43,7 @@ import type {
   TimeSegmentType,
   ZonedDateTimeOptions,
 } from "./index";
+import * as umbrella from "./index";
 import {
   awsAccessKey,
   bearerToken,
@@ -299,4 +302,16 @@ test("normalizeAttributes resolves from @vipengele/ts-core-common and produces a
 
   expect(result).toEqual({ at: "1970-01-01T00:00:00.000Z", name: "value" });
   expect(at).toBe("1970-01-01T00:00:00.000Z");
+});
+
+test("every value on the @vipengele/ts-core-http root is re-exported unchanged", () => {
+  for (const [name, value] of Object.entries(http)) {
+    expect(umbrella, name).toHaveProperty(name, value);
+  }
+});
+
+test("every value on the @vipengele/ts-core-resilience root is re-exported unchanged", () => {
+  for (const [name, value] of Object.entries(resilience)) {
+    expect(umbrella, name).toHaveProperty(name, value);
+  }
 });
