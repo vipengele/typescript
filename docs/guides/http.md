@@ -144,7 +144,7 @@ const coordinator = createTokenCoordinator({
   source: sameOriginRefreshTokenSource({ url: "/auth/refresh" }),
 });
 
-const client = HttpClient.builder().baseUrl("/api").oauth2({ coordinator }).build();
+const client = HttpClient.builder().baseUrl(`${location.origin}/api`).oauth2({ coordinator }).build();
 ```
 
 ## Resilience from a registry
