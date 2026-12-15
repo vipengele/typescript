@@ -310,6 +310,21 @@ describe("responseCacheFilter", () => {
     await vi.waitFor(async () => expect(await store.get(keyOf("alice"))).toBeUndefined());
   });
 
+  it.each([
+    ["Cache-Control: no-store", { etag: '"v2"', "cache-control": "no-store" }],
+    ["Vary: *", { etag: '"v2"', vary: "*" }],
+    ["no validator", {}],
+  ])("deletes the entry when a 200 with %s cannot be stored, so stale-ok no longer serves it", async (_, headers) => {
+    const { call, staleOk, answer, store, sent } = await primed();
+    answer(ok("refused", headers));
+    expect(await (await call()).text()).toBe("refused");
+    await vi.waitFor(async () => expect(await store.get(keyOf("alice"))).toBeUndefined());
+    answer(ok("fresh"));
+    const before = sent.length;
+    expect(await (await staleOk()).text()).toBe("fresh");
+    expect(sent.length).toBe(before + 1);
+  });
+
   it("keeps the entry on a 401", async () => {
     const { call, answer, store } = await primed();
     answer(status(401));

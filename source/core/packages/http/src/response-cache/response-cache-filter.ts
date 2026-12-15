@@ -100,13 +100,11 @@ function keep(
   const etag = headers.get("etag") ?? undefined;
   const lastModified = headers.get("last-modified") ?? undefined;
   const names = varyNames(headers);
-  if (
-    generation === undefined ||
-    response.status !== 200 ||
-    (etag === undefined && lastModified === undefined) ||
-    forbidsStorage(headers) ||
-    names === "*"
-  ) {
+  if (generation === undefined || response.status !== 200) {
+    return;
+  }
+  if ((etag === undefined && lastModified === undefined) || forbidsStorage(headers) || names === "*") {
+    void quietly(() => store.delete(key));
     return;
   }
   const vary = snapshotVary(names, ctx.request.headers);
@@ -156,7 +154,7 @@ function keep(
  * the request URL as `url`.
  *
  * Any other response is returned as it is, a failure never replaced by the entry: a `404` deletes
- * the entry, a storable `200` replaces it in the background, and nothing else touches it. A `200`
+ * the entry, a storable `200` replaces it in the background, a `200` that cannot be stored (`no-store`, `Vary: *`, no validator) deletes it, and nothing else touches it. A `200`
  * is kept only when its Partition has not been deleted since the request went out (see
  * {@link ResponseStore.generation}). A store call that fails never fails the request.
  *

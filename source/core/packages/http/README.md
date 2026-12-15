@@ -319,8 +319,8 @@ const client = HttpClient.builder()
   answers without a request).
 - A response served from the store carries `Age`, in whole seconds since the entry was last
   validated, and the request URL as `url`; a `304` answer carries `Age: 0`.
-- A failed revalidation is returned as it is, never replaced by the stored response. A `404` deletes
-  the entry.
+- A failed revalidation is returned as it is, never replaced by the stored response. A `404`, and a `200` that
+  cannot be stored (`no-store`, `Vary: *`, no validator), delete the entry.
 - A store failure never fails a request. `indexedDbResponseStore` never falls back to memory on its
   own; `fallbackResponseStore(primary, secondary)` composes that.
 - A request with its own `If-None-Match`, `If-Modified-Since`, `If-Match`, `If-Unmodified-Since`,
