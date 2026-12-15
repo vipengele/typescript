@@ -53,6 +53,14 @@ afterEach(async () => {
   }
 });
 
+/**
+ * Resolves once the uses recorded so far have committed: a read of any entry is a readonly transaction
+ * over `responses`, which waits for every earlier readwrite one over it.
+ */
+async function recorded(store: ResponseStore): Promise<void> {
+  await store.get(key("recorded", "https://recorded"));
+}
+
 function open(options: { maxBytes?: number; script?: IndexedDbScript; name?: string; factory?: IDBFactory } = {}): {
   store: ResponseStore;
   events: ResponseStoreEvent[];
@@ -102,6 +110,7 @@ describe("indexedDbResponseStore", () => {
     await store.put(A, response("0123456789"));
     await store.put(B, response("0123456789"));
     await store.get(A);
+    await recorded(store);
     await store.put(C, response("0123456789"));
     expect(bodyOf(await store.get(A))).toBe("0123456789");
     expect(await store.get(B)).toBeUndefined();
@@ -275,7 +284,36 @@ describe("indexedDbResponseStore", () => {
       modes.length = 0;
       await store.get(A);
       await store.get(B);
-      expect(modes).toEqual(["readonly", "readwrite", "readonly"]);
+      await recorded(store);
+      expect(modes).toEqual(["readonly", "readwrite", "readonly", "readonly"]);
+    });
+
+    it("returns a hit while a readwrite transaction on the meta store is still pending", async () => {
+      const { store, factory, name } = open();
+      await store.put(A, response("a"));
+      const raw = await new Promise<IDBDatabase>((resolve) => {
+        const request = factory.open(name);
+        request.onsuccess = () => resolve(request.result);
+      });
+      let holding = true;
+      const transaction = raw.transaction(["meta"], "readwrite");
+      const hold = (): void => {
+        const request = transaction.objectStore("meta").get("total");
+        request.onsuccess = () => {
+          if (holding) {
+            hold();
+          }
+        };
+      };
+      hold();
+      const finished = new Promise<void>((resolve) => {
+        transaction.oncomplete = () => resolve();
+      });
+      expect(bodyOf(await store.get(A))).toBe("a");
+      holding = false;
+      await finished;
+      await recorded(store);
+      raw.close();
     });
 
     it("returns the entry, and reports nothing, when recording its use fails", async () => {
@@ -294,6 +332,7 @@ describe("indexedDbResponseStore", () => {
       await store.put(A, stored);
       refuse = true;
       expect(await store.get(A)).toEqual(stored);
+      await recorded(store);
       expect(events).toEqual([]);
     });
 

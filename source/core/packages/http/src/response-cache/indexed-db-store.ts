@@ -93,18 +93,20 @@ function createSchema(database: IDBDatabase): void {
 }
 
 /**
- * Runs `body` in one transaction over both object stores; resolves `undefined` once it commits, or the
- * {@link Failure} once it aborts. Spanning `meta` makes every writer of the {@link Total} wait for every other.
+ * Runs `body` in one transaction over `names` (both object stores unless given); resolves `undefined` once it
+ * commits, or the {@link Failure} once it aborts. Spanning `meta` makes every writer of the {@link Total} wait
+ * for every other.
  */
 function runTransaction(
   database: IDBDatabase,
   mode: IDBTransactionMode,
   body: (stores: Stores, guard: Guard) => void,
+  names: string[] = [RESPONSES, META],
 ): Promise<Failure | undefined> {
   return new Promise((resolve) => {
     let transaction: IDBTransaction;
     try {
-      transaction = database.transaction([RESPONSES, META], mode);
+      transaction = database.transaction(names, mode);
     } catch (error) {
       resolve({ error });
       return;
@@ -120,7 +122,16 @@ function runTransaction(
     };
     transaction.oncomplete = () => resolve(undefined);
     transaction.onabort = () => resolve(thrown ?? { error: transaction.error });
-    guard(() => body({ responses: transaction.objectStore(RESPONSES), meta: transaction.objectStore(META) }, guard))();
+    // An object store outside `names` is absent from the transaction; reading it throws, so it is looked up on use.
+    const stores: Stores = {
+      get responses() {
+        return transaction.objectStore(RESPONSES);
+      },
+      get meta() {
+        return transaction.objectStore(META);
+      },
+    };
+    guard(() => body(stores, guard))();
   });
 }
 
@@ -336,13 +347,14 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
     body: (stores: Stores, guard: Guard, factory: IDBFactory) => void,
     failureKind: (error: unknown) => ResponseStoreEventKind | undefined = () =>
       operation === "get" || operation === "generation" ? "read-failed" : "write-failed",
+    names?: string[],
   ): Promise<Connection | undefined> => {
     connection ??= connect(operation);
     const open = await connection;
     if (open === undefined) {
       return undefined;
     }
-    const failure = await runTransaction(open.database, mode, (stores, guard) => body(stores, guard, open.factory));
+    const failure = await runTransaction(open.database, mode, (stores, guard) => body(stores, guard, open.factory), names);
     if (failure === undefined) {
       return open;
     }
@@ -398,32 +410,44 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
   return {
     async get(key) {
       let found: StoredResponse | undefined;
-      const open = await run("get", "readonly", ({ responses }, guard) => {
-        const request = responses.get(idOf(key));
-        request.onsuccess = guard(() => {
-          found = (request.result as Row | undefined)?.response;
-        });
-      });
+      const open = await run(
+        "get",
+        "readonly",
+        ({ responses }, guard) => {
+          const request = responses.get(idOf(key));
+          request.onsuccess = guard(() => {
+            found = (request.result as Row | undefined)?.response;
+          });
+        },
+        undefined,
+        [RESPONSES],
+      );
       if (open === undefined || found === undefined) {
         return undefined;
       }
-      // The use is recorded best-effort, on the same connection so a closed one reports nothing.
+      // The use is recorded best-effort and not awaited, so a hit never waits behind a writer; it
+      // spans `responses` alone, on the same connection so a closed one reports nothing.
       // The row is read again: writing back the one read above would resurrect an entry a delete
       // or clear removed in between. A use leaves every size, and so the total, as it is.
-      await runTransaction(open.database, "readwrite", ({ responses }, guard) => {
-        const request = responses.get(idOf(key));
-        request.onsuccess = guard(() => {
-          const row = request.result as Row | undefined;
-          if (row === undefined) {
-            return;
-          }
-          const latest = responses.index(BY_USE).openKeyCursor(null, "prev");
-          latest.onsuccess = guard(() => {
-            const [usedAt] = (latest.result as IDBCursor).key as [number, number];
-            responses.put({ ...row, usedAt: nextUse(usedAt) });
+      void runTransaction(
+        open.database,
+        "readwrite",
+        ({ responses }, guard) => {
+          const request = responses.get(idOf(key));
+          request.onsuccess = guard(() => {
+            const row = request.result as Row | undefined;
+            if (row === undefined) {
+              return;
+            }
+            const latest = responses.index(BY_USE).openKeyCursor(null, "prev");
+            latest.onsuccess = guard(() => {
+              const [usedAt] = (latest.result as IDBCursor).key as [number, number];
+              responses.put({ ...row, usedAt: nextUse(usedAt) });
+            });
           });
-        });
-      });
+        },
+        [RESPONSES],
+      );
       return found;
     },
     async generation() {
