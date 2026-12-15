@@ -105,7 +105,10 @@ ADR-0035 (`0035-response-cache-revalidates-every-read-and-never-substitutes-a-st
   `ResponseCacheMode`), `store.ts` (the `ResponseStore` contract), `memory-store.ts`,
   `indexed-db-store.ts`, `fallback-store.ts` (`fallbackResponseStore`) and `vary.ts` (`Vary` matching).
   Every `"revalidate"` read asks the server; a served response carries `Age` and a failed revalidation
-  is never replaced by the stored one. `src/emitter.ts` holds `createEmitter`, the listener list the
+  is never replaced by the stored one. The filter reads `store.generation(partition)` before the
+  request and passes it to `put`, which writes nothing once a delete moved it; the IndexedDB store
+  keeps one generation for every Partition and a running byte total, and bypasses an open that is
+  blocked or outlasts `OPEN_DEADLINE_MS` (3 s). `src/emitter.ts` holds `createEmitter`, the listener list the
   stores' `events` and the token coordinator share.
 - Dependencies are `@vipengele/ts-core-common`, `@vipengele/ts-core-redaction` and
   `@vipengele/ts-core-resilience`, resolved through their built `dist/`. `@vipengele/ts-core-observability`
