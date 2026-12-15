@@ -29,8 +29,14 @@ export type ResponseTouch = {
   readonly headers: StoredResponse["headers"];
 };
 
+/**
+ * A token for the state of a store's Partitions, from {@link ResponseStore.generation}. It is opaque:
+ * only the store that gave it compares it.
+ */
+export type ResponseGeneration = number | readonly (ResponseGeneration | undefined)[];
+
 /** The store call a {@link ResponseStoreEvent} came from. */
-export type ResponseStoreOperation = "get" | "put" | "touch" | "delete" | "deletePartition" | "deleteMatching" | "clear";
+export type ResponseStoreOperation = "get" | "generation" | "put" | "touch" | "delete" | "deletePartition" | "deleteMatching" | "clear";
 
 /** Why a store call became a bypass. */
 export type ResponseStoreEventKind = "unavailable" | "open-failed" | "read-failed" | "write-failed" | "quota-exceeded";
@@ -49,7 +55,18 @@ export type ResponseStoreEvent = {
  */
 export interface ResponseStore {
   get(key: ResponseKey): Promise<StoredResponse | undefined>;
-  put(key: ResponseKey, response: StoredResponse): Promise<void>;
+  /**
+   * The current generation of `partition`, which `deletePartition`, `deleteMatching` and `clear`
+   * move on; `undefined` when the store cannot read it. A store may keep one generation for every
+   * Partition, so a delete in one also moves the others'.
+   */
+  generation(partition: string): Promise<ResponseGeneration | undefined>;
+  /**
+   * Writes `response` under `key`. Given a `generation` read earlier for `key`'s Partition, writes
+   * nothing once that Partition's generation has moved, so a response fetched before a delete is
+   * never kept after it.
+   */
+  put(key: ResponseKey, response: StoredResponse, generation?: ResponseGeneration): Promise<void>;
   /** Updates an existing entry's validation time and headers; does nothing when the entry is gone. */
   touch(key: ResponseKey, update: ResponseTouch): Promise<void>;
   delete(key: ResponseKey): Promise<void>;

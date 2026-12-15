@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fallbackResponseStore } from "./fallback-store";
 import { memoryResponseStore } from "./memory-store";
 import type { ResponseKey, ResponseStore, ResponseStoreEvent, StoredResponse } from "./store";
@@ -22,6 +22,7 @@ const throwing = (): ResponseStore => {
   };
   return {
     get: fail,
+    generation: fail,
     put: fail,
     touch: fail,
     delete: fail,
@@ -76,6 +77,39 @@ describe("fallbackResponseStore", () => {
     await store.clear();
     expect(await primary.get(k)).toBeUndefined();
     expect(await secondary.get(k)).toBeUndefined();
+  });
+
+  it("pairs both stores' generations, and a put given the pair writes to each store whose half is current", async () => {
+    const primary = memoryResponseStore();
+    const secondary = memoryResponseStore();
+    const store = fallbackResponseStore(primary, secondary);
+    const before = await store.generation("p");
+    expect(before).toEqual([0, 0]);
+    await secondary.deletePartition("p");
+    await store.put(k, response("x"), before);
+    expect(await primary.get(k)).toBeDefined();
+    expect(await secondary.get(k)).toBeUndefined();
+
+    const current = await store.generation("p");
+    await store.deletePartition("p");
+    await store.put(k, response("x"), current);
+    expect(await store.get(k)).toBeUndefined();
+  });
+
+  it("writes nothing to a store whose generation could not be read, and has none when neither could", async () => {
+    const secondary = memoryResponseStore();
+    const put = vi.spyOn(secondary, "put");
+    const half = fallbackResponseStore(throwing(), secondary);
+    const events: ResponseStoreEvent[] = [];
+    half.events.on((e) => events.push(e));
+    const generation = await half.generation("p");
+    expect(generation).toEqual([undefined, 0]);
+    await half.put(k, response("x"), generation);
+    expect(await secondary.get(k)).toBeDefined();
+    expect(put).toHaveBeenCalledWith(k, expect.anything(), 0);
+    expect(events.map((e) => [e.kind, e.operation])).toEqual([["read-failed", "generation"]]);
+
+    expect(await fallbackResponseStore(throwing(), throwing()).generation("p")).toBeUndefined();
   });
 
   it("absorbs a throwing store on each operation and still serves from the other", async () => {

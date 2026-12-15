@@ -210,11 +210,13 @@ describe("responseCacheFilter", () => {
     const store = memoryResponseStore();
     const get = vi.spyOn(store, "get");
     const put = vi.spyOn(store, "put");
+    const generation = vi.spyOn(store, "generation");
     const { call, answer } = setup({ store, partition: () => undefined });
     answer(ok());
     await (await call()).text();
     await settle();
     expect(get).not.toHaveBeenCalled();
+    expect(generation).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
   });
 
@@ -367,6 +369,17 @@ describe("responseCacheFilter", () => {
     expect(await store.get(keyOf("alice"))).toBeUndefined();
   });
 
+  it("stores nothing when the store cannot read its generation", async () => {
+    const memory = memoryResponseStore();
+    const put = vi.spyOn(memory, "put");
+    const { call, answer, store } = setup({ store: { ...memory, generation: async () => undefined } });
+    answer(ok("fresh"));
+    expect(await (await call()).text()).toBe("fresh");
+    await settle();
+    expect(put).not.toHaveBeenCalled();
+    expect(await store.get(keyOf("alice"))).toBeUndefined();
+  });
+
   it("stores nothing when the body errors", async () => {
     const body = new ReadableStream<Uint8Array>({ pull: (stream) => stream.error(new Error("broken")) });
     const { call, answer, store } = setup();
@@ -503,6 +516,24 @@ describe.each([
     await store.deletePartition("alice");
     release(status(304));
     expect(await (await pending).text()).toBe("cached");
+    await settle();
+    expect(await store.get(keyOf("alice"))).toBeUndefined();
+  });
+
+  it("leaves nothing behind when a 200's body finishes after its Partition was deleted", async () => {
+    const { call, answer, store } = setup({ store: createStore() });
+    let close = (): void => {};
+    const body = new ReadableStream<Uint8Array>({
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode("signed-out"));
+        close = () => stream.close();
+      },
+    });
+    answer(new Response(body, { headers: { etag: ETAG } }));
+    const response = await call();
+    await store.deletePartition("alice");
+    close();
+    expect(await response.text()).toBe("signed-out");
     await settle();
     expect(await store.get(keyOf("alice"))).toBeUndefined();
   });

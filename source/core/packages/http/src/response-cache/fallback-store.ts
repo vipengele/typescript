@@ -1,10 +1,12 @@
 import { createEmitter } from "../emitter";
-import type { ResponseStore, ResponseStoreEvent, ResponseStoreOperation } from "./store";
+import type { ResponseGeneration, ResponseStore, ResponseStoreEvent, ResponseStoreOperation } from "./store";
 
 /**
  * Composes two stores. `get` reads `primary` and, on a miss or a bypass, `secondary`, never copying
- * an entry back; `put`, `touch` and the deletes go to both. A store that throws is absorbed and
- * reported through `events`, which also forwards both stores' own events.
+ * an entry back; `put`, `touch` and the deletes go to both. Its generation pairs both stores' own,
+ * and a put given one hands each store its half, writing nothing to a store whose half could not be
+ * read. A store that throws is absorbed and reported through `events`, which also forwards both
+ * stores' own events.
  */
 export function fallbackResponseStore(primary: ResponseStore, secondary: ResponseStore): ResponseStore {
   const own = createEmitter<ResponseStoreEvent>();
@@ -13,7 +15,7 @@ export function fallbackResponseStore(primary: ResponseStore, secondary: Respons
     try {
       return await call();
     } catch (error) {
-      own.emit({ kind: operation === "get" ? "read-failed" : "write-failed", operation, error });
+      own.emit({ kind: operation === "get" || operation === "generation" ? "read-failed" : "write-failed", operation, error });
       return undefined;
     }
   };
@@ -26,7 +28,24 @@ export function fallbackResponseStore(primary: ResponseStore, secondary: Respons
     async get(key) {
       return (await absorb("get", () => primary.get(key))) ?? (await absorb("get", () => secondary.get(key)));
     },
-    put: (key, response) => both("put", (store) => store.put(key, response)),
+    async generation(partition) {
+      const halves = await Promise.all([
+        absorb("generation", () => primary.generation(partition)),
+        absorb("generation", () => secondary.generation(partition)),
+      ]);
+      return halves.every((half) => half === undefined) ? undefined : halves;
+    },
+    async put(key, response, generation) {
+      const halves = generation as readonly (ResponseGeneration | undefined)[] | undefined;
+      const putTo = async (store: ResponseStore, half: ResponseGeneration | undefined): Promise<void> => {
+        if (generation === undefined) {
+          await store.put(key, response);
+        } else if (half !== undefined) {
+          await store.put(key, response, half);
+        }
+      };
+      await Promise.all([absorb("put", () => putTo(primary, halves?.[0])), absorb("put", () => putTo(secondary, halves?.[1]))]);
+    },
     touch: (key, update) => both("touch", (store) => store.touch(key, update)),
     delete: (key) => both("delete", (store) => store.delete(key)),
     deletePartition: (partition) => both("deletePartition", (store) => store.deletePartition(partition)),

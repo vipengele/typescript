@@ -15,9 +15,10 @@ const RESPONSES = "responses";
 const BY_USE = "use";
 /** Rows of one Partition in URL order, so a URL prefix is one contiguous run; the key carries each row's size. */
 const BY_URL = "url";
-/** Holds the one {@link Total} record, outside `responses` so it never appears in that store's indexes. */
+/** Holds the {@link Total} and {@link Generation} records, outside `responses` so they never appear in that store's indexes. */
 const META = "meta";
 const TOTAL = "total";
+const GENERATION = "generation";
 /**
  * How long an open may take before the call that started it becomes a bypass. An open request that
  * never settles, or one held `blocked` by another connection, otherwise stalls every call queued on it.
@@ -49,6 +50,13 @@ type Row = {
  * always equals the sum of the rows' `size`; a database without it holds no rows.
  */
 type Total = { readonly id: typeof TOTAL; readonly bytes: number };
+
+/**
+ * The one generation of every Partition, moved by `deletePartition`, `deleteMatching` and `clear` in
+ * their own transaction and compared by `put` in its own, so a delete on any connection drops a put
+ * on any other whose generation was read before it; a database without it is at generation 0.
+ */
+type Generation = { readonly id: typeof GENERATION; readonly value: number };
 
 /** The object stores of one transaction; every transaction spans both. */
 type Stores = { readonly responses: IDBObjectStore; readonly meta: IDBObjectStore };
@@ -125,6 +133,20 @@ function readTotal(meta: IDBObjectStore, guard: Guard, then: (total: number) => 
 function writeTotal(meta: IDBObjectStore, bytes: number): void {
   const total: Total = { id: TOTAL, bytes };
   meta.put(total);
+}
+
+/** Reads the {@link Generation} and hands its value to `then`. */
+function readGeneration(meta: IDBObjectStore, guard: Guard, then: (generation: number) => void): void {
+  const request = meta.get(GENERATION);
+  request.onsuccess = guard(() => then((request.result as Generation | undefined)?.value ?? 0));
+}
+
+/** Moves the {@link Generation} on, dropping every put whose generation was read before. */
+function advanceGeneration(meta: IDBObjectStore, guard: Guard): void {
+  readGeneration(meta, guard, (value) => {
+    const generation: Generation = { id: GENERATION, value: value + 1 };
+    meta.put(generation);
+  });
 }
 
 /**
@@ -234,7 +256,9 @@ function evictAndPut(
  * connection to it. A read runs in a `readonly` transaction; the use it records follows in a
  * transaction of its own, whose failure never changes what the read returned, and which writes
  * nothing for an entry deleted in between. A write deletes least-recently-used entries until it fits; an entry larger than `maxBytes` is never stored.
- * The bytes held are a running total kept beside the entries, so a write that fits visits no other entry. A write the quota refuses
+ * The bytes held are a running total kept beside the entries, so a write that fits visits no other entry.
+ * One generation, kept beside them too, covers every Partition: a delete of any Partition, on any
+ * connection, drops every put whose generation was read before it, a missed fill for the others. A write the quota refuses
  * is retried once after deleting enough for it not to grow the store, then skipped. Every call runs
  * its own transaction. A `versionchange` from another connection closes this one, and the next call
  * opens it again. A missing `indexedDB` or a failed open is reported once and makes every later call
@@ -310,7 +334,8 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
     operation: ResponseStoreOperation,
     mode: IDBTransactionMode,
     body: (stores: Stores, guard: Guard, factory: IDBFactory) => void,
-    failureKind: (error: unknown) => ResponseStoreEventKind | undefined = () => (operation === "get" ? "read-failed" : "write-failed"),
+    failureKind: (error: unknown) => ResponseStoreEventKind | undefined = () =>
+      operation === "get" || operation === "generation" ? "read-failed" : "write-failed",
   ): Promise<Connection | undefined> => {
     connection ??= connect(operation);
     const open = await connection;
@@ -350,7 +375,8 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
 
   /** Deletes every row of `partition` whose URL starts with `urlPrefix`, walking the URL index from that prefix. */
   const deleteFrom = (operation: ResponseStoreOperation, partition: string, urlPrefix: string): Promise<Connection | undefined> =>
-    run(operation, "readwrite", ({ responses, meta }, guard, factory) =>
+    run(operation, "readwrite", ({ responses, meta }, guard, factory) => {
+      advanceGeneration(meta, guard);
       readTotal(meta, guard, (total) => {
         let removed = 0;
         walkUrls(
@@ -366,8 +392,8 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
           },
           () => writeTotal(meta, total - removed),
         );
-      }),
-    );
+      });
+    });
 
   return {
     async get(key) {
@@ -400,18 +426,32 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
       });
       return found;
     },
-    async put(key, response) {
+    async generation() {
+      let found: number | undefined;
+      const open = await run("generation", "readonly", ({ meta }, guard) =>
+        readGeneration(meta, guard, (value) => {
+          found = value;
+        }),
+      );
+      return open === undefined ? undefined : found;
+    },
+    async put(key, response, generation) {
       const size = sizeOf(key, response);
       if (size > maxBytes) {
         return;
       }
       const { partition, method, url } = key;
       await write("put", (stores, guard, factory, budget) =>
-        readTotal(stores.meta, guard, (total) =>
-          findSize(stores.responses, factory, guard, key, (replaced) =>
-            evictAndPut(stores, factory, guard, { partition, method, url, size, response }, total, replaced, budget),
-          ),
-        ),
+        readGeneration(stores.meta, guard, (current) => {
+          if (generation !== undefined && generation !== current) {
+            return;
+          }
+          readTotal(stores.meta, guard, (total) =>
+            findSize(stores.responses, factory, guard, key, (replaced) =>
+              evictAndPut(stores, factory, guard, { partition, method, url, size, response }, total, replaced, budget),
+            ),
+          );
+        }),
       );
     },
     async touch(key, { validatedAt, headers }) {
@@ -454,7 +494,8 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
       await deleteFrom("deleteMatching", partition, urlPrefix);
     },
     async clear() {
-      await run("clear", "readwrite", ({ responses, meta }) => {
+      await run("clear", "readwrite", ({ responses, meta }, guard) => {
+        advanceGeneration(meta, guard);
         responses.clear();
         writeTotal(meta, 0);
       });

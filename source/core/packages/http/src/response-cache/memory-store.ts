@@ -9,8 +9,11 @@ const idOf = ({ partition, method, url }: ResponseKey): string => JSON.stringify
 export function memoryResponseStore(): ResponseStore {
   const entries = new Map<string, Entry>();
   const events = createEmitter<ResponseStoreEvent>();
+  /** One generation for every Partition, moved by `deletePartition`, `deleteMatching` and `clear`. */
+  let current = 0;
 
   const deleteWhere = (predicate: (key: ResponseKey) => boolean): void => {
+    current += 1;
     for (const [id, { key }] of entries) {
       if (predicate(key)) {
         entries.delete(id);
@@ -22,8 +25,13 @@ export function memoryResponseStore(): ResponseStore {
     async get(key) {
       return entries.get(idOf(key))?.response;
     },
-    async put(key, response) {
-      entries.set(idOf(key), { key, response });
+    async generation() {
+      return current;
+    },
+    async put(key, response, generation) {
+      if (generation === undefined || generation === current) {
+        entries.set(idOf(key), { key, response });
+      }
     },
     async touch(key, { validatedAt, headers }) {
       const id = idOf(key);
@@ -42,6 +50,7 @@ export function memoryResponseStore(): ResponseStore {
       deleteWhere((key) => key.partition === partition && key.url.startsWith(urlPrefix));
     },
     async clear() {
+      current += 1;
       entries.clear();
     },
     events: events.listenable,

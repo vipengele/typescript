@@ -1,7 +1,7 @@
 import { type Clock, systemClock } from "@vipengele/ts-core-common";
 import type { HttpContext } from "../context";
 import { type Filter, filter, Order } from "../filter";
-import type { ResponseKey, ResponseStore, StoredResponse } from "./store";
+import type { ResponseGeneration, ResponseKey, ResponseStore, StoredResponse } from "./store";
 import { snapshotVary, varyMatches, varyNames } from "./vary";
 
 /**
@@ -83,14 +83,30 @@ function refreshedHeaders(stored: StoredResponse, notModified: Response): Stored
  * Starts writing `response` to `store` under `key` when it can be kept: a `200` carrying `ETag` or
  * `Last-Modified`, without `Cache-Control: no-store` and without `Vary: *`. The body is read from a
  * clone, so the caller reads the original at once; the entry is written only once the clone has
- * been read whole and the request was not aborted. Nothing here is awaited and nothing rejects.
+ * been read whole and the request was not aborted, and only while the Partition is still at
+ * `generation`, read before the request went out: a body that finishes after a delete of its
+ * Partition, such as one on sign-out, is never written back. Without a `generation` nothing is
+ * written. Nothing here is awaited and nothing rejects.
  */
-function keep(store: ResponseStore, key: ResponseKey, ctx: HttpContext, response: Response, clock: Clock): void {
+function keep(
+  store: ResponseStore,
+  key: ResponseKey,
+  generation: ResponseGeneration | undefined,
+  ctx: HttpContext,
+  response: Response,
+  clock: Clock,
+): void {
   const { headers } = response;
   const etag = headers.get("etag") ?? undefined;
   const lastModified = headers.get("last-modified") ?? undefined;
   const names = varyNames(headers);
-  if (response.status !== 200 || (etag === undefined && lastModified === undefined) || forbidsStorage(headers) || names === "*") {
+  if (
+    generation === undefined ||
+    response.status !== 200 ||
+    (etag === undefined && lastModified === undefined) ||
+    forbidsStorage(headers) ||
+    names === "*"
+  ) {
     return;
   }
   const vary = snapshotVary(names, ctx.request.headers);
@@ -104,17 +120,21 @@ function keep(store: ResponseStore, key: ResponseKey, ctx: HttpContext, response
     const kept = new Headers(headers);
     kept.delete("age");
     const now = clock();
-    await store.put(key, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: [...kept],
-      body,
-      ...(etag === undefined ? {} : { etag }),
-      ...(lastModified === undefined ? {} : { lastModified }),
-      vary,
-      storedAt: now,
-      validatedAt: now,
-    });
+    await store.put(
+      key,
+      {
+        status: response.status,
+        statusText: response.statusText,
+        headers: [...kept],
+        body,
+        ...(etag === undefined ? {} : { etag }),
+        ...(lastModified === undefined ? {} : { lastModified }),
+        vary,
+        storedAt: now,
+        validatedAt: now,
+      },
+      generation,
+    );
   });
 }
 
@@ -136,8 +156,9 @@ function keep(store: ResponseStore, key: ResponseKey, ctx: HttpContext, response
  * the request URL as `url`.
  *
  * Any other response is returned as it is, a failure never replaced by the entry: a `404` deletes
- * the entry, a storable `200` replaces it in the background, and nothing else touches it. A store
- * call that fails never fails the request.
+ * the entry, a storable `200` replaces it in the background, and nothing else touches it. A `200`
+ * is kept only when its Partition has not been deleted since the request went out (see
+ * {@link ResponseStore.generation}). A store call that fails never fails the request.
  *
  * The filter sits outside authentication and knows nothing of sign-out: `"stale-ok"` keeps answering
  * a signed-out user's entries, and a `401` or `403` deletes nothing. `partition` must stop returning
@@ -159,7 +180,8 @@ export function responseCacheFilter(options: ResponseCacheFilterOptions): Filter
         return next(ctx);
       }
       const key: ResponseKey = { partition: name, method: request.method, url: request.url.href };
-      const stored = matching(await quietly(() => store.get(key)), ctx);
+      const [found, generation] = await Promise.all([quietly(() => store.get(key)), quietly(() => store.generation(name))]);
+      const stored = matching(found, ctx);
       if (stored !== undefined && ctx.attributes.get(ResponseCacheMode) === "stale-ok") {
         return serve(stored, ctx, clock());
       }
@@ -184,7 +206,7 @@ export function responseCacheFilter(options: ResponseCacheFilterOptions): Filter
         void quietly(() => store.delete(key));
         return response;
       }
-      keep(store, key, ctx, response, clock);
+      keep(store, key, generation, ctx, response, clock);
       return response;
     },
   });

@@ -409,6 +409,38 @@ describe("indexedDbResponseStore", () => {
     });
   });
 
+  describe("generation", () => {
+    it("a put given the current generation stores, and one given a generation read before a delete or clear stores nothing", async () => {
+      const { store, events } = open();
+      await store.put(A, response("a"), await store.generation("p"));
+      expect(bodyOf(await store.get(A))).toBe("a");
+
+      for (const remove of [() => store.deletePartition("p"), () => store.deleteMatching("q", "https://a/"), () => store.clear()]) {
+        const before = await store.generation("p");
+        await remove();
+        await store.put(B, response("b"), before);
+        expect(await store.get(B)).toBeUndefined();
+      }
+      await store.put(B, response("b"));
+      expect(bodyOf(await store.get(B))).toBe("b");
+      expect(events).toEqual([]);
+    });
+
+    it("a delete on one connection drops a put on another whose generation was read before it", async () => {
+      const factory = freshIndexedDb();
+      const name = uniqueName();
+      const first = open({ factory, name }).store;
+      const second = open({ factory, name }).store;
+      const before = await second.generation("p");
+      await first.deletePartition("p");
+      await second.put(A, response("a"), before);
+      expect(await first.get(A)).toBeUndefined();
+      expect(await second.get(A)).toBeUndefined();
+      await second.put(A, response("a"), await second.generation("p"));
+      expect(bodyOf(await first.get(A))).toBe("a");
+    });
+  });
+
   describe("connection", () => {
     it("reopens after another connection deletes the database", async () => {
       const { store, factory, name } = open();
@@ -532,6 +564,7 @@ describe("indexedDbResponseStore", () => {
       await store.deletePartition("p");
       await store.deleteMatching("p", "https://a/");
       await store.clear();
+      expect(await store.generation("p")).toBeUndefined();
       expect(await store.get(A)).toBeUndefined();
       expect(events).toEqual([{ kind: "unavailable", operation: "get" }]);
     });
@@ -566,11 +599,13 @@ describe("indexedDbResponseStore", () => {
       await store.put(A, response("a"));
       refuse = true;
       expect(await store.get(A)).toBeUndefined();
+      expect(await store.generation("p")).toBeUndefined();
       await store.delete(A);
       refuse = false;
       expect(bodyOf(await store.get(A))).toBe("a");
       expect(events).toEqual([
         { kind: "read-failed", operation: "get", error: refused },
+        { kind: "read-failed", operation: "generation", error: refused },
         { kind: "write-failed", operation: "delete", error: refused },
       ]);
     });

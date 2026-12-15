@@ -330,6 +330,9 @@ const client = HttpClient.builder()
   `403` deletes nothing. `partition` must stop returning that user's Partition, and the app deletes the
   entries on sign-out, for example `coordinator.signedOut.on(() => store.deletePartition(partitionOf(user)))`
   or `store.clear()`.
+  A `200` still in flight when its Partition is deleted is never written back: `put` drops a write
+  whose generation, read before the request went out, `deletePartition`, `deleteMatching` or
+  `clear` has since moved on.
 
 The decisions are in `docs/adr/0035-response-cache-revalidates-every-read-and-never-substitutes-a-stored-response.md`.
 

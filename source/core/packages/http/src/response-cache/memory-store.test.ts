@@ -74,6 +74,21 @@ describe("memoryResponseStore", () => {
     expect(await store.get(key("p", "https://a/x"))).toBeUndefined();
   });
 
+  it("a put given the current generation stores, and one given a generation read before a delete or clear stores nothing", async () => {
+    const store = memoryResponseStore();
+    await store.put(key("p", "https://a/x"), response("x"), await store.generation("p"));
+    expect(await store.get(key("p", "https://a/x"))).toBeDefined();
+
+    for (const remove of [() => store.deletePartition("p"), () => store.deleteMatching("q", "https://a/"), () => store.clear()]) {
+      const before = await store.generation("p");
+      await remove();
+      await store.put(key("p", "https://a/y"), response("y"), before);
+      expect(await store.get(key("p", "https://a/y"))).toBeUndefined();
+    }
+    await store.put(key("p", "https://a/y"), response("y"));
+    expect(await store.get(key("p", "https://a/y"))).toBeDefined();
+  });
+
   it("exposes events that can be subscribed to", () => {
     const off = memoryResponseStore().events.on(() => {});
     expect(typeof off).toBe("function");
