@@ -838,6 +838,53 @@ describe("indexedDbResponseStore", () => {
       ]);
     });
 
+    it("skips the quota retry when a later write was issued, so a delete in the gap is not overwritten", async () => {
+      let refusals = 0;
+      const { store, events, factory, name } = open({
+        script: {
+          put: (target, value) => {
+            if (refusals > 0) {
+              refusals -= 1;
+              throw quotaError();
+            }
+            return target.put(value);
+          },
+        },
+      });
+      await store.put(A, response("v0"));
+      refusals = 1;
+      const put = store.put(A, response("v1"));
+      const erase = store.delete(A);
+      await Promise.all([put, erase]);
+      expect(await store.get(A)).toBeUndefined();
+      expect(await consistent(factory, name)).toEqual([]);
+      expect(events).toEqual([
+        { kind: "quota-exceeded", operation: "put", error: expect.objectContaining({ name: "QuotaExceededError" }) },
+      ]);
+    });
+
+    it("still retries a write the quota refuses when only reads were issued after it", async () => {
+      let refusals = 0;
+      const { store, events } = open({
+        script: {
+          put: (target, value) => {
+            if (refusals > 0) {
+              refusals -= 1;
+              throw quotaError();
+            }
+            return target.put(value);
+          },
+        },
+      });
+      await store.put(A, response("v0"));
+      refusals = 1;
+      const put = store.put(A, response("v1"));
+      const reads = Promise.all([store.get(A), store.generation("p")]);
+      await Promise.all([put, reads]);
+      expect(bodyOf(await store.get(A))).toBe("v1");
+      expect(events).toEqual([]);
+    });
+
     it("reports a retry that fails another way as write-failed", async () => {
       const failures: unknown[] = [quotaError(), "disk"];
       const { store, events } = open({
