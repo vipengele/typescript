@@ -89,6 +89,63 @@ describe("memoryResponseStore", () => {
     expect(await store.get(key("p", "https://a/y"))).toBeDefined();
   });
 
+  describe("maxEntries", () => {
+    const putThree = async (store: ReturnType<typeof memoryResponseStore>): Promise<void> => {
+      for (const name of ["a", "b", "c"]) {
+        await store.put(key("p", `https://a/${name}`), response(name));
+      }
+    };
+
+    it("deletes the oldest entry once the bound is passed", async () => {
+      const store = memoryResponseStore({ maxEntries: 2 });
+      await putThree(store);
+      expect(await store.get(key("p", "https://a/a"))).toBeUndefined();
+      expect(await store.get(key("p", "https://a/b"))).toBeDefined();
+      expect(await store.get(key("p", "https://a/c"))).toBeDefined();
+    });
+
+    it("keeps an entry alive that was read or touched", async () => {
+      const read = memoryResponseStore({ maxEntries: 2 });
+      await read.put(key("p", "https://a/a"), response("a"));
+      await read.put(key("p", "https://a/b"), response("b"));
+      await read.get(key("p", "https://a/a"));
+      await read.put(key("p", "https://a/c"), response("c"));
+      expect(await read.get(key("p", "https://a/a"))).toBeDefined();
+      expect(await read.get(key("p", "https://a/b"))).toBeUndefined();
+
+      const touched = memoryResponseStore({ maxEntries: 2 });
+      await touched.put(key("p", "https://a/a"), response("a"));
+      await touched.put(key("p", "https://a/b"), response("b"));
+      await touched.touch(key("p", "https://a/a"), { validatedAt: 9, headers: [] });
+      await touched.put(key("p", "https://a/c"), response("c"));
+      expect(await touched.get(key("p", "https://a/a"))).toBeDefined();
+      expect(await touched.get(key("p", "https://a/b"))).toBeUndefined();
+    });
+
+    it("does not evict when a put replaces an existing key", async () => {
+      const store = memoryResponseStore({ maxEntries: 2 });
+      await store.put(key("p", "https://a/a"), response("a"));
+      await store.put(key("p", "https://a/b"), response("b"));
+      await store.put(key("p", "https://a/a"), response("a2"));
+      expect(await store.get(key("p", "https://a/a"))).toBeDefined();
+      expect(await store.get(key("p", "https://a/b"))).toBeDefined();
+    });
+
+    it("stores nothing below 1", async () => {
+      const store = memoryResponseStore({ maxEntries: 0 });
+      await store.put(key("p", "https://a/a"), response("a"));
+      expect(await store.get(key("p", "https://a/a"))).toBeUndefined();
+    });
+
+    it("is unbounded when omitted", async () => {
+      const store = memoryResponseStore();
+      for (let i = 0; i < 50; i += 1) {
+        await store.put(key("p", `https://a/${i}`), response("x"));
+      }
+      expect(await store.get(key("p", "https://a/0"))).toBeDefined();
+    });
+  });
+
   it("exposes events that can be subscribed to", () => {
     const off = memoryResponseStore().events.on(() => {});
     expect(typeof off).toBe("function");
