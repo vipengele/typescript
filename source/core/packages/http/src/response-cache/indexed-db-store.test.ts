@@ -61,6 +61,39 @@ async function recorded(store: ResponseStore): Promise<void> {
   await store.get(key("recorded", "https://recorded"));
 }
 
+/** Opens `name` on `factory` directly, at whatever version it holds, bypassing every store. */
+function rawOpen(factory: IDBFactory, name: string): Promise<IDBDatabase> {
+  return new Promise((resolve) => {
+    const request = factory.open(name);
+    request.onsuccess = () => resolve(request.result);
+  });
+}
+
+/** Resolves what `request` read. */
+function read<T>(request: IDBRequest): Promise<T> {
+  return new Promise((resolve) => {
+    request.onsuccess = () => resolve(request.result as T);
+  });
+}
+
+/**
+ * Expects every metadata row to have a body and every body a row, the running total to equal the
+ * rows' sizes, and resolves the URLs held, read through a connection of the test's own.
+ */
+async function consistent(factory: IDBFactory, name: string): Promise<string[]> {
+  const raw = await rawOpen(factory, name);
+  const transaction = raw.transaction(["responses", "bodies", "meta"], "readonly");
+  const [rows, bodies, total] = await Promise.all([
+    read<{ url: string; size: number }[]>(transaction.objectStore("responses").getAll()),
+    read<{ url: string }[]>(transaction.objectStore("bodies").getAll()),
+    read<{ bytes: number } | undefined>(transaction.objectStore("meta").get("total")),
+  ]);
+  raw.close();
+  expect(bodies.map(({ url }) => url)).toEqual(rows.map(({ url }) => url));
+  expect(total?.bytes ?? 0).toBe(rows.reduce((sum, { size }) => sum + size, 0));
+  return rows.map(({ url }) => url);
+}
+
 function open(options: { maxBytes?: number; script?: IndexedDbScript; name?: string; factory?: IDBFactory } = {}): {
   store: ResponseStore;
   events: ResponseStoreEvent[];
@@ -156,6 +189,77 @@ describe("indexedDbResponseStore", () => {
     const held = (await Promise.all(keys.map((k) => first.get(k)))).filter((stored) => stored !== undefined);
     expect(held.length * ENTRY).toBeLessThanOrEqual(maxBytes);
     expect(held).toHaveLength(3);
+    expect(await consistent(factory, name)).toHaveLength(3);
+  });
+
+  describe("bodies", () => {
+    it("a recorded use and a touch rewrite the metadata alone, never the body", async () => {
+      const written: string[] = [];
+      const { store } = open({
+        script: {
+          put: (target, value) => {
+            written.push(target.name);
+            return target.put(value);
+          },
+        },
+      });
+      await store.put(A, response("a"));
+      expect(written).toEqual(["responses", "bodies", "meta"]);
+      written.length = 0;
+      await store.get(A);
+      await recorded(store);
+      await store.touch(A, { validatedAt: 9, headers: [["etag", '"2"']] });
+      expect(written).toEqual(["responses", "responses", "meta"]);
+      expect(bodyOf(await store.get(A))).toBe("a");
+    });
+
+    it("leaves no body without its entry, nor an entry without its body", async () => {
+      const { store, factory, name } = open({ maxBytes: 3 * ENTRY });
+      await store.put(A, response("0123456789"));
+      await store.put(A, response("abcdefghij"));
+      expect(await consistent(factory, name)).toEqual([A.url]);
+      await store.put(B, response("0123456789"));
+      await store.put(C, response("0123456789"));
+      await store.put(D, response("0123456789"));
+      expect((await consistent(factory, name)).sort()).toEqual([B.url, C.url, D.url]);
+      await store.delete(B);
+      expect((await consistent(factory, name)).sort()).toEqual([C.url, D.url]);
+      await store.touch(C, { validatedAt: 9, headers: [["etag", `"${"x".repeat(3 * ENTRY)}"`]] });
+      expect(await consistent(factory, name)).toEqual([D.url]);
+      await store.put(key("q", A.url), response("q"));
+      await store.deleteMatching("p", D.url);
+      expect(await consistent(factory, name)).toEqual([A.url]);
+      await store.put(E, response("e"));
+      await store.deletePartition("q");
+      expect(await consistent(factory, name)).toEqual([E.url]);
+      await store.clear();
+      expect(await consistent(factory, name)).toEqual([]);
+    });
+
+    it("an abort after the metadata is written rolls back the body, the metadata and the total", async () => {
+      let refuse = false;
+      const { store, events, factory, name } = open({
+        script: {
+          put: (target, value) => {
+            if (refuse && target.name === "bodies") {
+              throw new Error("disk");
+            }
+            return target.put(value);
+          },
+        },
+      });
+      await store.put(A, response("first"));
+      refuse = true;
+      await store.put(A, response("second"));
+      await store.put(B, response("b"));
+      refuse = false;
+      expect(await consistent(factory, name)).toEqual([A.url]);
+      expect(bodyOf(await store.get(A))).toBe("first");
+      expect(events).toEqual([
+        { kind: "write-failed", operation: "put", error: new Error("disk") },
+        { kind: "write-failed", operation: "put", error: new Error("disk") },
+      ]);
+    });
   });
 
   describe("the running total", () => {
@@ -270,22 +374,23 @@ describe("indexedDbResponseStore", () => {
   });
 
   describe("recording a read's use", () => {
-    it("reads in a readonly transaction and records the use in a readwrite one after it", async () => {
-      const modes: (IDBTransactionMode | undefined)[] = [];
+    it("reads the metadata and body in a readonly transaction and records the use over the metadata alone after it", async () => {
+      const transactions: [IDBTransactionMode | undefined, string | string[]][] = [];
       const { store } = open({
         script: {
           transaction: (database, names, mode) => {
-            modes.push(mode);
+            transactions.push([mode, names]);
             return database.transaction(names, mode);
           },
         },
       });
       await store.put(A, response("a"));
-      modes.length = 0;
+      transactions.length = 0;
       await store.get(A);
       await store.get(B);
       await recorded(store);
-      expect(modes).toEqual(["readonly", "readwrite", "readonly", "readonly"]);
+      const hit: [IDBTransactionMode, string[]] = ["readonly", ["responses", "bodies"]];
+      expect(transactions).toEqual([hit, ["readwrite", ["responses"]], hit, hit]);
     });
 
     it("returns a hit while a readwrite transaction on the meta store is still pending", async () => {
@@ -684,7 +789,7 @@ describe("indexedDbResponseStore", () => {
 
     it("retries a write the quota refuses after evicting enough for it not to grow the store", async () => {
       let refusals = 0;
-      const { store, events } = open({
+      const { store, events, factory, name } = open({
         maxBytes: 10 * ENTRY,
         script: {
           put: (target, value) => {
@@ -703,6 +808,7 @@ describe("indexedDbResponseStore", () => {
       expect(await store.get(A)).toBeUndefined();
       expect(bodyOf(await store.get(B))).toBe("0123456789");
       expect(bodyOf(await store.get(C))).toBe("0123456789");
+      expect((await consistent(factory, name)).sort()).toEqual([B.url, C.url]);
       expect(events).toEqual([]);
     });
 

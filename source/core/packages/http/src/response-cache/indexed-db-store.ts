@@ -10,7 +10,10 @@ import type {
 
 /** The schema version; the object stores and their indexes are created when the database is first opened. */
 const VERSION = 1;
+/** Each entry's metadata: everything but the body, small enough that recording a use rewrites no body bytes. */
 const RESPONSES = "responses";
+/** Each entry's body, under the same key as its `responses` row; every transaction that deletes a row deletes its body. */
+const BODIES = "bodies";
 /** Rows in order of last use, oldest first; the index key carries each row's size so a key cursor reads it. */
 const BY_USE = "use";
 /** Rows of one Partition in URL order, so a URL prefix is one contiguous run; the key carries each row's size. */
@@ -42,8 +45,10 @@ type Row = {
   readonly size: number;
   /** Strictly greater than every other row's at the time it was written, so ties never blur the LRU order. */
   readonly usedAt: number;
-  readonly response: StoredResponse;
+  readonly response: Omit<StoredResponse, "body">;
 };
+
+type BodyRow = ResponseKey & { readonly body: Uint8Array };
 
 /**
  * The bytes every row holds together. Each transaction that changes a row's size rewrites it, so it
@@ -58,8 +63,8 @@ type Total = { readonly id: typeof TOTAL; readonly bytes: number };
  */
 type Generation = { readonly id: typeof GENERATION; readonly value: number };
 
-/** The object stores of one transaction; every transaction spans both. */
-type Stores = { readonly responses: IDBObjectStore; readonly meta: IDBObjectStore };
+/** The object stores of one transaction; every writer spans all three. */
+type Stores = { readonly responses: IDBObjectStore; readonly bodies: IDBObjectStore; readonly meta: IDBObjectStore };
 
 type Connection = { readonly database: IDBDatabase; readonly factory: IDBFactory };
 
@@ -76,10 +81,10 @@ const encoder = new TextEncoder();
 
 const idOf = ({ partition, method, url }: ResponseKey): IDBValidKey => [partition, method, url];
 
+const headerBytes = (headers: StoredResponse["headers"]): number => encoder.encode(JSON.stringify(headers)).byteLength;
+
 const sizeOf = ({ partition, method, url }: ResponseKey, response: StoredResponse): number =>
-  response.body.byteLength +
-  encoder.encode(partition + method + url).byteLength +
-  encoder.encode(JSON.stringify(response.headers)).byteLength;
+  response.body.byteLength + encoder.encode(partition + method + url).byteLength + headerBytes(response.headers);
 
 const nextUse = (latest: number): number => Math.max(Date.now(), latest + 1);
 
@@ -89,11 +94,12 @@ function createSchema(database: IDBDatabase): void {
   const responses = database.createObjectStore(RESPONSES, { keyPath: ["partition", "method", "url"] });
   responses.createIndex(BY_USE, ["usedAt", "size"]);
   responses.createIndex(BY_URL, ["partition", "url", "size"]);
+  database.createObjectStore(BODIES, { keyPath: ["partition", "method", "url"] });
   database.createObjectStore(META, { keyPath: "id" });
 }
 
 /**
- * Runs `body` in one transaction over `names` (both object stores unless given); resolves `undefined` once it
+ * Runs `body` in one transaction over `names` (every object store unless given); resolves `undefined` once it
  * commits, or the {@link Failure} once it aborts. Spanning `meta` makes every writer of the {@link Total} wait
  * for every other.
  */
@@ -101,7 +107,7 @@ function runTransaction(
   database: IDBDatabase,
   mode: IDBTransactionMode,
   body: (stores: Stores, guard: Guard) => void,
-  names: string[] = [RESPONSES, META],
+  names: string[] = [RESPONSES, BODIES, META],
 ): Promise<Failure | undefined> {
   return new Promise((resolve) => {
     let transaction: IDBTransaction;
@@ -127,12 +133,21 @@ function runTransaction(
       get responses() {
         return transaction.objectStore(RESPONSES);
       },
+      get bodies() {
+        return transaction.objectStore(BODIES);
+      },
       get meta() {
         return transaction.objectStore(META);
       },
     };
     guard(() => body(stores, guard))();
   });
+}
+
+/** Deletes the entry under `id` from both the metadata and the body store. */
+function deleteEntry({ responses, bodies }: Stores, id: IDBValidKey): void {
+  responses.delete(id);
+  bodies.delete(id);
 }
 
 /** Reads the {@link Total} and hands its bytes to `then`. */
@@ -217,21 +232,23 @@ function findSize(responses: IDBObjectStore, factory: IDBFactory, guard: Guard, 
 }
 
 /**
- * Writes `row` in place of a row of `replaced` bytes, first deleting least-recently-used rows while the
+ * Writes `row`, and `body` when given, in place of a row of `replaced` bytes, first deleting least-recently-used rows while the
  * others, `total` less `replaced`, do not fit within `budget` beside it. A write that fits reads only
  * the newest key; one that does not visits the rows it deletes and no others. The total is read and
  * written in the writing transaction, so writers on other connections, which IndexedDB runs one after
  * another over the same stores, never take it past the bound together.
  */
 function evictAndPut(
-  { responses, meta }: Stores,
+  stores: Stores,
   factory: IDBFactory,
   guard: Guard,
   row: Omit<Row, "usedAt">,
+  body: Uint8Array | undefined,
   total: number,
   replaced: number,
   budget: Budget,
 ): void {
+  const { responses, bodies, meta } = stores;
   const id = idOf(row);
   let others = total - replaced;
   const limit = budget(others);
@@ -240,6 +257,11 @@ function evictAndPut(
     const latest = newest.result === null ? 0 : (newest.result.key as [number, number])[0];
     const put = (): void => {
       responses.put({ ...row, usedAt: nextUse(latest) });
+      if (body !== undefined) {
+        const { partition, method, url } = row;
+        const stored: BodyRow = { partition, method, url, body };
+        bodies.put(stored);
+      }
       writeTotal(meta, others + row.size);
     };
     if (others + row.size <= limit) {
@@ -254,7 +276,7 @@ function evictAndPut(
         return;
       }
       if (factory.cmp(cursor.primaryKey, id) !== 0) {
-        responses.delete(cursor.primaryKey);
+        deleteEntry(stores, cursor.primaryKey);
         others -= (cursor.key as [number, number])[1];
       }
       cursor.continue();
@@ -264,7 +286,9 @@ function evictAndPut(
 
 /**
  * A {@link ResponseStore} in the IndexedDB database `name`, bounded by `maxBytes` across every
- * connection to it. A read runs in a `readonly` transaction; the use it records follows in a
+ * connection to it. Each entry is a metadata row and a body row under one key, in two object stores.
+ * A read runs in a `readonly` transaction over both; the use it records, and a `touch`, rewrite the
+ * metadata row alone, so neither writes the body again. The recorded use follows in a
  * transaction of its own, whose failure never changes what the read returned, and which writes
  * nothing for an entry deleted in between. A write deletes least-recently-used entries until it fits; an entry larger than `maxBytes` is never stored.
  * The bytes held are a running total kept beside the entries, so a write that fits visits no other entry.
@@ -387,18 +411,19 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
 
   /** Deletes every row of `partition` whose URL starts with `urlPrefix`, walking the URL index from that prefix. */
   const deleteFrom = (operation: ResponseStoreOperation, partition: string, urlPrefix: string): Promise<Connection | undefined> =>
-    run(operation, "readwrite", ({ responses, meta }, guard, factory) => {
+    run(operation, "readwrite", (stores, guard, factory) => {
+      const { meta } = stores;
       advanceGeneration(meta, guard);
       readTotal(meta, guard, (total) => {
         let removed = 0;
         walkUrls(
-          responses,
+          stores.responses,
           factory,
           guard,
           partition,
           urlPrefix,
           (_url, size, primaryKey) => {
-            responses.delete(primaryKey);
+            deleteEntry(stores, primaryKey);
             removed += size;
             return true;
           },
@@ -413,20 +438,24 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
       const open = await run(
         "get",
         "readonly",
-        ({ responses }, guard) => {
-          const request = responses.get(idOf(key));
-          request.onsuccess = guard(() => {
-            found = (request.result as Row | undefined)?.response;
+        ({ responses, bodies }, guard) => {
+          const row = responses.get(idOf(key));
+          const body = bodies.get(idOf(key));
+          // Requests in one transaction succeed in the order they were made, so the body's comes last.
+          body.onsuccess = guard(() => {
+            const metadata = row.result as Row | undefined;
+            // Every transaction writes or deletes a row and its body together, so a row always has one.
+            found = metadata === undefined ? undefined : { ...metadata.response, body: (body.result as BodyRow).body };
           });
         },
         undefined,
-        [RESPONSES],
+        [RESPONSES, BODIES],
       );
       if (open === undefined || found === undefined) {
         return undefined;
       }
       // The use is recorded best-effort and not awaited, so a hit never waits behind a writer; it
-      // spans `responses` alone, on the same connection so a closed one reports nothing.
+      // spans `responses` alone, so it never waits on a body, on the same connection so a closed one reports nothing.
       // The row is read again: writing back the one read above would resurrect an entry a delete
       // or clear removed in between. A use leaves every size, and so the total, as it is.
       void runTransaction(
@@ -465,6 +494,7 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
         return;
       }
       const { partition, method, url } = key;
+      const { body, ...metadata } = response;
       await write("put", (stores, guard, factory, budget) =>
         readGeneration(stores.meta, guard, (current) => {
           if (generation !== undefined && generation !== current) {
@@ -472,7 +502,7 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
           }
           readTotal(stores.meta, guard, (total) =>
             findSize(stores.responses, factory, guard, key, (replaced) =>
-              evictAndPut(stores, factory, guard, { partition, method, url, size, response }, total, replaced, budget),
+              evictAndPut(stores, factory, guard, { partition, method, url, size, response: metadata }, body, total, replaced, budget),
             ),
           );
         }),
@@ -489,24 +519,24 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
               return;
             }
             const response = { ...row.response, validatedAt, headers };
-            const size = sizeOf(key, response);
+            const size = row.size - headerBytes(row.response.headers) + headerBytes(headers);
             if (size > maxBytes) {
-              stores.responses.delete(id);
+              deleteEntry(stores, id);
               writeTotal(stores.meta, total - row.size);
               return;
             }
             const { partition, method, url } = row;
-            evictAndPut(stores, factory, guard, { partition, method, url, size, response }, total, row.size, budget);
+            evictAndPut(stores, factory, guard, { partition, method, url, size, response }, undefined, total, row.size, budget);
           });
         }),
       );
     },
     async delete(key) {
-      await run("delete", "readwrite", ({ responses, meta }, guard, factory) =>
-        readTotal(meta, guard, (total) =>
-          findSize(responses, factory, guard, key, (size) => {
-            responses.delete(idOf(key));
-            writeTotal(meta, total - size);
+      await run("delete", "readwrite", (stores, guard, factory) =>
+        readTotal(stores.meta, guard, (total) =>
+          findSize(stores.responses, factory, guard, key, (size) => {
+            deleteEntry(stores, idOf(key));
+            writeTotal(stores.meta, total - size);
           }),
         ),
       );
@@ -518,9 +548,10 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
       await deleteFrom("deleteMatching", partition, urlPrefix);
     },
     async clear() {
-      await run("clear", "readwrite", ({ responses, meta }, guard) => {
+      await run("clear", "readwrite", ({ responses, bodies, meta }, guard) => {
         advanceGeneration(meta, guard);
         responses.clear();
+        bodies.clear();
         writeTotal(meta, 0);
       });
     },
