@@ -330,7 +330,8 @@ const client = HttpClient.builder()
 - A store failure never fails a request. `indexedDbResponseStore` never falls back to memory on its
   own; `fallbackResponseStore(primary, secondary)` composes that. The secondary
   holds a copy of every write, so give a memory secondary a bound: `memoryResponseStore({ maxEntries })`
-  deletes the least-recently-used entries past it, and is unbounded without it.
+  deletes the least-recently-used entries past it, and is unbounded without it. The bound counts
+  entries, not bytes, so a memory secondary holds up to `maxEntries` × `maxBodyBytes`.
 - A request with its own `If-None-Match`, `If-Modified-Since`, `If-Match`, `If-Unmodified-Since`,
   `If-Range` or `Range`, or `Cache-Control: no-store`, or that is not a replayable GET or HEAD, bypasses the store.
 - Sign-out is the integrator's job. The filter sits outside `Order.AUTH`, so `"stale-ok"` answers a
