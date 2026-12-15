@@ -8,6 +8,7 @@ describe("Order", () => {
   test("places the built-in filters from outermost to innermost", () => {
     expect(Order).toEqual({
       OBSERVABILITY: 100,
+      RESPONSE_CACHE: 150,
       AUTH: 200,
       RETRY: 1000,
       CIRCUIT_BREAKER: 1100,
@@ -16,6 +17,11 @@ describe("Order", () => {
       BULKHEAD: 1400,
       ATTEMPT: 2000,
     });
+  });
+
+  test("places the response cache outside authentication and inside observability", () => {
+    expect(Order.OBSERVABILITY).toBeLessThan(Order.RESPONSE_CACHE);
+    expect(Order.RESPONSE_CACHE).toBeLessThan(Order.AUTH);
   });
 
   test("is frozen", () => {

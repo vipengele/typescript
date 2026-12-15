@@ -7,6 +7,7 @@ import { HttpConfigError } from "./errors/http-errors";
  */
 export const Order = Object.freeze({
   OBSERVABILITY: 100,
+  RESPONSE_CACHE: 150,
   AUTH: 200,
   RETRY: 1000,
   CIRCUIT_BREAKER: 1100,
