@@ -1,0 +1,243 @@
+# Using `@vipengele/ts-core-http`
+
+A guide to building a client, writing filters, authenticating, adding resilience, logging and
+testing. The package README is the reference for every option; this guide says how the parts fit.
+The umbrella `@vipengele/ts` re-exports the root of `@vipengele/ts-core-http`; `./logging` and
+`./response-cache` are imported from `@vipengele/ts-core-http` itself.
+
+## A client and its requests
+
+`HttpClient.builder()` configures a client; `build()` seals it. A request builder is immutable: each
+step (`header`, `query`, `json`, `body`, `signal`, `attribute`) returns a new builder, and a terminal
+sends it.
+
+```ts
+import { HttpClient } from "@vipengele/ts-core-http";
+
+const client = HttpClient.builder().baseUrl("https://api.example.com").header("accept", "application/json").build();
+
+const base = client.get("/things").query("limit", "20");
+const first = await base.json<{ items: string[] }>();
+const raw = await base.exchange();
+```
+
+Every terminal call sends the request again, so one builder can be sent many times. The terminals
+differ in what they return and in whether a status of 400 or above throws:
+
+| Terminal | Resolves with | Status 400 and above |
+|----------|---------------|----------------------|
+| `send()` | the raw `Response` | throws only when the client sets `throwOnError(true)` |
+| `exchange()` | an `HttpResponse` | never throws |
+| `json<T>()`, `text()`, `void()` | the parsed body, a string, nothing | always `HttpStatusError` |
+
+The status conversion happens after the filter chain returns, so a filter sees every response.
+
+## The filter chain and `Order`
+
+A filter has a `name`, an `order` and `handle(ctx, next)`. Filters run in ascending `order`: the lowest
+is outermost, sees the request first and the response last. The `Order` bands name where each built-in
+kind sits, and the last column says how often a filter at that band runs for one call:
+
+| `Order` | Value | Runs |
+|---------|-------|------|
+| `OBSERVABILITY` | 100 | once per call |
+| `RESPONSE_CACHE` | 150 | once per call |
+| `AUTH` | 200 | once per call; its replay runs everything inside it a second time |
+| `RETRY` | 1000 | once per call; it runs everything inside it once per attempt |
+| `CIRCUIT_BREAKER` | 1100 | once per attempt |
+| `RATE_LIMITER` | 1200 | once per attempt |
+| `TIMEOUT` | 1300 | once per attempt when a retry is present, otherwise once per call |
+| `BULKHEAD` | 1400 | once per attempt |
+| `ATTEMPT` | 2000 | once per attempt |
+
+Without a retry filter every band inside `AUTH` runs once per call.
+
+## Writing a filter
+
+`filter({ name, order, handle })` builds one. `handle` receives the context and `next`, and returns the
+response. Calling `next()` passes the same context on; `next(ctx)` passes another; calling it again
+runs everything downstream again.
+
+```ts
+import { filter, HttpClient, Order } from "@vipengele/ts-core-http";
+
+const correlation = filter({
+  name: "correlation",
+  order: Order.OBSERVABILITY + 1,
+  async handle(ctx, next) {
+    ctx.request.headers.set("x-correlation-id", crypto.randomUUID());
+    return next();
+  },
+});
+
+const stamp = filter({
+  name: "attempt-stamp",
+  order: Order.ATTEMPT,
+  async handle(ctx, next) {
+    ctx.request.headers.set("x-attempt", String(ctx.attempt));
+    return next();
+  },
+});
+
+const client = HttpClient.builder().baseUrl("https://api.example.com").filter(correlation).filter(stamp).build();
+```
+
+Where a filter sits decides what it may rely on:
+
+- **Outside `Order.RETRY`** (`correlation`) runs once per call. A header it sets is on every attempt.
+- **Inside `Order.RETRY`** (`attempt-stamp`) runs once per attempt, on that attempt's own request. Its
+  mutations do not reach the next attempt.
+- Two filters share an order only when every filter at that order sets `allowsOrderTie`; `build()`
+  throws an `HttpConfigError` otherwise. Adding a filter with an existing name replaces it.
+
+### What `next()` and `fork()` share
+
+| | `next()` | `ctx.fork()` / the retry filter's attempt context |
+|---|---|---|
+| Request `url`, `headers` | the same objects | cloned: a mutation on the copy does not reach the original |
+| Request `method` | the same | copied by value |
+| `body`, `signal`, `fetch` | shared | shared |
+| `attributes` | shared | shared: one `Map` for the whole call |
+| `ctx.attempt` | unchanged | `fork()` is the receiver's attempt plus one; the retry filter sets the policy's attempt number |
+| One-shot body | marked sent on first dispatch | still marked: any second dispatch throws `HttpConfigError`, whichever context sends it |
+
+- The retry filter builds every attempt, the first included, from the call's base context with
+  `createAttemptContext`; it does not chain forks. The base context is never mutated, so a filter at
+  `Order.ATTEMPT` may change the request freely.
+- Attributes are the one channel that crosses attempts: a filter inside the retry band that writes
+  an attribute is visible to every later attempt and to filters further out.
+- The `AUTH` replay forks the context once, sets the new `Authorization` header on the fork and calls
+  `next(fork)`. That re-enters every filter inside `AUTH`: the retry policy starts a fresh budget, and
+  the circuit breaker, rate limiter and bulkhead count the call again. Filters outside `AUTH`
+  (`OBSERVABILITY`, `RESPONSE_CACHE`) see one pass. A one-shot body is never replayed.
+
+## OAuth2
+
+`builder.oauth2(options)` adds the `oauth2Filter` at `Order.AUTH`. It sends a bearer token, refreshes
+it single-flight when it is stale and replays a request once after a 401.
+
+```ts
+import { clientCredentials, HttpClient } from "@vipengele/ts-core-http";
+
+const client = HttpClient.builder()
+  .baseUrl("https://api.example.com")
+  .oauth2({
+    source: clientCredentials({
+      tokenUrl: "https://auth.example.com/token",
+      clientId: "my-client",
+      clientSecret: "my-secret",
+    }),
+  })
+  .build();
+```
+
+Only requests to the `baseUrl`'s origin get a token unless `authorize` says otherwise. Across tabs,
+`createTokenCoordinator({ scope, source })` shares one token over Web Locks and a `BroadcastChannel`;
+pass it as `coordinator` in place of `source`. A browser app whose refresh token is an `HttpOnly`
+cookie uses `sameOriginRefreshTokenSource({ url })` as that source:
+
+```ts
+import { createTokenCoordinator, HttpClient, sameOriginRefreshTokenSource } from "@vipengele/ts-core-http";
+
+const coordinator = createTokenCoordinator({
+  scope: "my-app",
+  source: sameOriginRefreshTokenSource({ url: "/auth/refresh" }),
+});
+
+const client = HttpClient.builder().baseUrl("/api").oauth2({ coordinator }).build();
+```
+
+## Resilience from a registry
+
+`builder.resilience(registry, name)` adds a filter for each policy kind the registry configures for
+`name`, at the matching `Order` band. A registry builds from code or from a parsed document through
+`fromConfig({ defaults, configure })`. Neither package ships a parser: the consumer reads the file.
+
+```yaml
+# resilience.yaml
+defaults:
+  retry:
+    maxAttempts: 3
+configure:
+  retry:
+    api:
+      maxAttempts: 4
+  timeout:
+    api:
+      durationMs: 2000
+```
+
+```ts
+import { readFileSync } from "node:fs";
+import { HttpClient } from "@vipengele/ts-core-http";
+import { createRegistry, type RegistryBuilderLayer } from "@vipengele/ts-core-resilience";
+import { parse } from "yaml";
+
+const layer = parse(readFileSync("resilience.yaml", "utf8")) as RegistryBuilderLayer;
+const registry = createRegistry((builder) => builder.fromConfig(layer));
+
+const client = HttpClient.builder().baseUrl("https://api.example.com").resilience(registry, "api").build();
+```
+
+`fromConfig` validates names and kinds and throws a `ResilienceConfigError` for an unknown one; the
+policy factories validate each value when the policy is first created. A parsed document is not
+checked against the config types, so validate it first if it comes from outside the process.
+
+A retry repeats only idempotent methods unless the request sets the `RetryNonIdempotent` attribute or
+an `Idempotency-Key` header. `Retry-After` replaces the backoff for that wait, up to `maxRetryAfterMs`.
+
+## Logging
+
+`loggingFilter()` from `@vipengele/ts-core-http/logging` sits at `Order.OBSERVABILITY` and writes one
+`"http request"` record per call, with the URL redacted. It needs the optional peer
+`@vipengele/ts-core-observability`.
+
+```ts
+import { HttpClient } from "@vipengele/ts-core-http";
+import { loggingFilter } from "@vipengele/ts-core-http/logging";
+
+const client = HttpClient.builder().filter(loggingFilter()).build();
+```
+
+The record is written at `info` for a success, so a category with nothing configured (`warn`) shows
+only failures until `vipengele.http` is raised. `logCircuitTransitions(registry.events)` writes a
+`warn` record for each circuit breaker state change.
+
+## Testing
+
+A client sends through `builder.fetch(fn)`, so a test passes a stand-in `fetch` and never touches the
+network. A registry takes a `clock` and a `scheduler`, so `createManualTime` from
+`@vipengele/ts-core-common/testing` drives retry backoff and timeouts without waiting.
+
+```ts
+import { HttpClient } from "@vipengele/ts-core-http";
+import { createRegistry } from "@vipengele/ts-core-resilience";
+import { createManualTime } from "@vipengele/ts-core-common/testing";
+import { expect, test } from "vitest";
+
+test("a 503 is retried after its backoff", async () => {
+  const time = createManualTime();
+  const registry = createRegistry((builder) =>
+    builder.clock(time.clock).scheduler(time.scheduler).configure("retry", "api", { maxAttempts: 2 }),
+  );
+  const statuses = [503, 200];
+  const calls: string[] = [];
+  const client = HttpClient.builder()
+    .baseUrl("https://api.example.com")
+    .fetch(async (input) => {
+      calls.push(input);
+      return new Response(null, { status: statuses.shift() ?? 200 });
+    })
+    .resilience(registry, "api")
+    .build();
+
+  const pending = client.get("/things").exchange();
+  await time.advance(60_000);
+  const response = await pending;
+
+  expect(response.status).toBe(200);
+  expect(calls).toHaveLength(2);
+});
+```
+
+`advance` settles the sleeps the policies registered; do not combine it with `vi.useFakeTimers()`.

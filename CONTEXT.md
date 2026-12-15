@@ -307,7 +307,7 @@ _Avoid_: datetime with offset, timestamp
 The mode that settles a Gap or an Overlap when a local value is resolved in a Zone: `compatible`
 (the default, as in `java.time`), `earlier`, `later` or `reject`. Passed as the `disambiguation`
 option wherever a local value meets a zone.
-_Avoid_: resolver, strategy, policy (a Redaction policy is unrelated)
+_Avoid_: resolver, strategy, policy (a Redaction Policy and a Resilience Policy are unrelated)
 
 **Gap**:
 A span of local time a Zone skips when its offset moves forward, such as 02:00 to 03:00 on a
@@ -344,10 +344,50 @@ The Filters of one HTTP client sorted by ascending order, lowest outermost, in f
 that calls `fetch`. Two Filters share an order only when every Filter at that order allows the tie.
 _Avoid_: pipeline, interceptor stack
 
+**Order**:
+The number that places a Filter in the Filter Chain; lower runs outermost. Named bands (observability,
+response cache, auth, then the resilience Filters, then attempt) fix where each kind of Filter sits,
+and a Filter outside the retry band runs once per call while one inside it runs once per Attempt.
+_Avoid_: priority, position, band (a band is a named range of orders)
+
+**Attempt**:
+One dispatch of a request through the Filters inside the retry band. The first dispatch is attempt
+1; each retry is the next. Attempts of one call share its attributes but not its request.
+_Avoid_: try, retry (a retry is every Attempt after the first)
+
+**Replay**:
+The second send of a request that an authorizing Filter makes after a 401 with a fresh token. It
+re-enters every Filter inside the auth band once, with a fresh retry budget, and is never made for a
+one-shot body.
+_Avoid_: retry (that belongs to an Attempt)
+
+**Request Builder**:
+The immutable value an HTTP client hands out to describe one request; each step returns a new
+builder, and a terminal (`send`, `exchange`, `json`, `text` or `void`) dispatches it.
+_Avoid_: request object, fluent client
+
+**Terminal**:
+A Request Builder method that sends the request and chooses what comes back: the raw response, an
+Http Response, parsed JSON, text or nothing.
+_Avoid_: executor, finisher
+
+**Resilience Policy**:
+A reusable guard around an async call: retry, timeout, circuit breaker, rate limiter or bulkhead. A
+policy wraps one call and can be composed with others, first outermost. It is unrelated to a
+Redaction Policy or an Exit Policy.
+_Avoid_: strategy, handler
+
+**Resilience Registry**:
+The holder of named Resilience Policies, one per kind and name, built from layered configuration
+(built-in defaults, then the registry's defaults, then per-name configuration, then the creating
+call's own). It also reports every policy's events and composes a name's policies in a fixed order.
+_Avoid_: container, factory
+
 **Http Context**:
 The state one attempt of one request carries through the Filter Chain: the request, the attributes
-filters hand each other, the attempt number and the `fetch` to dispatch through. A `fork` makes the
-context of another attempt, which shares the call's attributes. Which one-shot bodies have been sent
+filters hand each other, the attempt number and the `fetch` to dispatch through. Each Attempt gets a
+context built from the call's base context, and every context of a call shares its attributes; the
+Replay after a 401 runs on a fork of the context the authorizing Filter received. Which one-shot bodies have been sent
 is recorded realm-wide, not per context, so no call, attempt or builder can send the same one twice.
 _Avoid_: request context, exchange
 
