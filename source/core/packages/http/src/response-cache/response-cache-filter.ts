@@ -22,7 +22,15 @@ export type ResponseCacheFilterOptions = {
   readonly partition: (ctx: HttpContext) => string | undefined;
   /** Gives the time entries are stored and validated at, and that `Age` counts from; `systemClock` when omitted. */
   readonly clock?: Clock;
+  /**
+   * The largest body, in bytes, kept in the store; 5 MiB when omitted. A `200` whose `Content-Length`
+   * is above it is not cloned or read, and one whose body grows past it is cancelled mid-read; either
+   * way nothing is stored and the entry for the request is deleted, as for any `200` that cannot be kept.
+   */
+  readonly maxBodyBytes?: number;
 };
+
+const DEFAULT_MAX_BODY_BYTES = 5 * 1024 * 1024;
 
 const CACHED_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
 
@@ -80,10 +88,55 @@ function refreshedHeaders(stored: StoredResponse, notModified: Response): Stored
 }
 
 /**
+ * Reads `body` whole, giving `undefined` when it grows past `limit` bytes or `signal` aborts; the
+ * reader is cancelled then, so the unread remainder is not pulled through the tee.
+ */
+async function readBounded(
+  body: ReadableStream<Uint8Array> | null,
+  limit: number,
+  signal: AbortSignal | undefined,
+): Promise<{ readonly bytes: Uint8Array<ArrayBuffer> } | { readonly tooLarge: true } | undefined> {
+  if (body === null) {
+    return { bytes: new Uint8Array(0) };
+  }
+  const reader = body.getReader();
+  const cancel = (): void => void quietly(() => reader.cancel());
+  signal?.addEventListener("abort", cancel, { once: true });
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (signal?.aborted === true) {
+        return undefined;
+      }
+      if (done) {
+        break;
+      }
+      total += value.byteLength;
+      if (total > limit) {
+        cancel();
+        return { tooLarge: true };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes };
+}
+
+/**
  * Starts writing `response` to `store` under `key` when it can be kept: a `200` carrying `ETag` or
  * `Last-Modified`, without `Cache-Control: no-store` and without `Vary: *`. The body is read from a
  * clone, so the caller reads the original at once; the entry is written only once the clone has
- * been read whole and the request was not aborted, and only while the Partition is still at
+ * been read whole within `maxBodyBytes` and the request was not aborted, and only while the Partition is still at
  * `generation`, read before the request went out: a body that finishes after a delete of its
  * Partition, such as one on sign-out, is never written back. Without a `generation` nothing is
  * written. Nothing here is awaited and nothing rejects.
@@ -95,6 +148,7 @@ function keep(
   ctx: HttpContext,
   response: Response,
   clock: Clock,
+  maxBodyBytes: number,
 ): void {
   const { headers } = response;
   const etag = headers.get("etag") ?? undefined;
@@ -107,14 +161,24 @@ function keep(
     void quietly(() => store.delete(key));
     return;
   }
+  const length = Number(headers.get("content-length"));
+  if (ctx.request.method !== "HEAD" && length > maxBodyBytes) {
+    void quietly(() => store.delete(key));
+    return;
+  }
   const vary = snapshotVary(names, ctx.request.headers);
   const { signal } = ctx.request;
   const copy = response.clone();
   void quietly(async () => {
-    const body = new Uint8Array(await copy.arrayBuffer());
-    if (signal?.aborted === true) {
+    const read = await readBounded(copy.body, maxBodyBytes, signal);
+    if (read === undefined) {
       return;
     }
+    if ("tooLarge" in read) {
+      await store.delete(key);
+      return;
+    }
+    const { bytes: body } = read;
     const kept = new Headers(headers);
     kept.delete("age");
     const now = clock();
@@ -156,7 +220,9 @@ function keep(
  * Any other response is returned as it is, a failure never replaced by the entry: a `404` deletes
  * the entry, a storable `200` replaces it in the background, a `200` that cannot be stored (`no-store`, `Vary: *`, no validator) deletes it, and nothing else touches it. A `200`
  * is kept only when its Partition has not been deleted since the request went out (see
- * {@link ResponseStore.generation}). A store call that fails never fails the request.
+ * {@link ResponseStore.generation}). A `200` whose body is over `maxBodyBytes` (5 MiB when omitted)
+ * is not stored and deletes the entry: a `Content-Length` above it skips the clone, and a body that
+ * grows past it is cancelled mid-read. A store call that fails never fails the request.
  *
  * The filter sits outside authentication and knows nothing of sign-out: `"stale-ok"` keeps answering
  * a signed-out user's entries, and a `401` or `403` deletes nothing. `partition` must stop returning
@@ -164,7 +230,7 @@ function keep(
  * `coordinator.signedOut.on(() => store.deletePartition(partition))` or `store.clear()`.
  */
 export function responseCacheFilter(options: ResponseCacheFilterOptions): Filter {
-  const { store, partition, clock = systemClock } = options;
+  const { store, partition, clock = systemClock, maxBodyBytes = DEFAULT_MAX_BODY_BYTES } = options;
   return filter({
     name: "response-cache",
     order: Order.RESPONSE_CACHE,
@@ -209,7 +275,7 @@ export function responseCacheFilter(options: ResponseCacheFilterOptions): Filter
         void quietly(() => store.delete(key));
         return response;
       }
-      keep(store, key, generation, ctx, response, clock);
+      keep(store, key, generation, ctx, response, clock, maxBodyBytes);
       return response;
     },
   });

@@ -38,10 +38,31 @@ async function storedUnder(store: ResponseStore, key: ResponseKey) {
 /** Lets a background write that was going to happen finish. */
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
 
+/** A `200` whose clone streams `chunks` and never ends, with a probe for whether that clone was cancelled. */
+function withCancellableClone(chunks: Uint8Array[]) {
+  let cancelled = false;
+  const copy = new Response(
+    new ReadableStream<Uint8Array>({
+      start(stream) {
+        for (const chunk of chunks) {
+          stream.enqueue(chunk);
+        }
+      },
+      cancel: () => {
+        cancelled = true;
+      },
+    }),
+  );
+  const response = ok("original", { etag: '"v2"' });
+  vi.spyOn(response, "clone").mockReturnValue(copy);
+  return { response, cancelled: () => cancelled };
+}
+
 type Setup = {
   store?: ResponseStore;
   partition?: (ctx: HttpContext) => string | undefined;
   filters?: Filter[];
+  maxBodyBytes?: number;
 };
 
 function setup(options: Setup = {}) {
@@ -57,7 +78,12 @@ function setup(options: Setup = {}) {
     }
     return answer;
   };
-  const cache = responseCacheFilter({ store, partition: options.partition ?? (() => "alice"), clock: time.clock });
+  const cache = responseCacheFilter({
+    store,
+    partition: options.partition ?? (() => "alice"),
+    clock: time.clock,
+    maxBodyBytes: options.maxBodyBytes,
+  });
   const run = compose(
     [cache, ...(options.filters ?? [])].sort((a, b) => a.order - b.order),
     dispatch,
@@ -394,6 +420,53 @@ describe("responseCacheFilter", () => {
     await call({ signal: controller.signal });
     controller.abort();
     close();
+    await settle();
+    expect(await store.get(keyOf("alice"))).toBeUndefined();
+  });
+
+  it("does not clone or read a 200 whose Content-Length is over maxBodyBytes, and deletes the entry", async () => {
+    const { call, answer, store } = await primed(ok("old"), { maxBodyBytes: 10 });
+    const big = ok("x".repeat(11), { etag: '"v2"', "content-length": "11" });
+    const clone = vi.spyOn(big, "clone");
+    answer(big);
+    expect(await (await call()).text()).toBe("x".repeat(11));
+    expect(clone).not.toHaveBeenCalled();
+    await vi.waitFor(async () => expect(await store.get(keyOf("alice"))).toBeUndefined());
+  });
+
+  it("cancels a body that grows past maxBodyBytes without a length, stores nothing and deletes the entry", async () => {
+    const { call, answer, store } = await primed(ok("old"), { maxBodyBytes: 10 });
+    const { response, cancelled } = withCancellableClone([new Uint8Array(6), new Uint8Array(6)]);
+    answer(response);
+    await call();
+    await vi.waitFor(async () => expect(await store.get(keyOf("alice"))).toBeUndefined());
+    expect(cancelled()).toBe(true);
+  });
+
+  it("stores a body of exactly maxBodyBytes, in several chunks", async () => {
+    const { call, answer, store } = setup({ maxBodyBytes: 10 });
+    const body = new ReadableStream<Uint8Array>({
+      start(stream) {
+        stream.enqueue(new Uint8Array(4).fill(1));
+        stream.enqueue(new Uint8Array(6).fill(2));
+        stream.close();
+      },
+    });
+    answer(new Response(body, { headers: { etag: ETAG, "content-length": "10" } }));
+    await call();
+    const entry = await storedUnder(store, keyOf("alice"));
+    expect([...(entry?.body ?? [])]).toEqual([1, 1, 1, 1, 2, 2, 2, 2, 2, 2]);
+  });
+
+  it("cancels the clone and stores nothing when the request aborts mid-read", async () => {
+    const controller = new AbortController();
+    const { response, cancelled } = withCancellableClone([new Uint8Array(2)]);
+    const { call, answer, store } = setup();
+    answer(response);
+    await call({ signal: controller.signal });
+    await settle();
+    controller.abort();
+    await vi.waitFor(() => expect(cancelled()).toBe(true));
     await settle();
     expect(await store.get(keyOf("alice"))).toBeUndefined();
   });
