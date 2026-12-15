@@ -1,5 +1,5 @@
 ---
-about: "ts-core-http is in no tag yet and not on npm, and @vipengele/ts now depends on it and on ts-core-resilience, so the umbrella cannot publish until http has had its one-time manual first publish"
+about: "@vipengele/ts depends on ts-core-http and ts-core-resilience, so the umbrella cannot publish while ts-core-http has no npm release; a brand-new package name needs a one-time manual first publish"
 saw:
   - source/core/packages/http/package.json
   - source/ts/packages/ts/package.json
