@@ -24,6 +24,21 @@ export function quotaError(): DOMException {
   return new DOMException("quota", "QuotaExceededError");
 }
 
+/** An open request whose events fire only when a test calls its handlers; `result` and `error` are set by the test. */
+export type PendingOpen = {
+  result: unknown;
+  error: unknown;
+  onsuccess: (() => void) | null;
+  onerror: (() => void) | null;
+  onblocked: (() => void) | null;
+  onupgradeneeded: (() => void) | null;
+};
+
+/** A {@link PendingOpen} with no result and no handlers. */
+export function pendingOpen(): PendingOpen {
+  return { result: undefined, error: null, onsuccess: null, onerror: null, onblocked: null, onupgradeneeded: null };
+}
+
 /** Replacements for the calls a store makes on the objects `factory` hands out; each receives the real object. */
 export type IndexedDbScript = {
   readonly open?: (factory: IDBFactory, name: string, version?: number) => IDBOpenDBRequest;

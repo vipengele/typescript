@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { freshIndexedDb, type IndexedDbScript, quotaError, scriptedIndexedDb, settled, uniqueName } from "./fake-indexed-db.test-support";
-import { indexedDbResponseStore } from "./indexed-db-store";
+import {
+  freshIndexedDb,
+  type IndexedDbScript,
+  type PendingOpen,
+  pendingOpen,
+  quotaError,
+  scriptedIndexedDb,
+  settled,
+  uniqueName,
+} from "./fake-indexed-db.test-support";
+import { indexedDbResponseStore, OPEN_DEADLINE_MS } from "./indexed-db-store";
 import type { ResponseKey, ResponseStore, ResponseStoreEvent, StoredResponse } from "./store";
 
 // Runs against fake-indexeddb under Node and the real `indexedDB` in Chromium; every failure is
@@ -255,6 +264,82 @@ describe("indexedDbResponseStore", () => {
       upgrade.result.close();
       expect(await store.get(A)).toBeUndefined();
       expect(events).toEqual([{ kind: "open-failed", operation: "get", error: expect.objectContaining({ name: "VersionError" }) }]);
+    });
+
+    describe("an open that does not settle", () => {
+      /** A store whose first open is `first`, and whose later opens reach the real factory. */
+      function stalled(first: PendingOpen) {
+        let opens = 0;
+        const context = open({
+          script: {
+            open: (factory, name, version) => {
+              opens += 1;
+              return opens === 1 ? (first as unknown as IDBOpenDBRequest) : factory.open(name, version);
+            },
+          },
+        });
+        return { ...context, opens: () => opens };
+      }
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it("bypasses every call waiting on it once the deadline passes, and reports open-failed", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const { store, events } = stalled(pendingOpen());
+        const read = store.get(A);
+        const write = store.put(B, response("b"));
+        await vi.advanceTimersByTimeAsync(OPEN_DEADLINE_MS - 1);
+        expect(events).toEqual([]);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await read).toBeUndefined();
+        await write;
+        expect(events).toEqual([{ kind: "open-failed", operation: "get" }]);
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      it("bypasses and reports open-failed when the open is blocked", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const request = pendingOpen();
+        const { store, events } = stalled(request);
+        const read = store.get(A);
+        await vi.advanceTimersByTimeAsync(0);
+        request.onblocked?.();
+        expect(await read).toBeUndefined();
+        expect(events).toEqual([{ kind: "open-failed", operation: "get" }]);
+        expect(vi.getTimerCount()).toBe(0);
+      });
+
+      it("opens again on the next call", async () => {
+        const request = pendingOpen();
+        const { store, events, opens } = stalled(request);
+        const read = store.get(A);
+        await Promise.resolve();
+        request.onblocked?.();
+        expect(await read).toBeUndefined();
+        await store.put(A, response("a"));
+        expect(bodyOf(await store.get(A))).toBe("a");
+        expect(opens()).toBe(2);
+        expect(events).toEqual([{ kind: "open-failed", operation: "get" }]);
+      });
+
+      it("closes a database delivered after the deadline, and reports nothing more for it", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const request = pendingOpen();
+        const { store, events } = stalled(request);
+        const read = store.get(A);
+        await vi.advanceTimersByTimeAsync(OPEN_DEADLINE_MS);
+        expect(await read).toBeUndefined();
+        const close = vi.fn();
+        request.result = { close };
+        request.onsuccess?.();
+        request.onblocked?.();
+        request.error = new DOMException("late", "AbortError");
+        request.onerror?.();
+        expect(close).toHaveBeenCalledOnce();
+        expect(events).toEqual([{ kind: "open-failed", operation: "get" }]);
+      });
     });
   });
 

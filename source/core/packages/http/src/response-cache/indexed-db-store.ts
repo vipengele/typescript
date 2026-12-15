@@ -15,6 +15,11 @@ const RESPONSES = "responses";
 const BY_USE = "use";
 /** Rows of one Partition in URL order, so a URL prefix is one contiguous run. */
 const BY_URL = "url";
+/**
+ * How long an open may take before the call that started it becomes a bypass. An open request that
+ * never settles, or one held `blocked` by another connection, otherwise stalls every call queued on it.
+ */
+export const OPEN_DEADLINE_MS = 3_000;
 
 /** Where an {@link indexedDbResponseStore} keeps its entries and how much it keeps. */
 export type IndexedDbResponseStoreOptions = {
@@ -137,7 +142,9 @@ function evictAndPut(store: IDBObjectStore, factory: IDBFactory, guard: Guard, r
  * is retried once after deleting enough for it not to grow the store, then skipped. Every call runs
  * its own transaction. A `versionchange` from another connection closes this one, and the next call
  * opens it again. A missing `indexedDB` or a failed open is reported once and makes every later call
- * a bypass.
+ * a bypass. An open that is `blocked` or outlasts {@link OPEN_DEADLINE_MS} is reported as
+ * `open-failed` for the calls waiting on it, and the next call opens again; a database such an open
+ * delivers late is closed.
  */
 export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): ResponseStore {
   const { maxBytes } = options;
@@ -151,9 +158,28 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
       return Promise.resolve(undefined);
     }
     return new Promise((resolve) => {
+      let settled = false;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      const settle = (value: Connection | undefined): boolean => {
+        if (settled) {
+          return false;
+        }
+        settled = true;
+        clearTimeout(deadline);
+        resolve(value);
+        return true;
+      };
       const failed = (error: unknown): void => {
-        events.emit({ kind: "open-failed", operation, error });
-        resolve(undefined);
+        if (settle(undefined)) {
+          events.emit({ kind: "open-failed", operation, error });
+        }
+      };
+      /** Fails the open without making it final: the next call opens again. */
+      const abandon = (): void => {
+        if (settle(undefined)) {
+          connection = undefined;
+          events.emit({ kind: "open-failed", operation });
+        }
       };
       let request: IDBOpenDBRequest;
       try {
@@ -162,14 +188,19 @@ export function indexedDbResponseStore(options: IndexedDbResponseStoreOptions): 
         failed(error);
         return;
       }
+      deadline = setTimeout(abandon, OPEN_DEADLINE_MS);
+      request.onblocked = abandon;
       request.onupgradeneeded = () => createSchema(request.result);
       request.onsuccess = () => {
         const database = request.result;
+        if (!settle({ database, factory })) {
+          database.close();
+          return;
+        }
         database.onversionchange = () => {
           database.close();
           connection = undefined;
         };
-        resolve({ database, factory });
       };
       request.onerror = () => failed(request.error);
     });
