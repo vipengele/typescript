@@ -307,13 +307,16 @@ and turns a `304` into the stored response.
 import { memoryResponseStore, responseCacheFilter } from "@vipengele/ts-core-http/response-cache";
 
 const client = HttpClient.builder()
-  .filter(responseCacheFilter({ store: memoryResponseStore(), partition: () => "user-1" }))
+  .filter(responseCacheFilter({ store: memoryResponseStore(), partition: () => session.userId }))
   .build();
 ```
 
 - `partition(ctx)` is required and names whose request it is; `undefined` leaves the store out of the
   call, read and write. The key is Partition, method and URL, never `Authorization` or `Cookie`, and
-  an entry is matched on `Vary`.
+  an entry is matched on `Vary`, and `Authorization` and `Cookie` are never compared even when `Vary`
+  names them. A constant Partition, or one keyed by tenant or device, shares entries across every
+  credential, so the Partition must identify the signed-in user: `session.userId` above is `undefined`
+  when nobody is signed in.
 - `ResponseCacheMode`, an attribute key set through `RequestBuilder.attribute`, is `"revalidate"` (the
   default: every read asks the server, no freshness lifetimes) or `"stale-ok"` (a matching entry
   answers without a request).

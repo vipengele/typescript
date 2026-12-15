@@ -209,7 +209,9 @@ function keep(
  * method is not GET or HEAD, its body is not replayable, or it carries its own `If-None-Match`,
  * `If-Modified-Since`, `If-Match`, `If-Unmodified-Since`, `If-Range` or `Range`, or `Cache-Control: no-store`. Otherwise its entry
  * is the one under its Partition, method and URL, matched only when the request's values for the
- * stored `Vary` names are the ones recorded; `Authorization` and `Cookie` are never compared.
+ * stored `Vary` names are the ones recorded; `Authorization` and `Cookie` are never compared, even
+ * when `Vary` names them. A constant Partition, or one keyed by tenant or device, shares entries
+ * across every credential, so the Partition must identify the signed-in user.
  *
  * Under `"revalidate"` (see {@link ResponseCacheMode}) a matching entry's validators go out as
  * `If-None-Match` and `If-Modified-Since`, and a `304` refreshes the entry and is answered with it.
