@@ -29,7 +29,7 @@ http's public signatures name its types (`ResilienceRegistry`, `Policy`, `Circui
    *Rejected: `export *`, which exports whatever a later release adds to a root, including names
    the umbrella's tests never see.*
 
-5. **The umbrella pins both packages exactly and links them locally (ADR-0009).** Neither package is
-   on npm when this is decided: `@vipengele/ts-core-http` has never been published, so the first
+5. **The umbrella pins both packages exactly and links them locally (ADR-0009).** `@vipengele/ts-core-resilience`
+   has been published since v0.2.1, but `@vipengele/ts-core-http` has no npm release, so the first
    release that includes the umbrella change needs a one-time manual publish of it before a trusted
    publisher can be enrolled.
