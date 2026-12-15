@@ -145,7 +145,7 @@ function keep(
  *
  * A request is left to the rest of the chain untouched when `partition` gives `undefined`, its
  * method is not GET or HEAD, its body is not replayable, or it carries its own `If-None-Match`,
- * `If-Modified-Since`, `If-Match`, `If-Unmodified-Since`, `If-Range` or `Range`. Otherwise its entry
+ * `If-Modified-Since`, `If-Match`, `If-Unmodified-Since`, `If-Range` or `Range`, or `Cache-Control: no-store`. Otherwise its entry
  * is the one under its Partition, method and URL, matched only when the request's values for the
  * stored `Vary` names are the ones recorded; `Authorization` and `Cookie` are never compared.
  *
@@ -172,7 +172,12 @@ export function responseCacheFilter(options: ResponseCacheFilterOptions): Filter
     order: Order.RESPONSE_CACHE,
     async handle(ctx, next) {
       const { request } = ctx;
-      if (!CACHED_METHODS.has(request.method) || !ctx.replayable || CALLER_CONDITIONS.some((name) => request.headers.has(name))) {
+      if (
+        !CACHED_METHODS.has(request.method) ||
+        !ctx.replayable ||
+        CALLER_CONDITIONS.some((name) => request.headers.has(name)) ||
+        forbidsStorage(request.headers)
+      ) {
         return next(ctx);
       }
       const name = partition(ctx);

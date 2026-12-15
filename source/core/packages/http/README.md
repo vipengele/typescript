@@ -324,7 +324,7 @@ const client = HttpClient.builder()
 - A store failure never fails a request. `indexedDbResponseStore` never falls back to memory on its
   own; `fallbackResponseStore(primary, secondary)` composes that.
 - A request with its own `If-None-Match`, `If-Modified-Since`, `If-Match`, `If-Unmodified-Since`,
-  `If-Range` or `Range`, or that is not a replayable GET or HEAD, bypasses the store.
+  `If-Range` or `Range`, or `Cache-Control: no-store`, or that is not a replayable GET or HEAD, bypasses the store.
 - Sign-out is the integrator's job. The filter sits outside `Order.AUTH`, so `"stale-ok"` answers a
   signed-out user's entries from the store (from disk with `indexedDbResponseStore`), and a `401` or
   `403` deletes nothing. `partition` must stop returning that user's Partition, and the app deletes the

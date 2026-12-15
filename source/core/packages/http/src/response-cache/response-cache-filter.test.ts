@@ -327,6 +327,20 @@ describe("responseCacheFilter", () => {
     expect(await store.get(keyOf("alice", URL_A, "POST"))).toBeUndefined();
   });
 
+  it("leaves a request with Cache-Control: no-store to the origin and the store alone", async () => {
+    const { call, staleOk, answer, store, sent } = await primed();
+    const put = vi.spyOn(store, "put");
+    const headers = () => new Headers({ "cache-control": "No-Store" });
+    answer(ok("fresh", { etag: '"v2"' }));
+    expect(await (await staleOk({ headers: headers() })).text()).toBe("fresh");
+    answer(ok("again", { etag: '"v3"' }));
+    await (await call({ headers: headers() })).text();
+    expect(sent.at(-1)?.headers.has("if-none-match")).toBe(false);
+    await settle();
+    expect(put).not.toHaveBeenCalled();
+    expect((await store.get(keyOf("alice")))?.etag).toBe(ETAG);
+  });
+
   it("leaves a request with a one-shot body to the origin and the store alone", async () => {
     const { call, answer, store, lastConditions } = await primed();
     answer(ok("streamed", { etag: '"v2"' }));
