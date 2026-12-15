@@ -149,6 +149,24 @@ describe("responseCacheFilter", () => {
     });
   });
 
+  it("sends the ETag a 304 refreshed on the next revalidation", async () => {
+    const { call, answer, lastConditions } = await primed(ok("cached", { etag: ETAG }));
+    answer(status(304, { etag: '"v1-gzip"' }));
+    await (await call()).text();
+    answer(status(304));
+    await (await call()).text();
+    expect(lastConditions()).toEqual({ ifNoneMatch: '"v1-gzip"', ifModifiedSince: null });
+  });
+
+  it("sends a Last-Modified a 304 added on the next revalidation", async () => {
+    const { call, answer, lastConditions } = await primed(ok("cached", { etag: ETAG }));
+    answer(status(304, { "last-modified": LAST_MODIFIED }));
+    await (await call()).text();
+    answer(status(304));
+    await (await call()).text();
+    expect(lastConditions()).toEqual({ ifNoneMatch: ETAG, ifModifiedSince: LAST_MODIFIED });
+  });
+
   it("answers from the store without a request under stale-ok, with Age counting from the last validation", async () => {
     const { staleOk, sent, time } = await primed(ok("cached"));
     await time.advance(5_900);

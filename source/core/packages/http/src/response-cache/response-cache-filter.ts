@@ -188,16 +188,20 @@ export function responseCacheFilter(options: ResponseCacheFilterOptions): Filter
 /**
  * Sets `stored`'s validators on the request's `headers` and gives the names set, for removal once
  * the rest of the chain settles, so a filter further out that runs the chain again sees the
- * request as the caller built it.
+ * request as the caller built it. A validator a 304 refreshed lives in the stored headers, so those
+ * are read before the fields set when the entry was first stored.
  */
 function addValidators(headers: Headers, stored: StoredResponse): string[] {
   const added: string[] = [];
-  if (stored.etag !== undefined) {
-    headers.set("if-none-match", stored.etag);
+  const current = headersOf(stored);
+  const etag = current.get("etag") ?? stored.etag;
+  if (etag !== undefined) {
+    headers.set("if-none-match", etag);
     added.push("if-none-match");
   }
-  if (stored.lastModified !== undefined) {
-    headers.set("if-modified-since", stored.lastModified);
+  const lastModified = current.get("last-modified") ?? stored.lastModified;
+  if (lastModified !== undefined) {
+    headers.set("if-modified-since", lastModified);
     added.push("if-modified-since");
   }
   return added;
