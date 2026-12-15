@@ -68,6 +68,7 @@
     }
   },
   "devDependencies": {
-    "@vipengele/ts-core-observability": "workspace:*"
+    "@vipengele/ts-core-observability": "workspace:*",
+    "fake-indexeddb": "6.2.9"
   }
 }

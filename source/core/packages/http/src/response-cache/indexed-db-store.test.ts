@@ -1,0 +1,415 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { freshIndexedDb, type IndexedDbScript, quotaError, scriptedIndexedDb, settled, uniqueName } from "./fake-indexed-db.test-support";
+import { indexedDbResponseStore } from "./indexed-db-store";
+import type { ResponseKey, ResponseStore, ResponseStoreEvent, StoredResponse } from "./store";
+
+// Runs against fake-indexeddb under Node and the real `indexedDB` in Chromium; every failure is
+// scripted by wrapping the factory.
+
+const HEADERS: StoredResponse["headers"] = [["etag", '"1"']];
+
+const key = (partition: string, url: string, method = "GET"): ResponseKey => ({ partition, method, url });
+
+const response = (body: string, headers = HEADERS): StoredResponse => ({
+  status: 200,
+  statusText: "OK",
+  headers,
+  body: new TextEncoder().encode(body),
+  etag: '"1"',
+  vary: [["accept", null]],
+  storedAt: 1,
+  validatedAt: 1,
+});
+
+const sizeOf = ({ partition, method, url }: ResponseKey, stored: StoredResponse): number =>
+  stored.body.byteLength + new TextEncoder().encode(partition + method + url).byteLength + JSON.stringify(stored.headers).length;
+
+const bodyOf = (stored: StoredResponse | undefined): string | undefined =>
+  stored === undefined ? undefined : new TextDecoder().decode(stored.body);
+
+const A = key("p", "https://a/a");
+const B = key("p", "https://a/b");
+const C = key("p", "https://a/c");
+/** Three entries of this size each: `A`, `B` and `C` with a ten-byte body. */
+const ENTRY = sizeOf(A, response("0123456789"));
+
+const opened: { factory: IDBFactory; name: string }[] = [];
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  for (const { factory, name } of opened.splice(0)) {
+    await settled(factory.deleteDatabase(name));
+  }
+});
+
+function open(options: { maxBytes?: number; script?: IndexedDbScript; name?: string; factory?: IDBFactory } = {}): {
+  store: ResponseStore;
+  events: ResponseStoreEvent[];
+  factory: IDBFactory;
+  name: string;
+} {
+  const factory = options.factory ?? freshIndexedDb();
+  const name = options.name ?? uniqueName();
+  opened.push({ factory, name });
+  const indexedDB = options.script === undefined ? factory : scriptedIndexedDb(factory, options.script);
+  const store = indexedDbResponseStore({ name, maxBytes: options.maxBytes ?? 1_000_000, indexedDB });
+  const events: ResponseStoreEvent[] = [];
+  store.events.on((event) => events.push(event));
+  return { store, events, factory, name };
+}
+
+describe("indexedDbResponseStore", () => {
+  it("returns what was put, and undefined for another partition or method", async () => {
+    const { store, events } = open();
+    const stored = response("x");
+    await store.put(A, stored);
+    expect(await store.get(A)).toEqual(stored);
+    expect(await store.get(key("q", A.url))).toBeUndefined();
+    expect(await store.get(key("p", A.url, "HEAD"))).toBeUndefined();
+    expect(events).toEqual([]);
+  });
+
+  it("opens globalThis.indexedDB when given no factory", async () => {
+    const factory = freshIndexedDb();
+    vi.stubGlobal("indexedDB", factory);
+    const name = uniqueName();
+    opened.push({ factory, name });
+    const store = indexedDbResponseStore({ name, maxBytes: 1000 });
+    await store.put(A, response("x"));
+    expect(bodyOf(await store.get(A))).toBe("x");
+  });
+
+  it("a put replaces the entry under the same key", async () => {
+    const { store } = open();
+    await store.put(A, response("first"));
+    await store.put(A, response("second"));
+    expect(bodyOf(await store.get(A))).toBe("second");
+  });
+
+  it("evicts the least recently used entry to stay within maxBytes", async () => {
+    const { store } = open({ maxBytes: 2 * ENTRY });
+    await store.put(A, response("0123456789"));
+    await store.put(B, response("0123456789"));
+    await store.get(A);
+    await store.put(C, response("0123456789"));
+    expect(bodyOf(await store.get(A))).toBe("0123456789");
+    expect(await store.get(B)).toBeUndefined();
+    expect(bodyOf(await store.get(C))).toBe("0123456789");
+  });
+
+  it("evicts as many entries as the new one needs", async () => {
+    const { store } = open({ maxBytes: 2 * ENTRY });
+    await store.put(A, response("0123456789"));
+    await store.put(B, response("0123456789"));
+    await store.put(C, response("0123456789".repeat(2)));
+    expect(await store.get(A)).toBeUndefined();
+    expect(await store.get(B)).toBeUndefined();
+    expect(bodyOf(await store.get(C))).toBe("0123456789".repeat(2));
+  });
+
+  it("replacing an entry does not count its old size against the bound", async () => {
+    const { store } = open({ maxBytes: 2 * ENTRY });
+    await store.put(A, response("0123456789"));
+    await store.put(B, response("0123456789"));
+    await store.put(A, response("abcdefghij"));
+    expect(bodyOf(await store.get(A))).toBe("abcdefghij");
+    expect(bodyOf(await store.get(B))).toBe("0123456789");
+  });
+
+  it("never stores an entry larger than maxBytes, and keeps the others", async () => {
+    const { store, events } = open({ maxBytes: ENTRY });
+    await store.put(A, response("0123456789"));
+    await store.put(B, response("0123456789x"));
+    expect(await store.get(B)).toBeUndefined();
+    expect(bodyOf(await store.get(A))).toBe("0123456789");
+    expect(events).toEqual([]);
+  });
+
+  it("two stores writing one database together stay within maxBytes", async () => {
+    const factory = freshIndexedDb();
+    const name = uniqueName();
+    const maxBytes = 3 * ENTRY;
+    const first = open({ factory, name, maxBytes }).store;
+    const second = open({ factory, name, maxBytes }).store;
+    const keys = Array.from({ length: 10 }, (_, index) => key("p", `https://a/${index}`));
+    await Promise.all(keys.map((k, index) => (index % 2 === 0 ? first : second).put(k, response("0123456789"))));
+    const held = (await Promise.all(keys.map((k) => first.get(k)))).filter((stored) => stored !== undefined);
+    expect(held.length * ENTRY).toBeLessThanOrEqual(maxBytes);
+    expect(held).toHaveLength(3);
+  });
+
+  describe("touch", () => {
+    it("updates the validation time and headers of an existing entry", async () => {
+      const { store } = open();
+      await store.put(A, response("x"));
+      await store.touch(A, { validatedAt: 9, headers: [["etag", '"2"']] });
+      expect(await store.get(A)).toMatchObject({ validatedAt: 9, storedAt: 1, headers: [["etag", '"2"']] });
+    });
+
+    it("does nothing when the entry is gone", async () => {
+      const { store, events } = open();
+      await store.touch(A, { validatedAt: 9, headers: [] });
+      expect(await store.get(A)).toBeUndefined();
+      expect(events).toEqual([]);
+    });
+
+    it("deletes an entry its new headers take past maxBytes", async () => {
+      const { store } = open({ maxBytes: ENTRY });
+      await store.put(A, response("0123456789"));
+      await store.touch(A, { validatedAt: 9, headers: [["etag", '"22"']] });
+      expect(await store.get(A)).toBeUndefined();
+    });
+
+    it("evicts another entry to make room for grown headers", async () => {
+      const { store } = open({ maxBytes: 2 * ENTRY });
+      await store.put(A, response("0123456789"));
+      await store.put(B, response("0123456789"));
+      await store.touch(B, { validatedAt: 9, headers: [["etag", '"22"']] });
+      expect(await store.get(A)).toBeUndefined();
+      expect(await store.get(B)).toMatchObject({ validatedAt: 9 });
+    });
+  });
+
+  describe("deletes", () => {
+    it("delete removes one entry", async () => {
+      const { store } = open();
+      await store.put(A, response("a"));
+      await store.put(B, response("b"));
+      await store.delete(A);
+      expect(await store.get(A)).toBeUndefined();
+      expect(bodyOf(await store.get(B))).toBe("b");
+    });
+
+    it("deletePartition removes every method and URL of one partition and nothing of another", async () => {
+      const { store } = open();
+      await store.put(key("o", A.url), response("o"));
+      await store.put(A, response("a"));
+      await store.put(key("p", A.url, "HEAD"), response("h"));
+      await store.put(key("p2", A.url), response("p2"));
+      await store.deletePartition("p");
+      expect(await store.get(A)).toBeUndefined();
+      expect(await store.get(key("p", A.url, "HEAD"))).toBeUndefined();
+      expect(bodyOf(await store.get(key("o", A.url)))).toBe("o");
+      expect(bodyOf(await store.get(key("p2", A.url)))).toBe("p2");
+    });
+
+    it("deleteMatching removes the URLs of one partition under a prefix", async () => {
+      const { store } = open();
+      await store.put(key("p", "https://a/repos"), response("before"));
+      await store.put(key("p", "https://a/users/1"), response("1"));
+      await store.put(key("p", "https://a/users/2", "HEAD"), response("2"));
+      await store.put(key("p", "https://a/zebra"), response("after"));
+      await store.put(key("q", "https://a/users/1"), response("q"));
+      await store.deleteMatching("p", "https://a/users/");
+      expect(await store.get(key("p", "https://a/users/1"))).toBeUndefined();
+      expect(await store.get(key("p", "https://a/users/2", "HEAD"))).toBeUndefined();
+      expect(bodyOf(await store.get(key("p", "https://a/repos")))).toBe("before");
+      expect(bodyOf(await store.get(key("p", "https://a/zebra")))).toBe("after");
+      expect(bodyOf(await store.get(key("q", "https://a/users/1")))).toBe("q");
+    });
+
+    it("deleteMatching on an empty store resolves", async () => {
+      const { store, events } = open();
+      await store.deleteMatching("p", "https://a/");
+      expect(events).toEqual([]);
+    });
+
+    it("clear removes every entry", async () => {
+      const { store } = open();
+      await store.put(A, response("a"));
+      await store.put(key("q", B.url), response("b"));
+      await store.clear();
+      expect(await store.get(A)).toBeUndefined();
+      expect(await store.get(key("q", B.url))).toBeUndefined();
+    });
+  });
+
+  describe("connection", () => {
+    it("reopens after another connection deletes the database", async () => {
+      const { store, factory, name } = open();
+      await store.put(A, response("a"));
+      await settled(factory.deleteDatabase(name));
+      expect(await store.get(A)).toBeUndefined();
+      await store.put(A, response("again"));
+      expect(bodyOf(await store.get(A))).toBe("again");
+    });
+
+    it("reports open-failed once when a newer version holds the database, and bypasses", async () => {
+      const factory = freshIndexedDb();
+      const name = uniqueName();
+      const upgrade = factory.open(name, 2);
+      await settled(upgrade);
+      upgrade.result.close();
+      const { store, events } = open({ factory, name });
+      await store.put(A, response("a"));
+      expect(await store.get(A)).toBeUndefined();
+      await store.clear();
+      expect(events).toEqual([{ kind: "open-failed", operation: "put", error: expect.objectContaining({ name: "VersionError" }) }]);
+    });
+
+    it("an upgrade from another connection closes the store, whose reopen then fails", async () => {
+      const { store, events, factory, name } = open();
+      await store.put(A, response("a"));
+      const upgrade = factory.open(name, 2);
+      await settled(upgrade);
+      upgrade.result.close();
+      expect(await store.get(A)).toBeUndefined();
+      expect(events).toEqual([{ kind: "open-failed", operation: "get", error: expect.objectContaining({ name: "VersionError" }) }]);
+    });
+  });
+
+  describe("failures never reject", () => {
+    it("reports unavailable once when there is no indexedDB, and bypasses every call", async () => {
+      vi.stubGlobal("indexedDB", undefined);
+      const store = indexedDbResponseStore({ name: uniqueName(), maxBytes: 1000 });
+      const events: ResponseStoreEvent[] = [];
+      store.events.on((event) => events.push(event));
+      expect(await store.get(A)).toBeUndefined();
+      await store.put(A, response("a"));
+      await store.touch(A, { validatedAt: 2, headers: [] });
+      await store.delete(A);
+      await store.deletePartition("p");
+      await store.deleteMatching("p", "https://a/");
+      await store.clear();
+      expect(await store.get(A)).toBeUndefined();
+      expect(events).toEqual([{ kind: "unavailable", operation: "get" }]);
+    });
+
+    it("reports open-failed once when open throws", async () => {
+      const denied = new DOMException("denied", "SecurityError");
+      const { store, events } = open({
+        script: {
+          open: () => {
+            throw denied;
+          },
+        },
+      });
+      await store.put(A, response("a"));
+      expect(await store.get(A)).toBeUndefined();
+      expect(events).toEqual([{ kind: "open-failed", operation: "put", error: denied }]);
+    });
+
+    it("reports a transaction the connection refuses as read-failed or write-failed", async () => {
+      let refuse = false;
+      const refused = new DOMException("closing", "InvalidStateError");
+      const { store, events } = open({
+        script: {
+          transaction: (database, names, mode) => {
+            if (refuse) {
+              throw refused;
+            }
+            return database.transaction(names, mode);
+          },
+        },
+      });
+      await store.put(A, response("a"));
+      refuse = true;
+      expect(await store.get(A)).toBeUndefined();
+      await store.delete(A);
+      refuse = false;
+      expect(bodyOf(await store.get(A))).toBe("a");
+      expect(events).toEqual([
+        { kind: "read-failed", operation: "get", error: refused },
+        { kind: "write-failed", operation: "delete", error: refused },
+      ]);
+    });
+
+    it("reports a read that throws as read-failed", async () => {
+      const broken = new Error("broken");
+      const { store, events } = open({
+        script: {
+          get: () => {
+            throw broken;
+          },
+        },
+      });
+      expect(await store.get(A)).toBeUndefined();
+      expect(events).toEqual([{ kind: "read-failed", operation: "get", error: broken }]);
+    });
+
+    it("reports a write the database refuses as write-failed, without retrying it", async () => {
+      let puts = 0;
+      const { store, events } = open({
+        script: {
+          put: (target, value) => {
+            puts += 1;
+            return puts === 2 ? target.add(value) : target.put(value);
+          },
+        },
+      });
+      await store.put(A, response("first"));
+      await store.put(A, response("second"));
+      expect(puts).toBe(2);
+      expect(bodyOf(await store.get(A))).toBe("first");
+      expect(events).toEqual([{ kind: "write-failed", operation: "put", error: expect.objectContaining({ name: "ConstraintError" }) }]);
+    });
+
+    it("retries a write the quota refuses after evicting enough for it not to grow the store", async () => {
+      let refusals = 0;
+      const { store, events } = open({
+        maxBytes: 10 * ENTRY,
+        script: {
+          put: (target, value) => {
+            if (refusals > 0) {
+              refusals -= 1;
+              throw quotaError();
+            }
+            return target.put(value);
+          },
+        },
+      });
+      await store.put(A, response("0123456789"));
+      await store.put(B, response("0123456789"));
+      refusals = 1;
+      await store.put(C, response("0123456789"));
+      expect(await store.get(A)).toBeUndefined();
+      expect(bodyOf(await store.get(B))).toBe("0123456789");
+      expect(bodyOf(await store.get(C))).toBe("0123456789");
+      expect(events).toEqual([]);
+    });
+
+    it("skips a write the quota refuses twice, keeping what was stored", async () => {
+      let refusals = 0;
+      const { store, events } = open({
+        script: {
+          put: (target, value) => {
+            if (refusals > 0) {
+              refusals -= 1;
+              throw quotaError();
+            }
+            return target.put(value);
+          },
+        },
+      });
+      await store.put(A, response("a"));
+      refusals = 2;
+      await store.touch(A, { validatedAt: 5, headers: HEADERS });
+      refusals = 2;
+      await store.put(B, response("b"));
+      expect(await store.get(B)).toBeUndefined();
+      expect(await store.get(A)).toMatchObject({ validatedAt: 1 });
+      expect(events).toEqual([
+        { kind: "quota-exceeded", operation: "touch", error: expect.objectContaining({ name: "QuotaExceededError" }) },
+        { kind: "quota-exceeded", operation: "put", error: expect.objectContaining({ name: "QuotaExceededError" }) },
+      ]);
+    });
+
+    it("reports a retry that fails another way as write-failed", async () => {
+      const failures: unknown[] = [quotaError(), "disk"];
+      const { store, events } = open({
+        script: {
+          put: (target, value) => {
+            const failure = failures.shift();
+            if (failure !== undefined) {
+              throw failure;
+            }
+            return target.put(value);
+          },
+        },
+      });
+      await store.put(A, response("a"));
+      expect(await store.get(A)).toBeUndefined();
+      expect(events).toEqual([{ kind: "write-failed", operation: "put", error: "disk" }]);
+    });
+  });
+});
