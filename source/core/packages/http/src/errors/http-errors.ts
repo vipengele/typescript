@@ -70,13 +70,13 @@ const redactTokenUrl = (url: string | URL): string => redactUrl(typeof url === "
 export type OAuth2TokenRefusedErrorDetails = {
   /** The token endpoint URL; any userinfo and secret query parameters are redacted before it is stored. */
   readonly tokenUrl: string | URL;
-  /** The status the token endpoint answered with, 400 or 401. */
+  /** The status the token endpoint answered with: 400 or 401 from `clientCredentials`, 401 from `sameOriginRefreshTokenSource`. */
   readonly status: number;
   /** The OAuth `error` code from the response body, when it carried one. `error_description` is never kept. */
   readonly error?: string;
 };
 
-/** Raised when the token endpoint refuses a token request with a 400 or 401. */
+/** Raised when the token endpoint refuses a token request: a 400 or 401 for `clientCredentials`, a 401 for `sameOriginRefreshTokenSource`. */
 export class OAuth2TokenRefusedError extends HttpError {
   readonly code = OAUTH2_TOKEN_REFUSED_ERROR_CODE;
 
@@ -109,7 +109,7 @@ export type OAuth2TokenErrorDetails = {
 };
 
 /**
- * Raised when a token cannot be acquired for any reason other than a 400 or 401 refusal.
+ * Raised when a token cannot be acquired for any reason other than the refusal an {@link OAuth2TokenRefusedError} reports.
  *
  * `cause` is kept only for a thrown transport error or an error from a custom token source; a
  * malformed or invalid response carries none, since a parse or header error can quote the value.
