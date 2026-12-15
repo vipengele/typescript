@@ -58,6 +58,18 @@ function withCancellableClone(chunks: Uint8Array[]) {
   return { response, cancelled: () => cancelled };
 }
 
+/** A storable `200` whose body stays open until `finish` is called. */
+function held(text: string, etag: string) {
+  let finish = (): void => {};
+  const body = new ReadableStream<Uint8Array>({
+    start(stream) {
+      stream.enqueue(new TextEncoder().encode(text));
+      finish = () => stream.close();
+    },
+  });
+  return { response: new Response(body, { headers: { etag } }), finish: () => finish() };
+}
+
 type Setup = {
   store?: ResponseStore;
   partition?: (ctx: HttpContext) => string | undefined;
@@ -529,6 +541,85 @@ describe("responseCacheFilter", () => {
     expect(exchanged.url).toBe(URL_A);
     expect(exchanged.headers.get("age")).toBe("0");
     expect(await exchanged.text()).toBe("from-origin");
+  });
+
+  it.each([
+    ["a 200 that cannot be stored", () => ok("refused", { etag: '"v2"', "cache-control": "no-store" })],
+    ["a 404", () => status(404)],
+  ])("does not restore an entry %s deleted while an earlier body was still being read", async (_, later) => {
+    const { call, staleOk, answer, store, sent } = await primed();
+    const first = held("earlier", '"v1b"');
+    answer(first.response);
+    const earlier = await call();
+    answer(later());
+    await (await call()).text();
+    await vi.waitFor(async () => expect(await store.get(keyOf("alice"))).toBeUndefined());
+    first.finish();
+    expect(await earlier.text()).toBe("earlier");
+    await settle();
+    expect(await store.get(keyOf("alice"))).toBeUndefined();
+    answer(ok("fresh"));
+    const before = sent.length;
+    expect(await (await staleOk()).text()).toBe("fresh");
+    expect(sent.length).toBe(before + 1);
+  });
+
+  it("keeps the later of two storable 200s when the earlier body finishes last", async () => {
+    const { call, answer, store } = setup();
+    const first = held("earlier", '"v1"');
+    answer(first.response, ok("later", { etag: '"v2"' }));
+    const earlier = await call();
+    await (await call()).text();
+    await vi.waitFor(async () => expect((await store.get(keyOf("alice")))?.etag).toBe('"v2"'));
+    first.finish();
+    await earlier.text();
+    await settle();
+    const entry = await store.get(keyOf("alice"));
+    expect(new TextDecoder().decode(entry?.body)).toBe("later");
+  });
+
+  it("keeps the later of two storable 200s when the earlier body finishes first", async () => {
+    const { call, answer, store } = setup();
+    const first = held("earlier", '"v1"');
+    const second = held("later", '"v2"');
+    answer(first.response, second.response);
+    const earlier = await call();
+    const later = await call();
+    first.finish();
+    await earlier.text();
+    await settle();
+    expect(await store.get(keyOf("alice"))).toBeUndefined();
+    second.finish();
+    await later.text();
+    const entry = await storedUnder(store, keyOf("alice"));
+    expect(new TextDecoder().decode(entry?.body)).toBe("later");
+  });
+
+  it("forgets every claim on a key once its writes have settled", async () => {
+    const set = vi.spyOn(Map.prototype, "set");
+    try {
+      const { call, answer } = setup();
+      const first = held("earlier", '"v1"');
+      answer(first.response, ok("later", { etag: '"v2"' }), status(404), ok("refused", {}));
+      const earlier = await call();
+      for (let i = 0; i < 3; i++) {
+        await (await call()).text();
+      }
+      first.finish();
+      await earlier.text();
+      await settle();
+      const claims = new Set(
+        set.mock.calls.flatMap(([id, value], i) =>
+          typeof value === "number" && id === JSON.stringify(["alice", "GET", URL_A]) ? [set.mock.contexts[i]] : [],
+        ),
+      );
+      expect(claims.size).toBe(1);
+      for (const map of claims) {
+        expect((map as Map<unknown, unknown>).size).toBe(0);
+      }
+    } finally {
+      set.mockRestore();
+    }
   });
 
   it("serves and answers requests when every store call throws or rejects", async () => {

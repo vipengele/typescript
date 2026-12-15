@@ -88,6 +88,18 @@ function refreshedHeaders(stored: StoredResponse, notModified: Response): Stored
 }
 
 /**
+ * One response's claim on its key's entry, taken when the response decides what the entry becomes.
+ * `current` is false once a later response for the key has taken its own claim; `settle` forgets the
+ * claim once its write has gone to the store, unless a later one has replaced it.
+ */
+type Claim = { readonly current: () => boolean; readonly settle: () => void };
+
+/** Deletes `key`'s entry at once, which supersedes every earlier claim on it. */
+function erase(store: ResponseStore, key: ResponseKey, claim: Claim): void {
+  void quietly(() => store.delete(key)).then(claim.settle);
+}
+
+/**
  * Reads `body` whole, giving `undefined` when it grows past `limit` bytes or `signal` aborts; the
  * reader is cancelled then, so the unread remainder is not pulled through the tee.
  */
@@ -139,7 +151,9 @@ async function readBounded(
  * been read whole within `maxBodyBytes` and the request was not aborted, and only while the Partition is still at
  * `generation`, read before the request went out: a body that finishes after a delete of its
  * Partition, such as one on sign-out, is never written back. Without a `generation` nothing is
- * written. Nothing here is awaited and nothing rejects.
+ * written. A storable or unstorable `200` takes a claim on the key first; a body that finishes after
+ * a later response claimed the key writes nothing, so an older response never lands over a newer one
+ * or over the delete a newer one made. Nothing here is awaited and nothing rejects.
  */
 function keep(
   store: ResponseStore,
@@ -149,6 +163,7 @@ function keep(
   response: Response,
   clock: Clock,
   maxBodyBytes: number,
+  claimKey: () => Claim,
 ): void {
   const { headers } = response;
   const etag = headers.get("etag") ?? undefined;
@@ -157,13 +172,14 @@ function keep(
   if (generation === undefined || response.status !== 200) {
     return;
   }
+  const claim = claimKey();
   if ((etag === undefined && lastModified === undefined) || forbidsStorage(headers) || names === "*") {
-    void quietly(() => store.delete(key));
+    erase(store, key, claim);
     return;
   }
   const length = Number(headers.get("content-length"));
   if (ctx.request.method !== "HEAD" && length > maxBodyBytes) {
-    void quietly(() => store.delete(key));
+    erase(store, key, claim);
     return;
   }
   const vary = snapshotVary(names, ctx.request.headers);
@@ -171,7 +187,8 @@ function keep(
   const copy = response.clone();
   void quietly(async () => {
     const read = await readBounded(copy.body, maxBodyBytes, signal);
-    if (read === undefined) {
+    // Nothing may be awaited between this check and the store call below, or a later claim slips in between.
+    if (read === undefined || !claim.current()) {
       return;
     }
     if ("tooLarge" in read) {
@@ -197,7 +214,7 @@ function keep(
       },
       generation,
     );
-  });
+  }).then(claim.settle);
 }
 
 /**
@@ -220,8 +237,9 @@ function keep(
  * the request URL as `url`.
  *
  * Any other response is returned as it is, a failure never replaced by the entry: a `404` deletes
- * the entry, a storable `200` replaces it in the background, a `200` that cannot be stored (`no-store`, `Vary: *`, no validator) deletes it, and nothing else touches it. A `200`
- * is kept only when its Partition has not been deleted since the request went out (see
+ * the entry, a storable `200` replaces it in the background, a `200` that cannot be stored (`no-store`, `Vary: *`, no validator) deletes it, and nothing else touches it.
+ * Of the responses for one key that reach the filter, the last to arrive decides the entry, even
+ * when an earlier one's body finishes later. A `200` is kept only when its Partition has not been deleted since the request went out (see
  * {@link ResponseStore.generation}). A `200` whose body is over `maxBodyBytes` (5 MiB when omitted)
  * is not stored and deletes the entry: a `Content-Length` above it skips the clone, and a body that
  * grows past it is cancelled mid-read. A store call that fails never fails the request.
@@ -233,6 +251,22 @@ function keep(
  */
 export function responseCacheFilter(options: ResponseCacheFilterOptions): Filter {
   const { store, partition, clock = systemClock, maxBodyBytes = DEFAULT_MAX_BODY_BYTES } = options;
+  // Orders writes within this filter instance only, not across tabs or across filters sharing one store.
+  const latest = new Map<string, number>();
+  let sequence = 0;
+  const claimKey = (key: ResponseKey): Claim => {
+    const id = JSON.stringify([key.partition, key.method, key.url]);
+    const ticket = ++sequence;
+    latest.set(id, ticket);
+    return {
+      current: () => latest.get(id) === ticket,
+      settle: () => {
+        if (latest.get(id) === ticket) {
+          latest.delete(id);
+        }
+      },
+    };
+  };
   return filter({
     name: "response-cache",
     order: Order.RESPONSE_CACHE,
@@ -274,10 +308,10 @@ export function responseCacheFilter(options: ResponseCacheFilterOptions): Filter
         return serve({ ...stored, headers, validatedAt }, ctx, validatedAt);
       }
       if (response.status === 404) {
-        void quietly(() => store.delete(key));
+        erase(store, key, claimKey(key));
         return response;
       }
-      keep(store, key, generation, ctx, response, clock, maxBodyBytes);
+      keep(store, key, generation, ctx, response, clock, maxBodyBytes, () => claimKey(key));
       return response;
     },
   });
