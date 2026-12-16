@@ -55,6 +55,18 @@ describe("parseDuration", () => {
     const error = errorOf(() => parseDuration(input, PATH));
     expect(isResilienceConfigError(error)).toBe(true);
     expect((error as { path?: readonly string[] }).path).toEqual(PATH);
-    expect((error as Error).message).toContain("retry.api.backoff");
+    expect((error as Error).message).toContain("Invalid retry.api.backoff: expected ");
+  });
+
+  test.each([
+    ["a malformed value", "soon", 'Invalid retry.api.backoff: expected a duration such as "500ms", "1.5s", "2m" or "1h", got "soon"'],
+    ["a fractional millisecond", "0.5ms", 'Invalid retry.api.backoff: expected a whole number of milliseconds, got "0.5ms"'],
+    [
+      "a value over the ceiling",
+      `${MAX_TIMEOUT_DURATION_MS + 1}ms`,
+      `Invalid retry.api.backoff: expected at most ${MAX_TIMEOUT_DURATION_MS} milliseconds, got "${MAX_TIMEOUT_DURATION_MS + 1}ms"`,
+    ],
+  ])("words the error for %s", (_label, input, message) => {
+    expect((errorOf(() => parseDuration(input, PATH)) as Error).message).toBe(message);
   });
 });

@@ -194,6 +194,12 @@ describe("parseRegistryConfig errors", () => {
     expect(errorOf(input).path).toEqual(path);
   });
 
+  test("words a duration error as the documented Invalid <path>: <detail> form", () => {
+    expect(errorOf(backoff({ initial: "soon" })).message).toBe(
+      'Invalid retry.api.backoff.initial: expected a duration such as "500ms", "1.5s", "2m" or "1h", got "soon"',
+    );
+  });
+
   test("reports a backoff builder's error at the backoff's path with the builder's error as cause", () => {
     const error = errorOf(backoff({ multiplier: 0.5 }));
 

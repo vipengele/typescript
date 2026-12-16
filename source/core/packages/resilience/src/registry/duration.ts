@@ -35,5 +35,5 @@ function describe(value: unknown): string {
 }
 
 function fail(path: readonly string[], expectation: string): ResilienceConfigError {
-  return new ResilienceConfigError(`Expected ${path.join(".")} to be ${expectation}`, { path });
+  return new ResilienceConfigError(`Invalid ${path.join(".")}: expected ${expectation}`, { path });
 }
