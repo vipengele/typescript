@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { isResilienceConfigError } from "../errors";
 import { MAX_TIMEOUT_DURATION_MS } from "../timeout";
-import { parseDuration } from "./duration";
+import { describe as describeValue, parseDuration } from "./duration";
 
 const PATH = ["retry", "api", "backoff"] as const;
 
@@ -68,5 +68,19 @@ describe("parseDuration", () => {
     ],
   ])("words the error for %s", (_label, input, message) => {
     expect((errorOf(() => parseDuration(input, PATH)) as Error).message).toBe(message);
+  });
+});
+
+describe("describe", () => {
+  test.each([
+    ["a string", "soon", '"soon"'],
+    ["a number", 5, "5"],
+    ["undefined", undefined, "undefined"],
+    ["null", null, "null"],
+    ["an object", {}, "[object Object]"],
+    ["a null-prototype object", Object.create(null), "[object Object]"],
+    ["an array holding a null-prototype object", [Object.create(null)], "[object Array]"],
+  ])("words %s without throwing", (_label, value, expected) => {
+    expect(describeValue(value)).toBe(expected);
   });
 });

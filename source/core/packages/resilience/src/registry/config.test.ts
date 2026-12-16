@@ -200,6 +200,23 @@ describe("parseRegistryConfig errors", () => {
     );
   });
 
+  test.each([
+    ["an integer", { retry: { api: { maxAttempts: Object.create(null) } } }, ["retry", "api", "maxAttempts"]],
+    ["a duration", { timeout: { api: { duration: Object.create(null) } } }, ["timeout", "api", "duration"]],
+    [
+      "a finite number",
+      { retry: { api: { backoff: { type: "exponential", initial: "1s", multiplier: Object.create(null) } } } },
+      ["retry", "api", "backoff", "multiplier"],
+    ],
+    ["an enum", { retry: { api: { backoff: { type: Object.create(null), initial: "1s" } } } }, ["retry", "api", "backoff", "type"]],
+    ["a section that is an array holding one", { retry: { api: [Object.create(null)] } }, ["retry", "api"]],
+  ])("reports a null-prototype value for %s with its path", (_label, input, path) => {
+    const error = errorOf(input);
+
+    expect(error.path).toEqual(path);
+    expect(error.message).toContain(`Invalid ${path.join(".")}: expected `);
+  });
+
   test("reports a backoff builder's error at the backoff's path with the builder's error as cause", () => {
     const error = errorOf(backoff({ multiplier: 0.5 }));
 

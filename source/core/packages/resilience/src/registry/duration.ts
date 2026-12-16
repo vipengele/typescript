@@ -30,8 +30,12 @@ export function parseDuration(value: unknown, path: readonly string[]): number {
   return whole;
 }
 
-function describe(value: unknown): string {
-  return typeof value === "string" ? JSON.stringify(value) : String(value);
+/** Words a rejected value for an error message; unlike `String(value)` it never throws, whatever the value's prototype. */
+export function describe(value: unknown): string {
+  if (typeof value === "string") {
+    return JSON.stringify(value);
+  }
+  return typeof value === "object" && value !== null ? Object.prototype.toString.call(value) : String(value);
 }
 
 function fail(path: readonly string[], expectation: string): ResilienceConfigError {

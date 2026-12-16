@@ -1,6 +1,6 @@
 import { ResilienceConfigError } from "../errors";
 import { type BackoffStrategy, exponentialBackoff, fixedBackoff, withJitter } from "../retry";
-import { parseDuration } from "./duration";
+import { describe, parseDuration } from "./duration";
 import type { PolicyKind, RegistryBuilderLayer } from "./types";
 
 /** A retry backoff as configuration text; `max` and `multiplier` apply to `"exponential"` only. */
@@ -79,14 +79,14 @@ function fail(path: readonly string[], detail: string, cause?: unknown): Resilie
 
 const integer: Parse = (value, path) => {
   if (!Number.isInteger(value)) {
-    throw fail(path, `expected an integer, got ${String(value)}`);
+    throw fail(path, `expected an integer, got ${describe(value)}`);
   }
   return value;
 };
 
 const finiteNumber: Parse = (value, path) => {
   if (!Number.isFinite(value)) {
-    throw fail(path, `expected a finite number, got ${String(value)}`);
+    throw fail(path, `expected a finite number, got ${describe(value)}`);
   }
   return value;
 };
@@ -94,7 +94,7 @@ const finiteNumber: Parse = (value, path) => {
 function oneOf(...allowed: readonly string[]): Parse {
   return (value, path) => {
     if (!allowed.includes(value as string)) {
-      throw fail(path, `expected one of ${allowed.map((option) => `"${option}"`).join(", ")}, got ${String(value)}`);
+      throw fail(path, `expected one of ${allowed.map((option) => `"${option}"`).join(", ")}, got ${describe(value)}`);
     }
     return value;
   };
@@ -106,7 +106,7 @@ const passthrough: Parse = (value) => value;
 function plainObject(value: unknown, path: readonly string[]): Record<string, unknown> {
   const prototype = typeof value === "object" && value !== null ? Object.getPrototypeOf(value) : undefined;
   if (prototype !== Object.prototype && prototype !== null) {
-    throw fail(path, `expected an object, got ${String(value)}`);
+    throw fail(path, `expected an object, got ${describe(value)}`);
   }
   return value as Record<string, unknown>;
 }
