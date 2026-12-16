@@ -5,7 +5,7 @@ OTLP/HTTP JSON, `navigator.sendBeacon` is not used on unload (a `keepalive` fetc
 and the offline IndexedDB queue is deferred.
 
 The HTTP transport's delivery on page unload is recorded in
-`0023-http-json-transport-delivery.md`, which supersedes the "or `navigator.sendBeacon`" below.
+`0040-http-json-transport-delivery.md`, which supersedes the "or `navigator.sendBeacon`" below.
 
 Its offline IndexedDB queue decision is amended by `0024-offline-queue-persists-encoded-bodies.md`.
 

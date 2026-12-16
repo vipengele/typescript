@@ -16,7 +16,8 @@ Resilience primitives. Entry points: `.` (re-exports `./bulkhead`, `./circuit-br
   with `resilience.`, so a plain `Error` carrying such a code passes.
 - A test asserts every exported `*_CODE` constant starts with `resilience.`; a code outside the
   prefix would be missed by `isResilienceError`.
-- `ResilienceConfigError` takes `(message, options?: ErrorOptions)`. `CircuitOpenError`,
+- `ResilienceConfigError` takes `(message, options?: ErrorOptions & { path?: readonly string[] })` and
+  exposes `path` (`undefined` when it names no key). `CircuitOpenError`,
   `RateLimitExceededError` and `BulkheadFullError` take `(message, details, options?)` and expose the
   fields of `details` (`circuit`, `state`, `remainingMs`; `limiter`, `permits`, `retryAfterMs`;
   `bulkhead`, `reason`), named so as not to clash with `Error#name`. `OperationTimeoutError` takes
@@ -34,10 +35,12 @@ Resilience primitives. Entry points: `.` (re-exports `./bulkhead`, `./circuit-br
   its `config.ts` (config and deps types, validation).
 - `src/compose/` holds `compose.ts` (`compose`, standalone: it does not import the registry).
   `src/registry/` holds `registry.ts` (`createRegistry`, the instance store and `pipeline`),
-  `builder.ts` (`RegistryBuilder`, snapshotted when `build` returns), `policy-table.ts` (the one
+  `builder.ts` (`RegistryBuilder`, snapshotted when `build` returns), `config.ts`
+  (`parseRegistryConfig`, the parsed-object `RegistryConfig` to `RegistryBuilderLayer`), `duration.ts`
+  (`parseDuration`, internal), `policy-table.ts` (the one
   factory table typed `satisfies { [K in PolicyKind]: ... }`), `defaults.ts` (`builtInDefaults`),
   `default-registry.ts` (`defaultRegistry`, state only in the `Symbol.for` slot on `globalThis`) and
-  `types.ts`. ADR-0029 records the decisions.
+  `types.ts`. ADR-0041 records the decisions.
 - `src/config-validation.ts` is internal and not exported: the shared `reject(label, name, key,
   constraint, value)` that throws `ResilienceConfigError`, `isIntegerAtLeastOne`, `isDuration` and
   `DURATION_CONSTRAINT`.

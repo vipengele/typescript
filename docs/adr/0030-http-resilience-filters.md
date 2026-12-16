@@ -2,7 +2,7 @@
 
 `@vipengele/ts-core-http` runs a request through an ordered chain of filters
 (`0029-http-client-is-a-fetch-filter-chain.md`), and `@vipengele/ts-core-resilience` holds named
-policies in a registry (`0029-resilience-registry-and-composition.md`). This records how the two
+policies in a registry (`0041-resilience-registry-and-composition.md`). This records how the two
 meet: which filters exist, how they are built from a registry, what counts as a failure, when a
 retry is safe and what happens to a response nobody returns.
 

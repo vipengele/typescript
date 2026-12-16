@@ -383,6 +383,16 @@ The holder of named Resilience Policies, one per kind and name, built from layer
 call's own). It also reports every policy's events and composes a name's policies in a fixed order.
 _Avoid_: container, factory
 
+**Scheduler**:
+The injected way to wait and to set timers, so code that depends on time can be driven by a virtual
+one in a test. The system one is `systemScheduler`.
+_Avoid_: timer, sleeper
+
+**Clock**:
+The injected source of the current time, so code that reads the time can be given a fixed or virtual
+one in a test.
+_Avoid_: now function, time provider
+
 **Http Context**:
 The state one attempt of one request carries through the Filter Chain: the request, the attributes
 filters hand each other, the attempt number and the `fetch` to dispatch through. Each Attempt gets a

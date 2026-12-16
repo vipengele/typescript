@@ -271,12 +271,12 @@ Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `
   `requestTimeoutMs`, retries through `@vipengele/ts-core-resilience/retry`), `classify.ts` (retry or
   reject by status) and `retry-after.ts`.
 - One request is in flight at a time; every wait runs on the injected `Scheduler`. Nothing is `unref`'d and
-  no exit hook is registered, so a process that must not lose events awaits `close()` (ADR-0023).
+  no exit hook is registered, so a process that must not lose events awaits `close()` (ADR-0040).
 - On `pagehide` or a hidden `visibilitychange` (the `lifecycle` option, `{}` watches none and also stops the
   offline `online` replay) it aborts the request in flight and sends the oldest events sharing the oldest
   event's Resource as one `keepalive` `fetch`, cut to `maxBatchEvents` and, by `largestFittingPrefix`, to
   `maxBatchBytes` and the 64 KiB budget. The tail is saved through `offline` or reaches `onDrop` as
-  `"unload-budget"`. No `sendBeacon`, and the budget is not shared with an OTLP queue (ADR-0023).
+  `"unload-budget"`. No `sendBeacon`, and the budget is not shared with an OTLP queue (ADR-0040).
 - Every undeliverable event goes to `onDrop(events, reason)`; with no `onDrop` it warns once per reason.
   `send` never throws, a throwing `onDrop` is swallowed.
 - `@vipengele/ts-core-resilience` is a `workspace:*` dependency of this package.
