@@ -124,6 +124,14 @@ export class OperationTimeoutError extends ResilienceError {
 /** Raised when a resilience policy's configuration is invalid. */
 export class ResilienceConfigError extends ResilienceError {
   readonly code = RESILIENCE_CONFIG_ERROR_CODE;
+
+  /** The key path to the offending configuration value; `undefined` when the error names none. */
+  readonly path: readonly string[] | undefined;
+
+  constructor(message: string, options?: ErrorOptions & { path?: readonly string[] }) {
+    super(message, options);
+    this.path = options?.path;
+  }
 }
 
 /**

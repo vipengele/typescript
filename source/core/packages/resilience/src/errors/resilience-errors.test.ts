@@ -200,6 +200,28 @@ describe("OperationTimeoutError", () => {
   });
 });
 
+describe("ResilienceConfigError", () => {
+  test("carries the key path it was given", () => {
+    const error = new ResilienceConfigError("bad", { path: ["retry", "maxAttempts"] });
+
+    expect(error.path).toEqual(["retry", "maxAttempts"]);
+    expect(isResilienceConfigError(error)).toBe(true);
+  });
+
+  test("leaves path undefined when none is given", () => {
+    expect(new ResilienceConfigError("bad").path).toBeUndefined();
+    expect(new ResilienceConfigError("bad", {}).path).toBeUndefined();
+  });
+
+  test("keeps the cause next to the path", () => {
+    const cause = new Error("root");
+    const error = new ResilienceConfigError("bad", { cause, path: ["timeout"] });
+
+    expect(error.cause).toBe(cause);
+    expect(error.path).toEqual(["timeout"]);
+  });
+});
+
 describe("isResilienceError", () => {
   test.each(cases)("accepts a $name", ({ make }) => {
     expect(isResilienceError(make())).toBe(true);
