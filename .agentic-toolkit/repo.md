@@ -114,7 +114,9 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     (ADR-0029); `registry.kinds(name)` lists the kinds configured or held for a name, and
     `RetryPolicy.execute` takes per-call `shouldRetry`/`retryAfter` (`RetryExecuteOptions`) and
     `CircuitBreakerPolicy.execute` a per-call `isFailure` (`CircuitBreakerExecuteOptions`), which win
-    over the policy's own. `./errors` holds the
+    over the policy's own. `parseRegistryConfig` (`./registry`) validates a parsed YAML/JSON object, a
+    `RegistryConfig`, into a `RegistryBuilderLayer`, reading durations as strings like `"500ms"`, and
+    throws a `ResilienceConfigError` whose `path` names the offending key. `./errors` holds the
     `ResilienceError` family (`CircuitOpenError`, `RateLimitExceededError`, `BulkheadFullError`,
     `OperationTimeoutError`, `ResilienceConfigError`), each with a `resilience.<kind>` `code`, a
     type-guard and, for the first three, detail fields passed as a `details` constructor argument.

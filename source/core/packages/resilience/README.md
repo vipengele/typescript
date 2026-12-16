@@ -470,6 +470,47 @@ creates nothing. Without `kinds` it lists those with a `configure` entry or an e
 `name`, and `[]` when there is none (a `defaults` entry does not count). Explicit `kinds` are validated
 as in `pipeline`, and an empty `name` throws a `ResilienceConfigError`.
 
+### `parseRegistryConfig`
+
+```ts
+import { createRegistry, parseRegistryConfig } from "@vipengele/ts-core-resilience/registry";
+
+const registry = createRegistry((b) => b.fromConfig(parseRegistryConfig(config)));
+```
+
+`parseRegistryConfig(input)` turns an already-parsed object into a `RegistryBuilderLayer` for
+`fromConfig`; the package has no YAML dependency, so the consumer reads the YAML or JSON file itself.
+`input` is a `RegistryConfig`: a `defaults` section keyed by kind, then a section per kind
+(`retry`, `circuitBreaker`, `rateLimiter`, `timeout`, `bulkhead`) keyed by policy name.
+
+```yaml
+defaults:
+  timeout: { duration: 5s }
+circuitBreaker:
+  profile.api:
+    slidingWindow: { type: time, size: 1m }
+    waitDurationInOpen: 30s
+retry:
+  profile.api:
+    maxAttempts: 4
+    backoff: { type: exponential, initial: 200ms, max: 5s, multiplier: 2, jitter: full }
+```
+
+Every field is optional, so a section sets only what it overrides; `backoff` and `slidingWindow` are
+the exception, each replacing the inherited value whole and so given complete. A key the kind does not
+define is rejected, and so is a predicate field such as `shouldRetry` or `isFailure`: set one in code
+through `configure`, layered after the parsed config. Duration fields are strings (`duration`,
+`waitDurationInOpen`, `maxWaitInHalfOpen`, `refreshPeriod`, `maxWait`, `backoff.initial` and
+`backoff.max`, and a time window's `size`).
+
+A duration is `<non-negative decimal><unit>` with a unit of `ms`, `s`, `m` or `h`: case-sensitive, no
+whitespace, a whole number of milliseconds, at most 2,147,483,647 ms.
+
+An invalid key or value throws a `ResilienceConfigError` whose `path` lists the keys down to it, and
+whose message joins them with `.` (`Invalid retry.profile.api.backoff.initial: ...`). A range or
+cross-field rule (a `failureRateThreshold` above 100, say) is left to the policy factories and
+surfaces when the policy is created, as a `ResilienceConfigError` without a `path`.
+
 ### `builtInDefaults`
 
 Deep-frozen, resilience4j's numbers: retry `{ maxAttempts: 3, backoff: fixedBackoff(500) }`; circuit
@@ -509,7 +550,9 @@ the same source two class identities, and the guard compares `code`.
 | `OperationTimeoutError` | `resilience.timeout` | `isOperationTimeoutError` |
 | `ResilienceConfigError` | `resilience.config` | `isResilienceConfigError` |
 
-`isResilienceError` matches any error whose `code` starts with `resilience.`.
+`isResilienceError` matches any error whose `code` starts with `resilience.`. A
+`ResilienceConfigError` carries an optional `path`: the keys down to the invalid configuration value,
+set by `parseRegistryConfig`.
 
 ```ts
 import { isOperationTimeoutError } from "@vipengele/ts-core-resilience/errors";
@@ -540,4 +583,4 @@ permit came free within the <maxWaitMs>ms it may wait` for `"wait-timeout"`.
 `RateLimitExceededError` and `BulkheadFullError` take `(message, details, options?)` with `details`
 `{ circuit, state, remainingMs? }`, `{ limiter, permits, retryAfterMs }` and `{ bulkhead, reason }`
 respectively; `ResilienceConfigError` takes `(message, options?)`, where `options` is the standard
-`ErrorOptions` (`cause`).
+`ErrorOptions` (`cause`) plus an optional `path`.
