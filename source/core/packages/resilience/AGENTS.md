@@ -40,7 +40,7 @@ Resilience primitives. Entry points: `.` (re-exports `./bulkhead`, `./circuit-br
   (`parseDuration`, internal), `policy-table.ts` (the one
   factory table typed `satisfies { [K in PolicyKind]: ... }`), `defaults.ts` (`builtInDefaults`),
   `default-registry.ts` (`defaultRegistry`, state only in the `Symbol.for` slot on `globalThis`) and
-  `types.ts`. ADR-0029 records the decisions.
+  `types.ts`. ADR-0041 records the decisions.
 - `src/config-validation.ts` is internal and not exported: the shared `reject(label, name, key,
   constraint, value)` that throws `ResilienceConfigError`, `isIntegerAtLeastOne`, `isDuration` and
   `DURATION_CONSTRAINT`.

@@ -55,7 +55,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `composePolicies`; `secretKeys` is the frozen preset (ADR-0011). `redactUrl`,
     `redactQueryString` and `redactHeaders` redact secrets in transit — they read a URL or query
     string as text and a header list by name, always replace URL userinfo, and replace a matched
-    header's whole value (ADR-0012).
+    header's whole value (ADR-0037).
   - `packages/observability` — `@vipengele/ts-core-observability`: the logger (`./logger`) and the
     error reporter (`./errors`), two entry points of one package. `./logger`'s `Logging` facade
     configures the default `LoggerProvider` through a layered builder or a spec string
@@ -103,7 +103,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     drained by its `flush`/`close`, ADR-0022; `createHttpTransport` and both OTLP wrappers take an
     opt-in IndexedDB `offline` queue that persists undelivered bodies and replays them, ADR-0024; `createHttpTransport` also drains its queue on page hide as one `keepalive`
     fetch within the 64 KiB budget, through `src/delivery/unload.ts`, with a `lifecycle` option to
-    turn it off and an `"unload-budget"` `DropReason` for what does not fit, ADR-0023) included — implements.
+    turn it off and an `"unload-budget"` `DropReason` for what does not fit, ADR-0040) included — implements.
   - `packages/resilience` — `@vipengele/ts-core-resilience`: resilience policies, each a tree-shakeable
     sub-path (`./retry`, `./timeout`, `./circuit-breaker`, `./rate-limiter` with `createRateLimiter`,
     `./bulkhead` with `createBulkhead`) re-exported from the root. `./compose`'s `compose(...policies)` nests
@@ -111,7 +111,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     and name, from layered config (`builtInDefaults` ← `defaults` ← `configure` ← creating-call
     override), with `events` over every policy it created and `pipeline(name)` composing a name's policies
     in a fixed order; `defaultRegistry` is the realm-shared one behind a `Symbol.for` `globalThis` slot
-    (ADR-0029); `registry.kinds(name)` lists the kinds configured or held for a name, and
+    (ADR-0041); `registry.kinds(name)` lists the kinds configured or held for a name, and
     `RetryPolicy.execute` takes per-call `shouldRetry`/`retryAfter` (`RetryExecuteOptions`) and
     `CircuitBreakerPolicy.execute` a per-call `isFailure` (`CircuitBreakerExecuteOptions`), which win
     over the policy's own. `parseRegistryConfig` (`./registry`) validates a parsed YAML/JSON object, a
@@ -173,6 +173,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
   `package.json` `exports` key; `src/package-exports.test.ts` fails when either is missing.
 - `.github/actions/changed-projects` — the projects a change affects; CI builds only those.
 - `docs/adr/` — architecture decision records. Read before revisiting a decision recorded there.
+- `docs/guides/` — usage guides, one per package that has one.
 - `docs/release-notes/` — one file per release, named after its tag (`vX.Y.Z.md`). The release
   workflow refuses to publish without it.
 
