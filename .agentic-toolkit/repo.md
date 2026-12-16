@@ -173,6 +173,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
   `package.json` `exports` key; `src/package-exports.test.ts` fails when either is missing.
 - `.github/actions/changed-projects` — the projects a change affects; CI builds only those.
 - `docs/adr/` — architecture decision records. Read before revisiting a decision recorded there.
+- `docs/guides/` — usage guides, one per package that has one.
 - `docs/release-notes/` — one file per release, named after its tag (`vX.Y.Z.md`). The release
   workflow refuses to publish without it.
 

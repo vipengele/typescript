@@ -19,6 +19,8 @@ pnpm add @vipengele/ts-core-resilience
 ```
 
 Runs in the browser and in Node 24+. ESM only, side-effect free.
+A walkthrough of choosing policies, configuring a registry, composing and testing is in the
+[usage guide](https://github.com/vipengele/typescript/blob/main/docs/guides/resilience.md).
 
 ## Policies
 
