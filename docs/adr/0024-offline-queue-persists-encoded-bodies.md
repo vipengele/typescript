@@ -6,7 +6,7 @@ stand.
 
 The scope of this decision is the delivery core (`src/delivery/`) and the two transports built on
 it, `createOtlpLogSink` and `createOtlpTransport`. `createHttpTransport` keeps its own queue and wire
-format (`0023-http-json-transport-delivery.md`) and uses the same offline queue through its own seam,
+format (`0040-http-json-transport-delivery.md`) and uses the same offline queue through its own seam,
 decided in "The HTTP transport" below.
 
 ## What persists

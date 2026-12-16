@@ -34,7 +34,7 @@ wiring of its own (ADR-0011).
 ## Only the matched span is replaced
 
 A match is replaced and the text around it is kept: `contact [REDACTED] for access` stays readable
-as a message. This differs from ADR-0012, where a matched header's value is replaced whole. That
+as a message. This differs from ADR-0037, where a matched header's value is replaced whole. That
 rule is scoped to header values, where the name already says the whole value is a secret and a
 kept fragment such as an auth scheme can carry one. A detector fires on a shape found inside text
 of unknown purpose.
@@ -64,7 +64,7 @@ nothing consumes one: the replacement receives the span, not the detector that f
 ## Out of scope
 
 - `redactUrl`, `redactQueryString` and `redactHeaders` ignore `detectors`. They read their input as
-  text by structure, and ADR-0012 replaces a matched header value whole, so a scan would have no
+  text by structure, and ADR-0037 replaces a matched header value whole, so a scan would have no
   span left to find.
 - The logger scans a record's `attributes` and an error's `data` through its policy. A real
   `Error`'s `message` and `stack`, a record's `message`, and a thrown string that is not JSON stay
@@ -76,7 +76,7 @@ nothing consumes one: the replacement receives the span, not the detector that f
   `composePolicies` would have nothing to combine. The logger would need its own setting beside its
   policy.
 - **Replace the whole value when a detector matches.** One email address would erase an entire log
-  message. ADR-0012's whole-value rule holds for header values only.
+  message. ADR-0037's whole-value rule holds for header values only.
 - **Widen `key` to `string | undefined`.** A root string has no key, and `undefined` would say so,
   but it is a breaking change to a public type every function `Replacement` already satisfies.
   `""` at the root keeps the signature as it is.

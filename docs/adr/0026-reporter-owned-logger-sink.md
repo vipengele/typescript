@@ -10,8 +10,7 @@ Log Record maps onto an event.
 The logger and the Reporter are two entry points of one package, and an application that only logs
 should bundle no reporter code. The active-span reader (`readActiveTrace`) is reachable only from the
 logger, while an Error Event needs the same span. The bridge from a Log Record to an Error Event needs
-the `LogRecord` and `Sink` types. The ADR number `0023` is used by two files, `0023-batching-sink-wraps-a-batch-sink-and-exit-drain-is-opt-in.md`
-and `0023-http-json-transport-delivery.md`; renumbering them is a separate change.
+the `LogRecord` and `Sink` types.
 
 ## The surface
 
