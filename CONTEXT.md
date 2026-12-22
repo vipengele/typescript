@@ -178,7 +178,8 @@ _Avoid_: first-party, user code
 The family `detectRuntime` from `@vipengele/ts-core-common/runtime` reports code is executing in:
 `browser`, `worker`, `node`, `deno`, `bun`, `edge` or `unknown`. Wider than the two tested
 Runtimes — Node and Chromium — which are the only ones every suite runs in; the rest are detected
-and branched on, not exercised.
+and branched on, not exercised by the suites. workerd is exercised for `ts-core-auth` alone, by its
+smoke test.
 _Avoid_: platform, environment
 
 **Scope**:
