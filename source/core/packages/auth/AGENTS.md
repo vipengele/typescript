@@ -24,7 +24,9 @@ ADR-0042 records the decisions.
 - `src/google/id-token-verifier.ts` validates the options and orders the checks: shape, `crit` and
   `kid`, algorithm, key, signature, then `iss`, `exp`, `nbf`, `aud`, `email_verified` and `email`.
   The header checks come before the key lookup, so a token they refuse fetches nothing. The time
-  comparisons are written so that a `NaN` clock refuses.
+  comparisons are written so that a `NaN` clock refuses. An email holding a control character, a line
+  break, U+017F or U+212A is refused before any matcher runs, since case folding makes the last two
+  `s` and `k`.
 - Claims are returned as the signed payload: only the claims a check reads are validated at runtime.
 - The default clock is the wall clock, not `systemClock`, which is monotonic and falls behind after a
   suspend.

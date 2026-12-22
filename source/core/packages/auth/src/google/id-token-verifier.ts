@@ -6,6 +6,9 @@ import { decodeToken } from "./token";
 
 const ISSUERS: readonly unknown[] = ["https://accounts.google.com", "accounts.google.com"];
 const LEEWAY_SECONDS = 60;
+// Ignoring case folds U+017F onto `s` and U+212A onto `k`, and a negated class such as `[^@]` matches
+// a line break, so an address holding one of these could pass for a listed one.
+const NEVER_IN_EMAIL = /[\p{Cc}\u2028\u2029\u017F\u212A]/u;
 
 /** The payload of a Google ID token, under the token's own names. */
 export type GoogleIdTokenClaims = {
@@ -111,7 +114,7 @@ export function createGoogleIdTokenVerifier(options: GoogleIdTokenVerifierOption
     if (emailVerified !== true) {
       return "email-unverified";
     }
-    if (typeof email !== "string" || !emailMatchers.some((matches) => matches(email))) {
+    if (typeof email !== "string" || NEVER_IN_EMAIL.test(email) || !emailMatchers.some((matches) => matches(email))) {
       return "email-not-allowed";
     }
     return undefined;

@@ -239,6 +239,8 @@ describe("allowed emails", () => {
     [/.+@ACME\.com/i, "eve@acme.com"],
     [/^eve@acme\.com$/, "eve@acme.com"],
     [/\p{L}+@acme\.com/u, "eve@acme.com"],
+    ["Zoé@acme.com", "ZOÉ@acme.com"],
+    [/zoé@acme\.com/u, "ZOÉ@acme.com"],
   ])("%s accepts %s", async (allowed, email) => {
     expect(await verifyEmail(allowed, email)).toEqual(accepted);
   });
@@ -253,6 +255,11 @@ describe("allowed emails", () => {
     [/eve@acme\.com|bob@acme\.com/, "mallory+bob@acme.com"],
     [/^.+@acme\.com$/m, "eve@acme.com\n@evil.net"],
     [/.+@acme\.com/, ""],
+    ["kim@acme.com", "\u212Aim@acme.com"],
+    [/kim@acme\.com/u, "\u212Aim@acme.com"],
+    [/sam@acme\.com/u, "\u017Fam@acme.com"],
+    [/[^@]+@acme\.com/, "mallory\neve@acme.com"],
+    [/[^@]+@acme\.com/, "x\u2028eve@acme.com"],
   ])("%s refuses %j", async (allowed, email) => {
     expect(await verifyEmail(allowed, email)).toEqual(refused("email-not-allowed"));
   });

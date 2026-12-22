@@ -50,7 +50,9 @@ Create one verifier and reuse it: the key cache belongs to the verifier.
 
 Email matching ignores case and covers the whole address. A string equals it. A regular expression
 has to match all of it, so `/@acme\.com/` matches no address: write `/[^@]+@acme\.com/`. The `g`,
-`y` and `m` flags are dropped.
+`y` and `m` flags are dropped. An address holding a control character, a line break, `ſ` (U+017F) or
+the Kelvin sign (U+212A) is refused whatever the list says: ignoring case turns the last two into `s`
+and `k`. Other non-ASCII letters match as listed.
 
 A missing or empty list, an empty string or an entry of another type throws `AuthConfigError`
 (`code` `auth.config`) when the verifier is created. The message names the option, not its value.
@@ -82,7 +84,7 @@ because of one. The reason is for the application to log and act on, never to sh
 | `not-yet-valid` | is before its `nbf` |
 | `audience` | has an `aud` that is not one of `audiences`; an array is refused |
 | `email-unverified` | has an `email_verified` that is not the boolean `true` |
-| `email-not-allowed` | has no `email`, or one that `allowedEmails` does not match |
+| `email-not-allowed` | has no `email`, one that `allowedEmails` does not match, or one holding a control character, a line break, U+017F or U+212A |
 
 `exp` and `nbf` are read with a fixed 60 seconds of leeway.
 
