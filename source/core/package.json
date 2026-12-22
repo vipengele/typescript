@@ -14,10 +14,12 @@
     "@biomejs/biome": "2.6.10",
     "@vitest/browser-playwright": "5.0.0",
     "@vitest/coverage-v8": "5.0.0",
+    "esbuild": "0.28.2",
     "playwright": "1.65.2",
     "tsup": "9.0.0",
     "turbo": "2.11.14",
     "typescript": "7.0.2",
-    "vitest": "5.0.0"
+    "vitest": "5.0.0",
+    "workerd": "1.20261214.1"
   }
 }

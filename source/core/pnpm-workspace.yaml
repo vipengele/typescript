@@ -34,8 +34,10 @@ blockExoticSubdeps: true
 overrides:
   chokidar: 4.0.1
 
-# esbuild (pulled in transitively by tsup) ships a postinstall script that
-# downloads its platform binary. pnpm refuses to run any dependency's
-# lifecycle script unless it is explicitly allow-listed here.
+# esbuild (used by tsup and by ts-core-auth's workerd smoke test) and workerd
+# (run by that test) each ship a postinstall script that sets up their platform
+# binary. pnpm refuses to run any dependency's lifecycle script unless it is
+# explicitly allow-listed here.
 allowBuilds:
   esbuild: true
+  workerd: true
