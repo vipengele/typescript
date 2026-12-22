@@ -67,7 +67,9 @@ function emailMatcher(allowed: string | RegExp): (email: string) => boolean {
     return (email) => email.toLowerCase() === expected;
   }
   // `g` and `y` would carry `lastIndex` from one call to the next, and `m` would let `$` match
-  // before a line break inside the address.
+  // before a line break inside the address. `allowed` is an expression the application author wrote,
+  // never untrusted input.
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
   const whole = new RegExp(`^(?:${allowed.source})$`, `${allowed.flags.replace(/[gimy]/g, "")}i`);
   return (email) => whole.test(email);
 }
