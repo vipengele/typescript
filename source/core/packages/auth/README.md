@@ -94,6 +94,6 @@ The keys come from `https://www.googleapis.com/oauth2/v3/certs`.
   a `max-age`. Keys past that are never used.
 - A token naming a key that is not in the cache fetches again, at most once every 60 seconds.
 - A fetch times out after 10 seconds. A failed one is `keys-unavailable`, and no new fetch starts for
-  10 seconds.
+  10 seconds, unless a fetch that started after it has already succeeded.
 - Calls that arrive while there is no usable key each fetch: workerd does not let one request await
   I/O another started.

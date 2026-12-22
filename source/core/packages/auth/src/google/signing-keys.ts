@@ -107,7 +107,10 @@ export function createSigningKeys(fetch: typeof globalThis.fetch, clock: Clock):
       const thisFetch = ++fetchesStarted;
       const fetched = await fetchKeys(fetch);
       if (fetched === undefined) {
-        failedAt = clock();
+        // A failure older than the cached set's fetch pauses nothing: a later fetch has succeeded.
+        if (thisFetch > cachedFetch) {
+          failedAt = clock();
+        }
         return "keys-unavailable";
       }
       // Ordered by number, not by time: after the clock is set back, a newer set has an earlier time.

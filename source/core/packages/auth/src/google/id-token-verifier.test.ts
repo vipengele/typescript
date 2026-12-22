@@ -386,6 +386,26 @@ describe("the key cache", () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
+  test("does not pause fetching when an earlier fetch fails after a later one succeeds", async () => {
+    const { verifier, fetch } = setup();
+    const token = await sign();
+    let failSlow!: (error: Error) => void;
+    const slow = new Promise<Response>((_resolve, reject) => {
+      failSlow = reject;
+    });
+    fetch.mockReturnValueOnce(slow);
+
+    const pending = verifier.verify(token);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(await verifier.verify(token)).toEqual(accepted);
+    failSlow(new TypeError("offline"));
+    expect(await pending).toEqual(refused("keys-unavailable"));
+
+    fetch.mockImplementation(async () => keysResponse([await publicJwk(otherKey, "k2")]));
+    expect(await verifier.verify(await sign({}, { kid: "k2" }, otherKey.privateKey))).toEqual(accepted);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
   test("lets concurrent calls without keys each fetch", async () => {
     const { verifier, fetch } = setup();
     const token = await sign();
