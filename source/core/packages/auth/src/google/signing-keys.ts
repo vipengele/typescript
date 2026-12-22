@@ -76,12 +76,15 @@ async function fetchKeys(fetch: typeof globalThis.fetch): Promise<KeySet | undef
  *
  * Only fetched keys are shared between calls, never a fetch in flight: workerd does not let one
  * request await I/O another started, so concurrent calls without a usable key each fetch.
+ * Those fetches can settle in any order, and the set from the one that started last is kept.
  */
 export function createSigningKeys(fetch: typeof globalThis.fetch, clock: Clock): SigningKeys {
   let cached: KeySet = { keys: new Map(), lifetimeMs: 0 };
   let fetchedAt = Number.NEGATIVE_INFINITY;
   let failedAt = Number.NEGATIVE_INFINITY;
   let refetchedAt = Number.NEGATIVE_INFINITY;
+  let fetchesStarted = 0;
+  let cachedFetch = 0;
 
   return {
     async find(kid) {
@@ -101,14 +104,19 @@ export function createSigningKeys(fetch: typeof globalThis.fetch, clock: Clock):
         refetchedAt = now;
       }
 
+      const thisFetch = ++fetchesStarted;
       const fetched = await fetchKeys(fetch);
       if (fetched === undefined) {
         failedAt = clock();
         return "keys-unavailable";
       }
-      cached = fetched;
-      // The time the request started, so a slow response never lengthens the lifetime.
-      fetchedAt = now;
+      // Ordered by number, not by time: after the clock is set back, a newer set has an earlier time.
+      if (thisFetch > cachedFetch) {
+        cachedFetch = thisFetch;
+        cached = fetched;
+        // The time the request started, so a slow response never lengthens the lifetime.
+        fetchedAt = now;
+      }
       return fetched.keys.get(kid) ?? "unknown-key";
     },
   };

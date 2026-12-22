@@ -348,6 +348,44 @@ describe("the key cache", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  test("keeps a set fetched after the clock is set back", async () => {
+    let now = NOW_MS;
+    const { verifier, fetch } = setup({ clock: () => now });
+    const token = await sign();
+    await verifier.verify(token);
+
+    now -= 1000;
+    await verifier.verify(token);
+    expect(await verifier.verify(token)).toEqual(accepted);
+
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  test("keeps the set of the fetch that started last when an earlier one settles after it", async () => {
+    const { verifier, fetch } = setup();
+    const token = await sign();
+    const rotated = await sign({}, { kid: "k2" }, otherKey.privateKey);
+    const oldKeys = [await publicJwk(googleKey, "k1")];
+    const newKeys = [...oldKeys, await publicJwk(otherKey, "k2")];
+    let settleSlow!: (response: Response) => void;
+    const slow = new Promise<Response>((resolve) => {
+      settleSlow = resolve;
+    });
+    fetch.mockReturnValueOnce(slow);
+
+    const pending = verifier.verify(token);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(await verifier.verify(token)).toEqual(accepted);
+    fetch.mockImplementation(async () => keysResponse(newKeys));
+    expect(await verifier.verify(rotated)).toEqual(accepted);
+
+    settleSlow(keysResponse(oldKeys));
+    expect(await pending).toEqual(accepted);
+
+    expect(await verifier.verify(rotated)).toEqual(accepted);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
   test("lets concurrent calls without keys each fetch", async () => {
     const { verifier, fetch } = setup();
     const token = await sign();

@@ -29,9 +29,10 @@ ADR-0042 records the decisions.
 - The default clock is the wall clock, not `systemClock`, which is monotonic and falls behind after a
   suspend.
 - `src/google/signing-keys.ts` fetches and caches the keys. It caches fetched keys, never a fetch in
-  flight (workerd does not let one request await I/O another started), and never uses keys past their
-  lifetime. The request sends no `redirect`, `credentials`, `cache` or `mode`, some of whose values
-  workerd rejects. Its timeout is `setTimeout` with an `AbortController`, so fake timers drive it.
+  flight (workerd does not let one request await I/O another started), keeps the set of the
+  fetch that started last whatever order they settle in, and never uses keys past their lifetime.
+  The request sends no `redirect`, `credentials`, `cache` or `mode`, some of whose values workerd
+  rejects. Its timeout is `setTimeout` with an `AbortController`, so fake timers drive it.
 - `tsup.config.ts` has one entry per export and `package-exports.test.ts` fails when an `exports` key
   and a tsup entry disagree.
 
