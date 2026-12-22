@@ -433,3 +433,15 @@ One number, shared by every tab of a Coordination Scope, that rises each time a 
 replaces the last. A request sent with an older generation than the current one failed on a token
 that has since been replaced.
 _Avoid_: token version, epoch
+
+**ID Token Verifier**:
+What decides whether an identity token presented to an application is one it accepts: issued by the
+provider, meant for this application, unexpired and naming an allowed email. It authenticates an
+incoming caller; a Token Source acquires a token for outgoing calls.
+_Avoid_: authorizer (it grants no permissions), authenticator, token validator
+
+**Refusal**:
+An ID Token Verifier's answer that it does not accept a token, with the reason. It is for the
+application to act on and log, never to show the caller. Keys that cannot be fetched are a reason of
+their own, distinct from anything wrong with the token.
+_Avoid_: error, rejection (that is a promise failing)
