@@ -1,0 +1,54 @@
+{
+  "name": "@vipengele/ts-core-auth",
+  "version": "0.2.1",
+  "description": "Verification of the identity tokens callers present to an application — Google ID tokens in every runtime with Web Crypto.",
+  "keywords": [
+    "vipengele",
+    "typescript",
+    "authentication",
+    "id-token",
+    "google",
+    "openid-connect",
+    "jwt"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vipengele/typescript.git",
+    "directory": "source/core/packages/auth"
+  },
+  "homepage": "https://github.com/vipengele/typescript/tree/main/source/core/packages/auth#readme",
+  "bugs": "https://github.com/vipengele/typescript/issues",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./google": {
+      "types": "./dist/google/index.d.ts",
+      "default": "./dist/google/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup && tsc -p tsconfig.build.json",
+    "type-check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@vipengele/ts-core-common": "workspace:*"
+  }
+}
