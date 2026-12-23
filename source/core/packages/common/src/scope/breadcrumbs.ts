@@ -1,33 +1,7 @@
-import type { Attributes } from "../attributes/attribute-value";
-import { normalizeAttributes } from "../attributes/normalize-attributes";
-import type { Level } from "../levels/level";
-import { isLevel } from "../levels/severity";
-import { systemClock } from "../time/clock";
+import { type Breadcrumb, type BreadcrumbInput, recordBreadcrumb } from "../execution-context/breadcrumbs";
 import { BREADCRUMBS, type Scope } from "./root";
 
-/** One step of a Unit of Work's trail, as recorded: normalized and deep-frozen. */
-export interface Breadcrumb {
-  /** When the step happened, as epoch milliseconds. */
-  readonly time: number;
-  readonly message: string;
-  readonly category?: string;
-  readonly level?: Level;
-  readonly data?: Attributes;
-}
-
-/** What {@link Scope.addBreadcrumb} accepts. */
-export interface BreadcrumbInput {
-  readonly message: string;
-  readonly category?: string;
-  readonly level?: Level;
-  /** Normalized with the default attribute limits when the breadcrumb is recorded. */
-  readonly data?: Readonly<Record<string, unknown>>;
-  /** Epoch milliseconds; `systemClock` is read when it is absent or not a finite number. */
-  readonly time?: number;
-}
-
-/** The most breadcrumbs one buffer holds; recording one more evicts the oldest. */
-const CAPACITY = 100;
+export type { Breadcrumb, BreadcrumbInput } from "../execution-context/breadcrumbs";
 
 type BreadcrumbNode = { readonly [BREADCRUMBS]?: unknown };
 
@@ -35,40 +9,6 @@ type BreadcrumbNode = { readonly [BREADCRUMBS]?: unknown };
 function bufferOf(scope: Scope): Breadcrumb[] | undefined {
   const buffer = (scope as BreadcrumbNode)[BREADCRUMBS];
   return Array.isArray(buffer) ? (buffer as Breadcrumb[]) : undefined;
-}
-
-/** Freezes `value` and every object and array reachable from it; normalized data holds no cycles to guard against. */
-function deepFreeze<T>(value: T): T {
-  if (typeof value === "object" && value !== null) {
-    Object.freeze(value);
-    for (const nested of Object.values(value)) {
-      deepFreeze(nested);
-    }
-  }
-  return value;
-}
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/**
- * Builds the stored form of `input`, or `undefined` when it has no string `message`. A `category`
- * that is not a string, a `level` that is not a `Level` and a `data` that is not a plain record are
- * each left out, never `undefined`-valued.
- */
-function toBreadcrumb(input: BreadcrumbInput): Breadcrumb | undefined {
-  if (!isRecord(input) || typeof input.message !== "string") {
-    return undefined;
-  }
-  const { message, category, level, data, time } = input;
-  return deepFreeze({
-    time: typeof time === "number" && Number.isFinite(time) ? time : systemClock(),
-    message,
-    ...(typeof category === "string" ? { category } : {}),
-    ...(isLevel(level) ? { level } : {}),
-    ...(isRecord(data) ? { data: normalizeAttributes(data) } : {}),
-  });
 }
 
 /**
@@ -81,19 +21,11 @@ function toBreadcrumb(input: BreadcrumbInput): Breadcrumb | undefined {
 export function addBreadcrumb(scope: Scope, input: BreadcrumbInput): void {
   try {
     const buffer = bufferOf(scope);
-    if (buffer === undefined) {
-      return;
-    }
-    const breadcrumb = toBreadcrumb(input);
-    if (breadcrumb === undefined) {
-      return;
-    }
-    buffer.push(breadcrumb);
-    while (buffer.length > CAPACITY) {
-      buffer.shift();
+    if (buffer !== undefined) {
+      recordBreadcrumb(buffer, input);
     }
   } catch {
-    // A field or slot that throws on read drops the entry; the buffer is only ever appended to whole.
+    // A slot that throws on read drops the entry.
   }
 }
 

@@ -9,6 +9,7 @@ export default defineConfig({
     "src/attributes/index.ts",
     "src/serialization/index.ts",
     "src/scope/index.ts",
+    "src/execution-context/index.ts",
     "src/runtime/index.ts",
     "src/locale/index.ts",
     "src/testing/index.ts",
