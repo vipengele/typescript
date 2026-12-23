@@ -1,7 +1,7 @@
 import { type Clock, type Scheduler, systemClock, systemScheduler } from "@vipengele/ts-core-common";
 import { BulkheadFullError, type BulkheadFullErrorDetails } from "../errors";
 import { createEmitter, type Emitter } from "../listenable";
-import type { ExecuteOptions, ExecutionContext, Listenable, Policy } from "../types";
+import type { AttemptContext, ExecuteOptions, Listenable, Policy } from "../types";
 import { type BulkheadConfig, type BulkheadDeps, validateBulkheadConfig } from "./config";
 
 export type { BulkheadConfig, BulkheadDeps } from "./config";
@@ -141,7 +141,7 @@ function release(bulkhead: Bulkhead): void {
  * in the order they were made. The permit is held until `op` settles, however it settles; an
  * abort of the caller's signal reaches `op` but does not release the permit early.
  */
-async function run<T>(bulkhead: Bulkhead, op: (ctx: ExecutionContext) => Promise<T> | T, signal: AbortSignal): Promise<T> {
+async function run<T>(bulkhead: Bulkhead, op: (ctx: AttemptContext) => Promise<T> | T, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   const waiting = admit(bulkhead, signal);
   if (waiting !== undefined) {
@@ -185,7 +185,7 @@ export function createBulkhead(name: string, config: BulkheadConfig, deps: Bulkh
     get available() {
       return bulkhead.maxConcurrent - bulkhead.running;
     },
-    execute<T>(op: (ctx: ExecutionContext) => Promise<T> | T, options?: ExecuteOptions): Promise<T> {
+    execute<T>(op: (ctx: AttemptContext) => Promise<T> | T, options?: ExecuteOptions): Promise<T> {
       return run(bulkhead, op, options?.signal ?? new AbortController().signal);
     },
   };

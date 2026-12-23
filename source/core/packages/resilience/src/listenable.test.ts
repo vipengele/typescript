@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, test, vi } from "vitest";
 import { createEmitter } from "./listenable";
-import type { ExecutionContext, Outcome, Policy } from "./types";
+import type { AttemptContext, Outcome, Policy } from "./types";
 
 describe("createEmitter", () => {
   test("delivers an event to every listener in registration order", () => {
@@ -82,7 +82,7 @@ describe("shared types", () => {
     } else {
       expectTypeOf(outcome.error).toBeUnknown();
     }
-    expectTypeOf<ExecutionContext["attempt"]>().toBeNumber();
+    expectTypeOf<AttemptContext["attempt"]>().toBeNumber();
     expectTypeOf<Policy["execute"]>().toBeFunction();
   });
 });

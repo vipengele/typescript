@@ -1,7 +1,7 @@
 import { type Clock, type Scheduler, systemClock, systemScheduler } from "@vipengele/ts-core-common";
 import { OperationTimeoutError, ResilienceConfigError } from "../errors";
 import { createEmitter, type Emitter } from "../listenable";
-import type { ExecuteOptions, ExecutionContext, Listenable, Policy } from "../types";
+import type { AttemptContext, ExecuteOptions, Listenable, Policy } from "../types";
 
 /**
  * The largest delay `setTimeout` honours. A larger one overflows and fires almost at once, so a
@@ -80,7 +80,7 @@ function expire(settings: TimeoutSettings, timer: AbortController): OperationTim
  */
 async function runAttempt<T>(
   settings: TimeoutSettings,
-  op: (ctx: ExecutionContext) => Promise<T> | T,
+  op: (ctx: AttemptContext) => Promise<T> | T,
   callerSignal: AbortSignal | undefined,
 ): Promise<T> {
   callerSignal?.throwIfAborted();
@@ -120,7 +120,7 @@ export function createTimeout(name: string, config: TimeoutConfig, deps: Timeout
   return {
     name,
     events: settings.emitter.listenable,
-    execute<T>(op: (ctx: ExecutionContext) => Promise<T> | T, options?: ExecuteOptions): Promise<T> {
+    execute<T>(op: (ctx: AttemptContext) => Promise<T> | T, options?: ExecuteOptions): Promise<T> {
       return runAttempt(settings, op, options?.signal);
     },
   };

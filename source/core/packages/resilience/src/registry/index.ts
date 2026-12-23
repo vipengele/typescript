@@ -1,4 +1,4 @@
-export type { ExecuteOptions, ExecutionContext, Listenable, Outcome, Policy, Unsubscribe } from "../types";
+export type { AttemptContext, ExecuteOptions, Listenable, Outcome, Policy, Unsubscribe } from "../types";
 export type { RegistryBuilder } from "./builder";
 export { parseRegistryConfig, type RegistryConfig } from "./config";
 export { defaultRegistry } from "./default-registry";

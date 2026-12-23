@@ -4,7 +4,7 @@ import { type CircuitBreakerEvent, createCircuitBreaker } from "../circuit-break
 import { isOperationTimeoutError, isResilienceConfigError } from "../errors";
 import { createRetry, fixedBackoff } from "../retry";
 import { createTimeout } from "../timeout";
-import type { ExecutionContext, Outcome } from "../types";
+import type { AttemptContext, Outcome } from "../types";
 import { compose } from "./index";
 
 const START = 1_000;
@@ -141,7 +141,7 @@ describe("compose", () => {
     let seen: AbortSignal | undefined;
 
     const result = policy.execute(
-      ({ signal }: ExecutionContext) =>
+      ({ signal }: AttemptContext) =>
         new Promise<string>((_, reject) => {
           seen = signal;
           signal.addEventListener("abort", () => reject(signal.reason));

@@ -1,7 +1,7 @@
 import { type Clock, systemClock } from "@vipengele/ts-core-common";
 import { CircuitOpenError, isBulkheadFullError, isCircuitOpenError, isRateLimitExceededError } from "../errors";
 import { createEmitter, type Emitter } from "../listenable";
-import type { ExecuteOptions, ExecutionContext, Listenable, Outcome, Policy } from "../types";
+import type { AttemptContext, ExecuteOptions, Listenable, Outcome, Policy } from "../types";
 import { type CircuitBreakerConfig, type CircuitBreakerDeps, validateCircuitBreakerConfig } from "./config";
 import { createSlidingWindow, type SlidingWindow, type SlidingWindowSnapshot } from "./sliding-window";
 
@@ -82,7 +82,7 @@ export interface CircuitBreakerExecuteOptions extends ExecuteOptions {
 export interface CircuitBreakerPolicy extends Policy {
   readonly events: Listenable<CircuitBreakerEvent>;
   /** Runs `op` under the circuit. `options.isFailure`, when given, replaces the configured one for this call. */
-  execute<T>(op: (ctx: ExecutionContext) => Promise<T> | T, options?: CircuitBreakerExecuteOptions): Promise<T>;
+  execute<T>(op: (ctx: AttemptContext) => Promise<T> | T, options?: CircuitBreakerExecuteOptions): Promise<T>;
   /**
    * The circuit's state as of now. Reading it never transitions and never emits: an open circuit
    * whose wait has elapsed reads `"half-open"`, and a half-open one past `maxWaitInHalfOpenMs`
@@ -286,7 +286,7 @@ function complete(breaker: Breaker, generation: number, outcome: Outcome<unknown
 }
 
 /** A synchronous throw from `op` is caught like a rejection, so it is an `ok: false` outcome. */
-async function attemptOnce<T>(op: (ctx: ExecutionContext) => Promise<T> | T, ctx: ExecutionContext): Promise<Outcome<T>> {
+async function attemptOnce<T>(op: (ctx: AttemptContext) => Promise<T> | T, ctx: AttemptContext): Promise<Outcome<T>> {
   try {
     return { ok: true, value: await op(ctx) };
   } catch (error) {
@@ -308,7 +308,7 @@ function settle<T>(outcome: Outcome<T>): T {
  */
 async function run<T>(
   breaker: Breaker,
-  op: (ctx: ExecutionContext) => Promise<T> | T,
+  op: (ctx: AttemptContext) => Promise<T> | T,
   signal: AbortSignal,
   isFailure: IsFailure,
 ): Promise<T> {
@@ -404,7 +404,7 @@ export function createCircuitBreaker(name: string, config: CircuitBreakerConfig,
         transition(breaker, "forced-open", "forced-open", breaker.clock());
       }
     },
-    execute<T>(op: (ctx: ExecutionContext) => Promise<T> | T, options?: CircuitBreakerExecuteOptions): Promise<T> {
+    execute<T>(op: (ctx: AttemptContext) => Promise<T> | T, options?: CircuitBreakerExecuteOptions): Promise<T> {
       return run(breaker, op, options?.signal ?? new AbortController().signal, options?.isFailure?.bind(options) ?? breaker.isFailure);
     },
   };

@@ -1,7 +1,7 @@
 import { ResilienceConfigError } from "../errors";
-import type { ExecuteOptions, ExecutionContext, Policy } from "../types";
+import type { AttemptContext, ExecuteOptions, Policy } from "../types";
 
-type Operation<T> = (ctx: ExecutionContext) => Promise<T> | T;
+type Operation<T> = (ctx: AttemptContext) => Promise<T> | T;
 
 /**
  * Runs `op` through `policies[index]` and every policy inside it. The layer's own `ctx.signal`

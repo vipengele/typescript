@@ -134,6 +134,7 @@ export {
   valueDetectors,
 } from "@vipengele/ts-core-redaction";
 export {
+  type AttemptContext,
   type BackoffStrategy,
   BULKHEAD_FULL_ERROR_CODE,
   type BulkheadConfig,
@@ -167,7 +168,6 @@ export {
   createTimeout,
   defaultRegistry,
   type ExecuteOptions,
-  type ExecutionContext,
   type ExponentialBackoffOptions,
   exponentialBackoff,
   fixedBackoff,
