@@ -31,7 +31,7 @@ export interface Upstream {
   readonly upstreamService?: string | undefined;
 }
 
-/** One execution — a request, a job, a start-up — passed explicitly to whatever logs, reports or calls out. */
+/** One execution — a request, a job, a start-up — passed explicitly as an argument. */
 export interface ExecutionContext {
   /** The Execution ID: 32 lowercase hexadecimal characters. */
   readonly id: string;

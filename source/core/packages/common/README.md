@@ -146,8 +146,8 @@ try {
 ## `./execution-context`
 
 An `ExecutionContext` stands for one execution — a request, a job, a start-up — and is passed as an
-argument to whatever logs, reports or calls out. Nothing reads it from ambient state, so it cannot be
-lost at an `await` or picked up from another request.
+argument. Nothing reads it from ambient state, so it cannot be lost at an `await` or picked up from
+another request. The logger and the error reporter read the ambient Scope and do not take it.
 
 ```ts
 import { contextKey, ExecutionContext, userPrincipal } from "@vipengele/ts-core-common/execution-context";

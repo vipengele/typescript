@@ -46,7 +46,7 @@ export function resetRootContext(): void {
   registry[ROOT] = createRootContext();
 }
 
-/** One execution, passed explicitly to whatever logs, reports or calls out. */
+/** One execution, passed explicitly as an argument. */
 export type ExecutionContext = Context;
 
 /** The realm's Root Context, from which every other context is derived. */
