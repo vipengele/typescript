@@ -98,7 +98,7 @@ _Avoid_: line, log line (a record is not text until a Formatter makes it so)
 **Trace Correlation**:
 Tying a Log Record to the OpenTelemetry span that was active when it was written, so a backend can
 join the record to its trace. A record with no active span carries no correlation.
-_Avoid_: tracing (vipengele records no spans), context (see Scope's own _Avoid_)
+_Avoid_: tracing (that is opening spans), context (see Scope's own _Avoid_)
 
 **Sink**:
 Where Log Records go: the console, a stream, a buffer, an exporter. A logger configuration may
@@ -183,25 +183,47 @@ smoke test.
 _Avoid_: platform, environment
 
 **Scope**:
-The ambient context a Log Record and an Error Event are both enriched from, carried along an async
-call chain. Scopes form a tree: the root holds the environment and never changes except through
-`Scope.setResource`; every other scope holds its own attributes and sees its ancestors', the
-innermost value winning, except that no scope may `set` a key the root already holds. A scope
-created to begin a Unit of Work is a child of the root, not of whatever scope was current; every
-other scope is a child of the current one.
-Either kind may carry a tag, a short label for the step it represents.
-`Scope.setUser`, `Scope.setTag` and `Scope.setContext` write attributes to the current scope.
-_Avoid_: context as a name for the Scope tree (OpenTelemetry's word for its own propagation
-object), MDC-style ambient data, request context (the browser has no request). `setContext` is the
-one sanctioned use: the verb that writes a namespaced group of attributes, `name.field` keys.
+The attributes a Log Record and an Error Event are enriched from, held by an Execution Context and
+passed with it, never read from ambient state. Scopes form a tree: the root holds the environment
+and never changes except through `Scope.setResource`; every other scope holds its own attributes
+and sees its ancestors', the innermost value winning, except that no scope may set a key the root
+already holds.
+_Avoid_: request context, MDC-style ambient data
+
+**Execution Context**:
+The Scope that stands for one execution — a request, a job, a start-up — and is passed explicitly to
+everything that logs, reports or calls out. Written `ExecutionContext`. It has an Execution ID and
+a chain of the IDs above it, and it is required wherever something is logged or reported.
+_Avoid_: request context, context (alone), Cloudflare's `ExecutionContext` (the `waitUntil` handle)
+
+**Execution ID**:
+The identifier of one Execution Context. It is the one value that crosses services, so the callee's
+chain continues the caller's.
+_Avoid_: correlation id (that is the header's name, not the value), Request ID
+
+**Request ID**:
+The identifier of one inbound HTTP request at one server, returned to the caller on the response.
+_Avoid_: Execution ID, correlation id
+
+**Security Context**:
+Who an execution runs as: a principal established by the code that authenticated it, written on
+every Log Record of that execution and never changed afterwards.
+_Avoid_: user (a principal may be a system), session
+
+**Operation**:
+One method and path an OpenAPI document declares. An HTTP server exposes its Operations and its
+health endpoints and nothing else; anything else is not found.
+_Avoid_: route, endpoint
+
+**Schema Validator**:
+What decides whether a value satisfies a schema of an OpenAPI document. An HTTP server enforces the
+shape of requests and responses through one.
 
 **Carrier**:
 What actually threads a value across an async call chain on one runtime: `AsyncLocalStorage` on
 Node, a native `AsyncContext.Variable`, or a synchronous stack as the universal fallback, tried in
-that fixed order (ADR-0004). An application may install its own ahead of the detected one
-(`useCarrier`). Scope is carried by one; the value it carries is the Scope tree, not the carrier
-itself.
-_Avoid_: context (see Scope's own _Avoid_ — the same OpenTelemetry collision applies here)
+that fixed order (ADR-0004).
+_Avoid_: context (OpenTelemetry's word for its own propagation object)
 
 **Resource**:
 The root Scope seen from outside the process: which service, release, environment and runtime is
