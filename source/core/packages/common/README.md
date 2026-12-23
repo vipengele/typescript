@@ -143,6 +143,79 @@ try {
 }
 ```
 
+## `./execution-context`
+
+An `ExecutionContext` stands for one execution — a request, a job, a start-up — and is passed as an
+argument. Nothing reads it from ambient state, so it cannot be lost at an `await` or picked up from
+another request. The logger and the error reporter read the ambient Scope and do not take it.
+
+```ts
+import { contextKey, ExecutionContext, userPrincipal } from "@vipengele/ts-core-common/execution-context";
+
+const region = contextKey<string>("region");
+const orderId = contextKey<string>("order_id");
+
+// Once, at start-up: write what is process-wide onto the root, then fix it.
+ExecutionContext.start((root) => root.set(region, "eu-west"));
+
+async function handle(headers: Headers) {
+  const context = ExecutionContext.root().continueFrom(
+    {
+      correlationId: headers.get("x-correlation-id") ?? undefined,
+      upstreamId: headers.get("x-upstream-id") ?? undefined,
+      upstreamService: headers.get("x-upstream-service") ?? undefined,
+    },
+    "GET /orders",
+  );
+  context.authenticate(userPrincipal("u-42"));
+  context.set(orderId, "o-9");
+
+  const query = context.child("load order");
+  query.correlationId === context.correlationId; // true
+  query.get(region); // "eu-west", from the root
+}
+```
+
+- `ExecutionContext.root()` — the realm's one Root Context, shared by every copy of the package and
+  created on first use. Its `entryPoint` is `"root"` and it has no correlation ID.
+- `ExecutionContext.start(initialise?)` — calls `initialise` with the root, then freezes the root's
+  properties. Afterwards `root.set` and a second `start` throw a `RootContextStartedError`; derived
+  contexts and the root's trail are unaffected. `initialise` is synchronous. If it throws, the root
+  stays writable.
+- `context.child(entryPoint, { serviceName? })` — continues the Unit of Work: the same correlation ID,
+  breadcrumb trail and span. A child of the root has no correlation ID.
+- `context.newUnitOfWork(entryPoint, { serviceName? })` — begins a Unit of Work with a new correlation
+  ID and no span.
+- `context.continueFrom({ correlationId?, upstreamId?, upstreamService? }, entryPoint, { serviceName? })`
+  — begins a Unit of Work that continues a caller's operation. Each received value is used only when
+  valid and is otherwise ignored. The upstream ID joins `chain` and is held under `upstreamIdKey`, the
+  upstream service under `upstreamServiceKey`. They are labels a caller claims, never grounds for access.
+- `id`, `correlationId`, `chain` (Execution IDs, root first), `entryPoint` (non-empty, else an
+  `InvalidEntryPointError`) and `serviceName`, which descendants inherit and which leaves the Resource
+  as it is; an invalid name is ignored.
+- `set(key, value)` and `get(key)` — typed properties. `get` reads the nearest holder among the context
+  and its ancestors at call time.
+- `authenticate(principal)` and `security` — who the execution runs as, given by `userPrincipal(id)` or
+  `systemPrincipal(service)` and inherited by every descendant. It throws a `SecurityContextError` on
+  the root, on a context that has its own, beneath a user, and for a user above a context that has
+  authenticated, and an `InvalidPrincipalError` for an invalid ID; beneath a system principal another
+  may be established.
+- `withSpan(span)` and `span` — the same execution holding an OpenTelemetry span; both views share
+  their properties, Security Context and trail.
+- `addBreadcrumb(input)` — records a `Breadcrumb` into the Unit of Work's trail of the newest 100. In a
+  browser page or web worker every context shares one trail; elsewhere each Unit of Work has its own.
+- `contextKey<T>(name)` — a key identified by its name alone. An empty name, a Resource key,
+  `request_id`, `upstream_id`, `upstream_service`, `correlation_id`, `downstream_request_id` and any name
+  whose first dot segment is `execution_context` or `security_context` throw an `InvalidContextKeyError`.
+  The framework's own keys are `requestIdKey`, `upstreamIdKey` and `upstreamServiceKey`.
+- `isExecutionContext`, `isValidCorrelationId` (1 to 128 of `A-Z a-z 0-9 . _ -`) and
+  `isValidServiceName` (1 to 64 of the same).
+- `contextProperties(context, options?)` — the properties of the context and its ancestors, merged and
+  normalized. `contextBreadcrumbs(context)` — a copy of its trail, oldest first. Both are
+  framework-internal, not for application use.
+
+Each error has a guard to check it with, such as `isRootContextStartedError`, never `instanceof`.
+
 ## `./locale`
 
 `Locale` is a BCP 47 language tag and the calendar and clock conventions it carries. It is the
@@ -726,3 +799,12 @@ a sleep that is also due. Each hop costs real time, about 1ms in Node and about 
 nested timers are clamped, so an `advance` that fires N sleeps takes roughly N times that. It replaces
 `vi.useFakeTimers()` rather than composing with it: under fake timers that hop never fires and
 `advance` never settles.
+
+`resetRootContext()` replaces the realm's Root Context with a fresh one that has not started, so a
+test can call `ExecutionContext.start` again. Contexts derived earlier keep the root they came from.
+
+```ts
+import { resetRootContext } from "@vipengele/ts-core-common/testing";
+
+beforeEach(resetRootContext);
+```

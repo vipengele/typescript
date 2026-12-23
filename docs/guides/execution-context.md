@@ -1,0 +1,221 @@
+# Using the execution context
+
+An `ExecutionContext` stands for one execution — a request, a job, a start-up — and is passed as an
+argument to the code that runs it. Nothing reads it from ambient state, so it is not lost at an
+`await` and not picked up from another request.
+
+It is exported by `@vipengele/ts-core-common/execution-context` and by the umbrella `@vipengele/ts`.
+The logger and the error reporter of `@vipengele/ts-core-observability` take their attributes from the
+ambient `Scope`, and the HTTP client sends no context headers: an application reads and writes what an
+`ExecutionContext` carries itself.
+
+## The root
+
+Each realm (a process, a page, a Worker isolate) has one Root Context, shared by every copy of the
+package loaded into it. Every other context is derived from it.
+
+```ts
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+
+const root = ExecutionContext.root();
+
+root.entryPoint; // "root"
+root.correlationId; // undefined
+root.chain; // [root.id]
+```
+
+The root is created on first use, never at import, because a Worker forbids random values at module
+scope. An ID is 32 lowercase hexadecimal characters.
+
+## Start
+
+`ExecutionContext.start` is where an application writes what is true of the whole process. It runs the
+initialiser with the root, then freezes the root's properties.
+
+```ts
+import { contextKey, ExecutionContext, isRootContextStartedError } from "@vipengele/ts-core-common/execution-context";
+
+const region = contextKey<string>("region");
+
+const root = ExecutionContext.start((context) => context.set(region, "eu-west"));
+
+try {
+  root.set(region, "us-east");
+} catch (error) {
+  isRootContextStartedError(error); // true
+}
+```
+
+`start` runs once per realm: a second call throws a `RootContextStartedError`, as does `set` on the
+root afterwards. The initialiser is synchronous, so a `set` it makes after an `await` finds the root
+frozen. If it throws, the root stays writable. Derived contexts and the root's breadcrumb trail are
+unaffected by the freeze. A process that never calls `start` has a usable, writable root.
+
+A test that calls `start` more than once resets the root between calls with `resetRootContext` from
+`@vipengele/ts-core-common/testing`. Contexts derived before the reset keep the root they came from.
+
+## Child
+
+`child` continues the Unit of Work: the same correlation ID, breadcrumb trail and held span, with an
+ID of its own.
+
+```ts
+import { contextKey, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+
+const orderId = contextKey<string>("order_id");
+
+const request = ExecutionContext.root().newUnitOfWork("GET /orders");
+const query = request.child("load order");
+
+query.entryPoint; // "load order"
+query.correlationId === request.correlationId; // true
+query.chain.length; // 3: the root, the request, the query
+```
+
+The entry point is a non-empty string naming what the execution is; anything else throws an
+`InvalidEntryPointError`. A child of the root has no correlation ID, since the root has none.
+
+`child`, `newUnitOfWork` and `continueFrom` each take `{ serviceName }`, for a process that runs
+several daemons or commands. Descendants inherit it. A name that `isValidServiceName` refuses (1 to 64
+of `A-Z a-z 0-9 . _ -`) is ignored, and the Resource is unaffected.
+
+## Unit of Work
+
+`newUnitOfWork` begins a request, job or message: a new correlation ID and no span. It descends from
+the context it is called on, so it inherits its chain, properties and Security Context.
+
+```ts
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+
+const worker = ExecutionContext.root().child("worker", { serviceName: "billing" });
+
+const first = worker.newUnitOfWork("invoice");
+const second = worker.newUnitOfWork("invoice");
+
+first.correlationId === second.correlationId; // false
+first.serviceName; // "billing"
+```
+
+## Continue from a caller
+
+`continueFrom` begins a Unit of Work that carries on the operation of the service that called.
+
+```ts
+import { ExecutionContext, upstreamIdKey, upstreamServiceKey } from "@vipengele/ts-core-common/execution-context";
+
+function fromRequest(headers: Headers): ExecutionContext {
+  return ExecutionContext.root().continueFrom(
+    {
+      correlationId: headers.get("x-correlation-id") ?? undefined,
+      upstreamId: headers.get("x-upstream-id") ?? undefined,
+      upstreamService: headers.get("x-upstream-service") ?? undefined,
+    },
+    "GET /orders",
+  );
+}
+
+const context = fromRequest(
+  new Headers({ "x-correlation-id": "op-7f3a", "x-upstream-id": "caller-1", "x-upstream-service": "gateway" }),
+);
+
+context.correlationId; // "op-7f3a"
+context.chain.length; // 3: the root, the upstream ID, this context
+context.get(upstreamIdKey); // "caller-1"
+context.get(upstreamServiceKey); // "gateway"
+```
+
+Each received value is used only when valid and is otherwise ignored, never thrown for. A correlation
+ID and an upstream ID are 1 to 128 of `A-Z a-z 0-9 . _ -` (`isValidCorrelationId`), an upstream service
+is a valid service name, and a missing or invalid correlation ID is replaced by a new one. These are
+labels a caller claims, never grounds for access.
+
+The headers for an outgoing call are the context's own values:
+
+```ts
+import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+
+function outgoingHeaders(context: ExecutionContext): Headers {
+  const headers = new Headers({ "x-upstream-id": context.id });
+  if (context.correlationId !== undefined) {
+    headers.set("x-correlation-id", context.correlationId);
+  }
+  if (context.serviceName !== undefined) {
+    headers.set("x-upstream-service", context.serviceName);
+  }
+  return headers;
+}
+```
+
+## Properties
+
+A property is named by a `ContextKey<T>`, which gives `set` and `get` their type. `get` returns the
+value of the context itself or of its nearest ancestor holding the key, read at call time.
+
+```ts
+import { contextKey, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+
+const tenant = contextKey<string>("tenant");
+
+const request = ExecutionContext.root().newUnitOfWork("GET /orders");
+const query = request.child("load order");
+
+request.set(tenant, "acme");
+query.get(tenant); // "acme"
+
+query.set(tenant, "globex");
+query.get(tenant); // "globex"
+request.get(tenant); // "acme"
+```
+
+A key's name is its whole identity: two keys with one name are one property. Values are stored as
+given. `contextKey` throws an `InvalidContextKeyError` for an empty name, a Resource key, a name the
+framework writes itself (`request_id`, `upstream_id`, `upstream_service`, `correlation_id`,
+`downstream_request_id`) and a name whose first dot segment is `execution_context` or
+`security_context`. The framework's own keys are `requestIdKey`, `upstreamIdKey` and
+`upstreamServiceKey`.
+
+## Security context
+
+`authenticate` records who the execution runs as. Call it where the identity has just been verified:
+it takes the principal as given and verifies nothing.
+
+```ts
+import { ExecutionContext, systemPrincipal, userPrincipal } from "@vipengele/ts-core-common/execution-context";
+
+const consumer = ExecutionContext.root().child("consumer");
+consumer.authenticate(systemPrincipal("billing"));
+
+const message = consumer.newUnitOfWork("invoice.requested");
+message.security?.principal_kind; // "system", inherited
+
+message.authenticate(userPrincipal("u-42"));
+message.security?.principal_id; // "u-42"
+consumer.security?.principal_id; // "billing"
+```
+
+`security` is a frozen `SecurityContext`: its own `id`, `principal_kind`, `principal_id` and the
+`executionContextId` of the context `authenticate` was called on. Descendants inherit it.
+
+`authenticate` throws a `SecurityContextError` on the root, on a context that has its own Security
+Context, beneath a user principal, and for a user principal on a context with a descendant that has
+authenticated. Only a system principal can have another established beneath it, so a system principal
+is accepted above an authenticated descendant. An invalid ID throws an `InvalidPrincipalError`: a user ID is 1 to 256 bytes of UTF-8 with no
+control character, and a system ID is a valid service name.
+
+## Spans and breadcrumbs
+
+`withSpan(span)` returns the same execution holding a span; any OpenTelemetry `Span` satisfies
+`SpanLike`. Both views share their properties, Security Context and breadcrumb trail, so a `set` on
+either is seen by both.
+
+`addBreadcrumb` records into the trail of the context's Unit of Work, which keeps the newest 100. In a
+browser page or web worker every context shares one trail; elsewhere `newUnitOfWork` and
+`continueFrom` begin a new one. The error reporter's trail is the ambient `Scope`'s, filled by
+`Scope.addBreadcrumb`.
+
+## Recognising a context
+
+`isExecutionContext` is true for a context created by any copy of the package, and false for
+Cloudflare's `ExecutionContext`, the `waitUntil` handle. Each error has a guard
+(`isRootContextStartedError`, `isInvalidContextKeyError`, `isInvalidEntryPointError`,
+`isInvalidPrincipalError`, `isSecurityContextError`) that matches on its `code`.

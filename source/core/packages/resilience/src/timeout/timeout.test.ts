@@ -1,7 +1,7 @@
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
 import { describe, expect, test, vi } from "vitest";
 import { isOperationTimeoutError, isResilienceConfigError, OperationTimeoutError } from "../errors";
-import type { ExecutionContext } from "../types";
+import type { AttemptContext } from "../types";
 import { createTimeout, MAX_TIMEOUT_DURATION_MS, type TimeoutEvent } from "./index";
 
 const START = 1_000;
@@ -78,7 +78,7 @@ describe("createTimeout", () => {
 
   test("runs the op as attempt 1", async () => {
     const { policy } = setup();
-    const op = vi.fn((ctx: ExecutionContext) => ctx.attempt);
+    const op = vi.fn((ctx: AttemptContext) => ctx.attempt);
 
     await expect(policy.execute(op)).resolves.toBe(1);
     expect(op).toHaveBeenCalledOnce();

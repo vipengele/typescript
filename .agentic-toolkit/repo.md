@@ -49,7 +49,15 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     (`"trace"` through `"fatal"`) and `Threshold` (`Level | "off"`) are exported from the package
     root, not a sub-path, since every package that logs or reports needs them; so are `Clock` and
     `Scheduler` (with `systemScheduler`). `./testing`'s `createManualTime` is a virtual clock and
-    scheduler on one timeline.
+    scheduler on one timeline. `./execution-context` is `ExecutionContext`, the value standing for one
+    execution and passed as an argument (ADR-0043, ADR-0045): `ExecutionContext.root()` is the realm's
+    one Root Context, behind a `Symbol.for` `globalThis` slot, and `ExecutionContext.start(initialise)`
+    freezes its properties once; `child` continues a Unit of Work, `newUnitOfWork` and `continueFrom`
+    begin one with a correlation ID. A context has typed properties (`contextKey`, `set`, `get`), a
+    Security Context (`authenticate` with `userPrincipal`/`systemPrincipal`), a held span (`withSpan`)
+    and a breadcrumb trail; its errors carry a `code` and a guard, and `./testing`'s
+    `resetRootContext` replaces the root. The logger and the reporter read the ambient Scope, not an
+    `ExecutionContext`, and `contextProperties`/`contextBreadcrumbs` are framework-internal.
   - `packages/redaction` — `@vipengele/ts-core-redaction`: the reusable redaction library. A `RedactionPolicy` matches keys by exact string, regex or
     `{ segments }` (word-segment match), carves exceptions out with `except`, and composes through
     `composePolicies`; `secretKeys` is the frozen preset (ADR-0011). `redactUrl`,
@@ -170,7 +178,8 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
   `LocalDateTime`, `Instant`, `ZoneId` and `ZonedDateTime` (with their errors, guards,
   `ZoneResolutionError` and `DateSegment`, `DateSegmentType`, `DateTimeSegment`, `DateTimeSegmentType`, `TimeSegment`, `TimeSegmentType`, `DateTimeTryParseResult`,
   `Disambiguation`, `IsoDayOfWeek`, `ZonedDateTimeOptions`) from its `./types/date-time` sub-path, the types `Breadcrumb` and
-  `BreadcrumbInput` from its `./scope` sub-path, and `redact`,
+  `BreadcrumbInput` from its `./scope` sub-path, every public name of its `./execution-context`
+  sub-path (all but the framework-internal `contextProperties` and `contextBreadcrumbs`), and `redact`,
   `secretKeys`, `composePolicies`, `redactUrl`, `redactQueryString`, `redactHeaders`, `maskKeepLast` and `pseudonymize`, the value
   detectors `valueDetectors`, `jwt`, `bearerToken`, `creditCard`, `email`, `awsAccessKey`,
   `githubToken` and `stripeKey` (with `RedactionPolicy`, `KeyMatcher`, `Detector`, `RedactOptions`,
@@ -182,7 +191,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
   `package.json` `exports` key; `src/package-exports.test.ts` fails when either is missing.
 - `.github/actions/changed-projects` — the projects a change affects; CI builds only those.
 - `docs/adr/` — architecture decision records. Read before revisiting a decision recorded there.
-- `docs/guides/` — usage guides, one per package that has one.
+- `docs/guides/` — usage guides, per package or per subject.
 - `docs/release-notes/` — one file per release, named after its tag (`vX.Y.Z.md`). The release
   workflow refuses to publish without it.
 

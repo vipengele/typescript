@@ -1,7 +1,7 @@
 import { type Clock, type Scheduler, systemClock, systemScheduler } from "@vipengele/ts-core-common";
 import { RateLimitExceededError } from "../errors";
 import { createEmitter, type Emitter } from "../listenable";
-import type { ExecuteOptions, ExecutionContext, Listenable, Policy } from "../types";
+import type { AttemptContext, ExecuteOptions, Listenable, Policy } from "../types";
 import { type RateLimiterConfig, type RateLimiterDeps, validateRateLimiterConfig } from "./config";
 
 export type { RateLimiterConfig, RateLimiterDeps } from "./config";
@@ -139,7 +139,7 @@ async function wait(limiter: Limiter, permits: number, waitMs: number, signal: A
  * before the first `await`, so calls made in one synchronous burst take or reserve permits in
  * the order they were made.
  */
-async function run<T>(limiter: Limiter, op: (ctx: ExecutionContext) => Promise<T> | T, signal: AbortSignal): Promise<T> {
+async function run<T>(limiter: Limiter, op: (ctx: AttemptContext) => Promise<T> | T, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   const waitMs = admit(limiter, 1);
   if (waitMs > 0) {
@@ -185,7 +185,7 @@ export function createRateLimiter(name: string, config: RateLimiterConfig, deps:
       }
       return tryTake(limiter, permits);
     },
-    execute<T>(op: (ctx: ExecutionContext) => Promise<T> | T, options?: ExecuteOptions): Promise<T> {
+    execute<T>(op: (ctx: AttemptContext) => Promise<T> | T, options?: ExecuteOptions): Promise<T> {
       return run(limiter, op, options?.signal ?? new AbortController().signal);
     },
   };

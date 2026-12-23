@@ -1,5 +1,5 @@
 /** Passed to every operation a `Policy` runs. */
-export interface ExecutionContext {
+export interface AttemptContext {
   /** 1-based number of the current attempt. */
   readonly attempt: number;
   /** Aborted when the caller's signal aborts or the policy gives up on the attempt. */
@@ -12,7 +12,7 @@ export interface ExecuteOptions {
 
 export interface Policy {
   readonly name: string;
-  execute<T>(op: (ctx: ExecutionContext) => Promise<T> | T, options?: ExecuteOptions): Promise<T>;
+  execute<T>(op: (ctx: AttemptContext) => Promise<T> | T, options?: ExecuteOptions): Promise<T>;
 }
 
 export type Outcome<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown };

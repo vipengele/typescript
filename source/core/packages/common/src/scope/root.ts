@@ -189,7 +189,7 @@ export function createScopeTree(resource: Resource): ScopeTree {
 }
 
 /** The keys a root holds, and the only ones {@link setResource} reads from its argument. */
-const RESOURCE_KEYS = [
+export const RESOURCE_KEYS = [
   "service.name",
   "service.version",
   "service.dist",

@@ -1,4 +1,5 @@
 // biome-ignore-all lint/security/noSecrets: the redaction fixtures are URL and header strings, flagged only for their entropy
+import * as executionContext from "@vipengele/ts-core-common/execution-context";
 import {
   DateTimeParseError as CoreDateTimeParseError,
   Instant as CoreInstant,
@@ -24,11 +25,13 @@ import type {
   AttributeValue,
   Breadcrumb,
   BreadcrumbInput,
+  ContextKey,
   DateSegment,
   DateSegmentType,
   DateTimeSegment,
   DateTimeSegmentType,
   DateTimeTryParseResult,
+  DeriveOptions,
   Detector,
   Disambiguation,
   HourCycle,
@@ -37,10 +40,14 @@ import type {
   MaskOptions,
   NameStyle,
   NormalizeAttributesOptions,
+  Principal,
   PseudonymizeOptions,
   RedactStringOptions,
+  SecurityContext,
+  SpanLike,
   TimeSegment,
   TimeSegmentType,
+  Upstream,
   ZonedDateTimeOptions,
 } from "./index";
 import * as umbrella from "./index";
@@ -48,13 +55,16 @@ import {
   awsAccessKey,
   bearerToken,
   composePolicies,
+  contextKey,
   creditCard,
   DateTimeParseError,
   email,
+  ExecutionContext,
   githubToken,
   Instant,
   InvalidDateTimeError,
   isDateTimeParseError,
+  isExecutionContext,
   isInvalidDateTimeError,
   isUnknownZoneError,
   isZoneResolutionError,
@@ -74,6 +84,8 @@ import {
   Scope,
   secretKeys,
   stripeKey,
+  upstreamIdKey,
+  userPrincipal,
   UnknownZoneError,
   VipengeleError,
   valueDetectors,
@@ -302,6 +314,40 @@ test("normalizeAttributes resolves from @vipengele/ts-core-common and produces a
 
   expect(result).toEqual({ at: "1970-01-01T00:00:00.000Z", name: "value" });
   expect(at).toBe("1970-01-01T00:00:00.000Z");
+});
+
+test("every public value on @vipengele/ts-core-common/execution-context is re-exported unchanged", () => {
+  const internal = new Set(["contextBreadcrumbs", "contextProperties"]);
+
+  for (const [name, value] of Object.entries(executionContext)) {
+    if (internal.has(name)) {
+      expect(umbrella, name).not.toHaveProperty(name);
+    } else {
+      expect(umbrella, name).toHaveProperty(name, value);
+    }
+  }
+});
+
+test("ExecutionContext resolves as a value and a type, continuing a caller under a principal with a typed property", () => {
+  const region: ContextKey<string> = contextKey<string>("region");
+  const upstream: Upstream = { correlationId: "op-1", upstreamId: "caller-1" };
+  const options: DeriveOptions = { serviceName: "billing" };
+  const principal: Principal = userPrincipal("u-42");
+  const span: SpanLike = { spanContext: () => ({ traceId: "t", spanId: "s", traceFlags: 1 }) };
+
+  const context: ExecutionContext = ExecutionContext.root().continueFrom(upstream, "GET /orders", options);
+  context.authenticate(principal);
+  context.set(region, "eu-west");
+  const child = context.withSpan(span).child("load order");
+  const security: SecurityContext | undefined = child.security;
+
+  expect(isExecutionContext(child)).toBe(true);
+  expect(child.correlationId).toBe("op-1");
+  expect(child.serviceName).toBe("billing");
+  expect(child.get(region)).toBe("eu-west");
+  expect(child.get(upstreamIdKey)).toBe("caller-1");
+  expect(child.span).toBe(span);
+  expect(security?.principal_id).toBe("u-42");
 });
 
 test("every value on the @vipengele/ts-core-http root is re-exported unchanged", () => {

@@ -9,7 +9,7 @@ import {
   ResilienceConfigError,
 } from "../errors";
 import type { RetryExecuteOptions as RootRetryExecuteOptions } from "../index";
-import type { ExecuteOptions, ExecutionContext, Outcome, Policy } from "../types";
+import type { AttemptContext, ExecuteOptions, Outcome, Policy } from "../types";
 import {
   createRetry,
   exponentialBackoff,
@@ -55,7 +55,7 @@ function delaysOf(events: RetryEvent[]): number[] {
 }
 
 /** An op that throws `failures` errors in turn and then returns `value`. */
-function failingTimes<T>(failures: unknown[], value: T): (ctx: ExecutionContext) => Promise<T> {
+function failingTimes<T>(failures: unknown[], value: T): (ctx: AttemptContext) => Promise<T> {
   return async ({ attempt }) => {
     if (attempt <= failures.length) {
       throw failures[attempt - 1];
@@ -80,7 +80,7 @@ describe("createRetry", () => {
 
   test("a first-attempt success resolves without sleeping or emitting", async () => {
     const { time, policy, events } = setup();
-    const op = vi.fn((ctx: ExecutionContext) => Promise.resolve(`attempt ${ctx.attempt}`));
+    const op = vi.fn((ctx: AttemptContext) => Promise.resolve(`attempt ${ctx.attempt}`));
 
     await expect(policy.execute(op)).resolves.toBe("attempt 1");
     expect(op).toHaveBeenCalledOnce();
@@ -112,7 +112,7 @@ describe("createRetry", () => {
 
   test("a synchronous throw counts as a failed attempt", async () => {
     const { time, policy } = setup();
-    const op = vi.fn(({ attempt }: ExecutionContext) => {
+    const op = vi.fn(({ attempt }: AttemptContext) => {
       if (attempt === 1) {
         throw new Error("sync");
       }
@@ -297,7 +297,7 @@ describe("a custom shouldRetry", () => {
   test("can retry an ok outcome, and the last value is returned when attempts run out", async () => {
     const shouldRetry = vi.fn((outcome: Outcome<unknown>, _attempt: number) => outcome.ok && outcome.value !== "ready");
     const { time, policy, events } = setup({ shouldRetry });
-    const op = vi.fn(({ attempt }: ExecutionContext) => `pending ${attempt}`);
+    const op = vi.fn(({ attempt }: AttemptContext) => `pending ${attempt}`);
     const result = policy.execute(op);
 
     await step(time, 100);

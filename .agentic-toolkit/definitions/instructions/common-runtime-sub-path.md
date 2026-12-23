@@ -12,10 +12,10 @@ opt-in `{ seconds }` on the time's and the date-time's localized methods and `Lo
 `ZoneId`, a named time zone with `offsetSecondsAt`; `ZonedDateTime`, a date and time of day in a
 zone, built by `LocalDateTime#atZone`, `LocalDate#atStartOfDay` and `Instant#atZone`, with a
 `disambiguation` option for a skipped or repeated local time and a `ZoneResolutionError` for
-`reject`), `./locale`, `./context`, `./attributes`, `./serialization`, `./scope`, `./testing` (`createManualTime`, a virtual clock and scheduler on one timeline) and `./runtime`. `Scheduler` and
+`reject`), `./locale`, `./context`, `./attributes`, `./serialization`, `./scope`, `./execution-context` (`ExecutionContext`, `SecurityContext` and their keys, principals and errors), `./testing` (`createManualTime`, a virtual clock and scheduler on one timeline, and `resetRootContext`) and `./runtime`. `Scheduler` and
 `systemScheduler` are exported from the package root next to `Clock`. `./runtime` holds
 `detectRuntime` (`browser`, `worker`, `node`, `deno`, `bun`, `edge` or `unknown`) and
 `detectCapability` (`consoleStyling`, `ansiColour`, `asyncContext`, `sendBeacon`,
 `processExitHooks`, `webLocks`, `broadcastChannel`). Ask it before reaching for `window`, `process` or another global directly. The
-umbrella `@vipengele/ts` re-exports the numeric, locale, date-time, scope, attributes and redaction
+umbrella `@vipengele/ts` re-exports the numeric, locale, date-time, scope, execution-context, attributes and redaction
 surface and the roots of the http and resilience packages, but not `./runtime`.

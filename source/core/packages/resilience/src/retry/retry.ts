@@ -1,7 +1,7 @@
 import { type Clock, type Scheduler, systemClock, systemScheduler } from "@vipengele/ts-core-common";
 import { isBulkheadFullError, isCircuitOpenError, isRateLimitExceededError, ResilienceConfigError } from "../errors";
 import { createEmitter, type Emitter } from "../listenable";
-import type { ExecuteOptions, ExecutionContext, Listenable, Outcome, Policy } from "../types";
+import type { AttemptContext, ExecuteOptions, Listenable, Outcome, Policy } from "../types";
 import type { BackoffStrategy } from "./backoff";
 
 /**
@@ -82,7 +82,7 @@ export interface RetryPolicy extends Policy {
    * Runs `op` under the policy. `options.shouldRetry` and `options.retryAfter`, when given, replace
    * the configured ones for this call.
    */
-  execute<T>(op: (ctx: ExecutionContext) => Promise<T> | T, options?: RetryExecuteOptions): Promise<T>;
+  execute<T>(op: (ctx: AttemptContext) => Promise<T> | T, options?: RetryExecuteOptions): Promise<T>;
 }
 
 interface RetrySettings {
@@ -136,7 +136,7 @@ function delayFor(settings: RetrySettings, outcome: Outcome<unknown>, attempt: n
 }
 
 /** A synchronous throw from `op` is caught like a rejection, so it counts as a failed attempt. */
-async function attemptOnce<T>(op: (ctx: ExecutionContext) => Promise<T> | T, ctx: ExecutionContext): Promise<Outcome<T>> {
+async function attemptOnce<T>(op: (ctx: AttemptContext) => Promise<T> | T, ctx: AttemptContext): Promise<Outcome<T>> {
   try {
     return { ok: true, value: await op(ctx) };
   } catch (error) {
@@ -156,7 +156,7 @@ function settle<T>(outcome: Outcome<T>): T {
  * the last outcome. The caller's signal is checked before the first attempt and after each failed
  * one, and aborts the wait between attempts; each rejects with the signal's reason.
  */
-async function run<T>(settings: RetrySettings, op: (ctx: ExecutionContext) => Promise<T> | T, signal: AbortSignal): Promise<T> {
+async function run<T>(settings: RetrySettings, op: (ctx: AttemptContext) => Promise<T> | T, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   for (let attempt = 1; ; attempt += 1) {
     const outcome = await attemptOnce(op, { attempt, signal });
@@ -210,7 +210,7 @@ export function createRetry(name: string, config: RetryConfig, deps: RetryDeps =
   return {
     name,
     events: settings.emitter.listenable,
-    execute<T>(op: (ctx: ExecutionContext) => Promise<T> | T, options?: RetryExecuteOptions): Promise<T> {
+    execute<T>(op: (ctx: AttemptContext) => Promise<T> | T, options?: RetryExecuteOptions): Promise<T> {
       return run(settingsFor(settings, options), op, options?.signal ?? new AbortController().signal);
     },
   };

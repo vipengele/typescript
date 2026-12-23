@@ -2,7 +2,7 @@ import type { Scheduler } from "@vipengele/ts-core-common";
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
 import { describe, expect, test, vi } from "vitest";
 import { type BulkheadFullError, isBulkheadFullError } from "../errors";
-import type { ExecutionContext } from "../types";
+import type { AttemptContext } from "../types";
 import { type BulkheadConfig, type BulkheadEvent, type BulkheadPolicy, createBulkhead } from "./index";
 
 const START = 1_000;
@@ -79,7 +79,7 @@ describe("createBulkhead", () => {
 
   test("a free permit runs the operation at once with attempt 1 and a live signal, emitting nothing", async () => {
     const { time, bulkhead, events } = setup();
-    const op = vi.fn((ctx: ExecutionContext) => ctx);
+    const op = vi.fn((ctx: AttemptContext) => ctx);
 
     const ctx = await bulkhead.execute(op);
     expect(ctx.attempt).toBe(1);

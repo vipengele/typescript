@@ -50,7 +50,7 @@ Resilience primitives. Entry points: `.` (re-exports `./bulkhead`, `./circuit-br
 
 ## Shared types and the emitter
 
-- `src/types.ts` holds `Policy`, `ExecutionContext` (`attempt` is 1-based), `ExecuteOptions`
+- `src/types.ts` holds `Policy`, `AttemptContext` (`attempt` is 1-based), `ExecuteOptions`
   (`signal` only), `Outcome<T>`, `Listenable<E>` and `Unsubscribe`; the package root exports them.
 - `createEmitter` (`src/listenable.ts`) is internal and not exported from the root: policies own
   an emitter and expose only its `Listenable`. Each `on` is an independent subscription (the same
@@ -62,7 +62,7 @@ Resilience primitives. Entry points: `.` (re-exports `./bulkhead`, `./circuit-br
 - `createTimeout(name, { durationMs }, { clock?, scheduler? })` returns a `TimeoutPolicy`: a
   `Policy` plus `events: Listenable<TimeoutEvent>`. `clock`/`scheduler` default to `systemClock`/
   `systemScheduler`; tests pass `createManualTime`'s pair. `./timeout` also re-exports the shared
-  `Policy`, `ExecuteOptions`, `ExecutionContext`, `Listenable` and `Unsubscribe` types.
+  `Policy`, `ExecuteOptions`, `AttemptContext`, `Listenable` and `Unsubscribe` types.
 - Validation throws `ResilienceConfigError` for an empty name or a `durationMs` that is not finite,
   not above 0, or above `MAX_TIMEOUT_DURATION_MS` (2147483647, the `setTimeout` maximum; a larger
   delay overflows and fires almost at once).
@@ -82,7 +82,7 @@ Resilience primitives. Entry points: `.` (re-exports `./bulkhead`, `./circuit-br
 - `createRetry(name, { maxAttempts, backoff, shouldRetry?, retryAfter? }, { clock?, scheduler? })`
   returns a `RetryPolicy`: a `Policy` plus `events: Listenable<RetryEvent>`. `maxAttempts` is an
   integer of at least 1 and counts the first attempt. `./retry` re-exports the shared `Policy`,
-  `ExecuteOptions`, `ExecutionContext`, `Listenable`, `Outcome` and `Unsubscribe` types.
+  `ExecuteOptions`, `AttemptContext`, `Listenable`, `Outcome` and `Unsubscribe` types.
 - Retry calls `op({ attempt, signal })` itself, `attempt` 1-based; `signal` is the caller's, or a
   never-aborted signal when none is given. A synchronous throw counts as a failed attempt. The
   final error is rethrown as the very value `op` threw; a final `ok` outcome resolves with its

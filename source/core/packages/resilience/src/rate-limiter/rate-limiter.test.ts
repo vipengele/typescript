@@ -1,7 +1,7 @@
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
 import { describe, expect, test, vi } from "vitest";
 import { isRateLimitExceededError, type RateLimitExceededError } from "../errors";
-import type { ExecutionContext } from "../types";
+import type { AttemptContext } from "../types";
 import { createRateLimiter, type RateLimiterConfig, type RateLimiterEvent, type RateLimiterPolicy } from "./index";
 
 const START = 1_000;
@@ -57,7 +57,7 @@ describe("createRateLimiter", () => {
 
   test("a free permit runs the operation at once with attempt 1, emitting nothing", async () => {
     const { time, limiter, events } = setup({ limitForPeriod: 2 });
-    const op = vi.fn((ctx: ExecutionContext) => Promise.resolve(ctx.attempt));
+    const op = vi.fn((ctx: AttemptContext) => Promise.resolve(ctx.attempt));
 
     await expect(limiter.execute(op)).resolves.toBe(1);
     await expect(limiter.execute(op)).resolves.toBe(1);
@@ -70,7 +70,7 @@ describe("createRateLimiter", () => {
   test("passes the caller's signal to the operation", async () => {
     const { limiter } = setup();
     const controller = new AbortController();
-    const op = vi.fn((ctx: ExecutionContext) => ctx.signal);
+    const op = vi.fn((ctx: AttemptContext) => ctx.signal);
 
     await expect(limiter.execute(op, { signal: controller.signal })).resolves.toBe(controller.signal);
   });
