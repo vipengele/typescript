@@ -1,7 +1,7 @@
 # @vipengele/ts-core-common
 
 Shared types and primitives the other framework packages agree on, shipped as tree-shakeable
-sub-paths (`./types/numeric`, `./types/date-time`, `./locale`, `./context`, `./scope`, `./runtime`, `./testing`, …).
+sub-paths (`./types/numeric`, `./types/date-time`, `./locale`, `./context`, `./execution-context`, `./scope`, `./runtime`, `./testing`, …).
 A sub-path is a slice of this one package, not a separate package.
 
 ## Commands (run from `source/core`)
@@ -50,6 +50,20 @@ A sub-path needs both a `tsup.config.ts` `entry` and a `package.json` `exports` 
   drops that field. `breadcrumbs(scope)` (framework-internal, exported from `./scope`) returns a
   copy, oldest first. A node another copy built without the slot reads empty and ignores records.
 - `@isolatedScope`/`@scoped` support both decorator dialects (`agentic/rules/method-decorator-supports-both-dialects.md` at the repo root).
+
+## Execution Context (`src/execution-context`, `./execution-context`)
+
+- `ExecutionContext` (ADR-0043, ADR-0045; `docs/guides/execution-context.md`) is passed as an
+  argument and is separate from the ambient `Scope`. `root.ts` holds the realm's root in the
+  `Symbol.for("vipengele:execution-context:v1")` `globalThis` slot; `node.ts` holds the contexts.
+- The root is created on first use, never at import: a Worker forbids random values at module scope.
+- Breadcrumb types and `recordBreadcrumb` live in `execution-context/breadcrumbs.ts`; `./scope`
+  re-exports the types and records into its own buffers with the same function.
+- `contextProperties` and `contextBreadcrumbs` are framework-internal: exported from the sub-path,
+  not re-exported by `@vipengele/ts`.
+- `contextKey` reserves `RESOURCE_KEYS` (`scope/root.ts`) and the names a record writes for itself.
+- `./testing` exports `resetRootContext`. `copies.node.test.ts` exercises two package copies through
+  `vi.resetModules`, which gives a second module instance under Node only.
 
 ## `./types/date-time`
 
