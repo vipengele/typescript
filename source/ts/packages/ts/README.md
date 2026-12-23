@@ -11,6 +11,11 @@ depends on a single package. It re-exports:
   the `DateSegment`, `DateSegmentType`, `DateTimeSegment`, `DateTimeSegmentType`, `TimeSegment`,
   `TimeSegmentType`, `DateTimeTryParseResult`, `Disambiguation`, `IsoDayOfWeek` and `ZonedDateTimeOptions` types);
 - `Scope`, `normalizeAttributes` (with its types) and `VipengeleError`;
+- the execution context: `ExecutionContext`, `contextKey`, `requestIdKey`, `upstreamIdKey`,
+  `upstreamServiceKey`, `userPrincipal`, `systemPrincipal`, `isExecutionContext`,
+  `isValidCorrelationId`, `isValidServiceName`, `InvalidContextKeyError`, `InvalidEntryPointError`,
+  `InvalidPrincipalError`, `RootContextStartedError`, `SecurityContextError` with their guards, and
+  the `ContextKey`, `DeriveOptions`, `Principal`, `SecurityContext`, `SpanLike` and `Upstream` types;
 - from redaction, `redact`, `secretKeys`, `composePolicies`, `redactUrl`, `redactQueryString` and
   `redactHeaders` (with `RedactionPolicy`, `KeyMatcher`, `RedactOptions`, `RedactStringOptions`,
   `Replacement`);
@@ -30,6 +35,28 @@ pnpm add @vipengele/ts
 ```
 
 Runs in the browser and in Node 24+. ESM only, side-effect free.
+
+## Execution context
+
+An `ExecutionContext` stands for one execution — a request, a job, a start-up — and is passed as an
+argument. Every one descends from `ExecutionContext.root()`. The
+[execution context guide](https://github.com/vipengele/typescript/blob/main/docs/guides/execution-context.md)
+covers it in full.
+
+```ts
+import { contextKey, ExecutionContext, userPrincipal } from "@vipengele/ts";
+
+const orderId = contextKey<string>("order_id");
+
+const request = ExecutionContext.root().newUnitOfWork("GET /orders");
+request.authenticate(userPrincipal("u-42"));
+request.set(orderId, "o-9");
+
+const query = request.child("load order");
+query.correlationId === request.correlationId; // true
+query.get(orderId); // "o-9"
+query.security?.principal_id; // "u-42"
+```
 
 ## Numeric
 

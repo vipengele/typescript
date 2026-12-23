@@ -1,6 +1,36 @@
 export { VipengeleError } from "@vipengele/ts-core-common";
 export type { Attributes, AttributesInput, AttributeValue, NormalizeAttributesOptions } from "@vipengele/ts-core-common/attributes";
 export { normalizeAttributes } from "@vipengele/ts-core-common/attributes";
+export type {
+  ContextKey,
+  DeriveOptions,
+  Principal,
+  SecurityContext,
+  SpanLike,
+  Upstream,
+} from "@vipengele/ts-core-common/execution-context";
+export {
+  contextKey,
+  ExecutionContext,
+  InvalidContextKeyError,
+  InvalidEntryPointError,
+  InvalidPrincipalError,
+  isExecutionContext,
+  isInvalidContextKeyError,
+  isInvalidEntryPointError,
+  isInvalidPrincipalError,
+  isRootContextStartedError,
+  isSecurityContextError,
+  isValidCorrelationId,
+  isValidServiceName,
+  RootContextStartedError,
+  requestIdKey,
+  SecurityContextError,
+  systemPrincipal,
+  upstreamIdKey,
+  upstreamServiceKey,
+  userPrincipal,
+} from "@vipengele/ts-core-common/execution-context";
 export type { HourCycle, IsoWeekday, NameStyle } from "@vipengele/ts-core-common/locale";
 export { Locale } from "@vipengele/ts-core-common/locale";
 export type { Breadcrumb, BreadcrumbInput } from "@vipengele/ts-core-common/scope";
