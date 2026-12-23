@@ -106,6 +106,66 @@ describe("authenticate", () => {
 
     expect(isSecurityContextError(refusal(job.child("step"), systemPrincipal("worker")))).toBe(true);
   });
+
+  test.for([userPrincipal("bob"), systemPrincipal("worker")])("refuses a user above a child authenticated as a $kind", (principal) => {
+    const context = request();
+    const step = context.child("step");
+    step.authenticate(principal);
+    const established = step.security;
+
+    expect(isSecurityContextError(refusal(context, userPrincipal("ada")))).toBe(true);
+    expect(isSecurityContextError(refusal(context.withSpan(span), userPrincipal("ada")))).toBe(true);
+    expect(context.security).toBeUndefined();
+    expect(step.security).toBe(established);
+  });
+
+  test.for([userPrincipal("bob"), systemPrincipal("worker")])(
+    "refuses a user above a deeper descendant authenticated as a $kind",
+    (principal) => {
+      const context = request();
+      const middle = context.child("a");
+      const deep = middle.newUnitOfWork("b");
+      deep.authenticate(principal);
+      const established = deep.security;
+
+      for (const ancestor of [context, middle]) {
+        expect(isSecurityContextError(refusal(ancestor, userPrincipal("ada")))).toBe(true);
+        expect(ancestor.security).toBeUndefined();
+      }
+      expect(deep.security).toBe(established);
+    },
+  );
+
+  test("establishes a system above an authenticated descendant", () => {
+    const context = request();
+    const step = context.child("step");
+    step.authenticate(userPrincipal("bob"));
+
+    context.authenticate(systemPrincipal("worker"));
+
+    expect(context.security?.principal_id).toBe("worker");
+    expect(step.security?.principal_id).toBe("bob");
+  });
+
+  test("an authenticated sibling does not refuse a user", () => {
+    const context = request();
+    context.child("a").authenticate(userPrincipal("bob"));
+    const sibling = context.child("b");
+
+    sibling.authenticate(userPrincipal("ada"));
+
+    expect(sibling.security?.principal_id).toBe("ada");
+  });
+
+  test("a refused authenticate does not refuse a user on the parent", () => {
+    const context = request();
+    const step = context.child("step");
+    expect(isInvalidPrincipalError(refusal(step, userPrincipal("")))).toBe(true);
+
+    context.authenticate(userPrincipal("ada"));
+
+    expect(step.security).toBe(context.security);
+  });
 });
 
 describe("a principal's ID", () => {
@@ -140,5 +200,8 @@ describe("a principal's ID", () => {
 
   test("a refusal does not repeat the user's ID", () => {
     expect((refusal(request(), userPrincipal("ada\n")) as Error).message).not.toContain("ada");
+    const context = request();
+    context.child("step").authenticate(userPrincipal("bob"));
+    expect((refusal(context, userPrincipal("ada")) as Error).message).not.toContain("ada");
   });
 });

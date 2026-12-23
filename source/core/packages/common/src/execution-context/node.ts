@@ -86,8 +86,9 @@ export interface ExecutionContext {
    * Establishes the Security Context this execution runs under. It belongs where the principal's
    * identity has just been verified.
    *
-   * @throws {SecurityContextError} on the root, on a context that already has its own, and on one
-   * inheriting a `user` principal.
+   * @throws {SecurityContextError} on the root, on a context that already has its own, on one
+   * inheriting a `user` principal, and for a `user` principal above a context that has established a
+   * Security Context.
    * @throws {InvalidPrincipalError} when `principal` names no valid user or system.
    */
   authenticate(principal: Principal): void;
@@ -120,6 +121,8 @@ interface ExecutionState {
   readonly trail: Breadcrumb[];
   /** The Security Context established here, never an inherited one. */
   security: SecurityContext | undefined;
+  /** Whether a context beneath this one has established a Security Context. */
+  descendantAuthenticated: boolean;
 }
 
 // A node's state lives under `Symbol.for` keys rather than `#private` fields: every copy of the
@@ -178,6 +181,7 @@ function derive(parent: ExecutionState, entryPoint: string, options: DeriveOptio
     properties: emptyProperties(),
     trail,
     security: undefined,
+    descendantAuthenticated: false,
   };
 }
 
@@ -276,12 +280,18 @@ class ContextNode implements ExecutionContext {
       throw new SecurityContextError("This execution context runs as a user, and a user never changes who it runs as.");
     }
     assertValidPrincipal(principal);
+    if (principal.kind === "user" && state.descendantAuthenticated) {
+      throw new SecurityContextError("A context beneath this one has its own Security Context, and a user never changes who it runs as.");
+    }
     state.security = Object.freeze({
       id: newId(),
       principal_kind: principal.kind,
       principal_id: principal.id,
       executionContextId: state.id,
     });
+    for (let node: ExecutionState | undefined = state.parent; node !== undefined; node = node.parent) {
+      node.descendantAuthenticated = true;
+    }
   }
 
   withSpan(span: SpanLike): ExecutionContext {
@@ -306,6 +316,7 @@ export function createRootContext(): ExecutionContext {
     properties: emptyProperties(),
     trail: [],
     security: undefined,
+    descendantAuthenticated: false,
   });
 }
 

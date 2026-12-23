@@ -197,8 +197,9 @@ async function handle(headers: Headers) {
   and its ancestors at call time.
 - `authenticate(principal)` and `security` — who the execution runs as, given by `userPrincipal(id)` or
   `systemPrincipal(service)` and inherited by every descendant. It throws a `SecurityContextError` on
-  the root, on a context that has its own and beneath a user, and an `InvalidPrincipalError` for an
-  invalid ID; beneath a system principal another may be established.
+  the root, on a context that has its own, beneath a user, and for a user above a context that has
+  authenticated, and an `InvalidPrincipalError` for an invalid ID; beneath a system principal another
+  may be established.
 - `withSpan(span)` and `span` — the same execution holding an OpenTelemetry span; both views share
   their properties, Security Context and trail.
 - `addBreadcrumb(input)` — records a `Breadcrumb` into the Unit of Work's trail of the newest 100. In a

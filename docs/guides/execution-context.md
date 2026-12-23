@@ -197,8 +197,9 @@ consumer.security?.principal_id; // "billing"
 `executionContextId` of the context `authenticate` was called on. Descendants inherit it.
 
 `authenticate` throws a `SecurityContextError` on the root, on a context that has its own Security
-Context and beneath a user principal. Only a system principal can have another established beneath
-it. An invalid ID throws an `InvalidPrincipalError`: a user ID is 1 to 256 bytes of UTF-8 with no
+Context, beneath a user principal, and for a user principal on a context with a descendant that has
+authenticated. Only a system principal can have another established beneath it, so a system principal
+is accepted above an authenticated descendant. An invalid ID throws an `InvalidPrincipalError`: a user ID is 1 to 256 bytes of UTF-8 with no
 control character, and a system ID is a valid service name.
 
 ## Spans and breadcrumbs
