@@ -1,5 +1,7 @@
 # Trace correlation reads OpenTelemetry's global registry
 
+Superseded by [`0045-the-context-holds-its-span-and-descends-from-one-realm-root.md`](0045-the-context-holds-its-span-and-descends-from-one-realm-root.md): trace IDs come from the span an ExecutionContext holds.
+
 This amends one decision of `0008-opentelemetry-is-an-opt-in-entry-point.md`: how the active span is
 found. Its other decisions stand — baggage is copied only by allowlist, an application bridges or
 exports but never both, exceptions are exported as log records, and the Scope and OpenTelemetry's
