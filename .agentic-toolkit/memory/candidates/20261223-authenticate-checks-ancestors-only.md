@@ -1,6 +1,6 @@
 ---
 about: "ExecutionContext.authenticate checks only the context and its ancestors, so the user-never-changes rule depends on top-down call order"
-saw: "Review of the execution context contract, confirmed by reading node.ts"
+saw: ["Review of the execution context contract, confirmed by reading node.ts"]
 ---
 `authenticate` (`source/core/packages/common/src/execution-context/node.ts`) refuses a context that
 has its own Security Context or inherits a `user` principal, and never looks at descendants. A child
