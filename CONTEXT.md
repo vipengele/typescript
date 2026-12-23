@@ -59,11 +59,11 @@ _Avoid_: serialized (that is a value already turned into text), sanitized
 **Logger**:
 A handle bound to one Category that emits Log Records. Obtained from
 `@vipengele/ts-core-observability/logger`. `with` derives a Logger that carries Bindings, and every
-record also carries the attributes of the current Scope.
+record also carries the properties of the Execution Context it was written under.
 
 **Binding**:
 An attribute a Logger carries from `with` and puts on every record it emits. It lies over the
-current Scope's attributes and beneath the attributes a call passes.
+Execution Context's properties and beneath the attributes a call passes.
 _Avoid_: context, default attributes
 
 **Logger Provider**:
@@ -96,8 +96,8 @@ One structured log entry: time, level, category, message, attributes and optiona
 _Avoid_: line, log line (a record is not text until a Formatter makes it so)
 
 **Trace Correlation**:
-Tying a Log Record to the OpenTelemetry span that was active when it was written, so a backend can
-join the record to its trace. A record with no active span carries no correlation.
+Tying a Log Record to the OpenTelemetry span its Execution Context holds, so a backend can join the
+record to its trace. A record whose context holds no span carries no correlation.
 _Avoid_: tracing (that is opening spans), context (see Scope's own _Avoid_)
 
 **Sink**:
@@ -196,10 +196,26 @@ everything that logs, reports or calls out. Written `ExecutionContext`. It has a
 a chain of the IDs above it, and it is required wherever something is logged or reported.
 _Avoid_: request context, context (alone), Cloudflare's `ExecutionContext` (the `waitUntil` handle)
 
+**Root Context**:
+The one Execution Context each realm (a process, a page, a Worker isolate) starts with. Every other
+context descends from it, and a source that has no context to take records under it.
+_Avoid_: default scope, global context
+
 **Execution ID**:
-The identifier of one Execution Context. It is the one value that crosses services, so the callee's
+The identifier of one Execution Context. It crosses services as the Upstream ID, so the callee's
 chain continues the caller's.
-_Avoid_: correlation id (that is the header's name, not the value), Request ID
+_Avoid_: Correlation ID, Request ID
+
+**Correlation ID**:
+The identifier of one operation across every service that takes part in it. It is started once, by an
+explicit call, and everything beneath inherits and forwards it unchanged. The Root Context has none.
+_Avoid_: Execution ID, trace ID (that is OpenTelemetry's)
+
+**Upstream**:
+The service that calls us; **downstream** is the service we call. The Upstream ID is the Execution ID
+of the context that sent the call, and the upstream service is its service name. Both are labels a
+caller claims, never grounds for access.
+_Avoid_: caller, parent (a parent is a context in the same chain)
 
 **Request ID**:
 The identifier of one inbound HTTP request at one server, returned to the caller on the response.
@@ -207,7 +223,8 @@ _Avoid_: Execution ID, correlation id
 
 **Security Context**:
 Who an execution runs as: a principal established by the code that authenticated it, written on
-every Log Record of that execution and never changed afterwards.
+every Log Record of that execution. An Execution Context's own is never changed; one derived from it
+inherits it, and may establish another only when the inherited principal is the system.
 _Avoid_: user (a principal may be a system), session
 
 **Operation**:
@@ -251,7 +268,8 @@ extension to OpenTelemetry's names; Sentry calls it `dist`.
 
 **Unit of Work**:
 One request, job or message handled end to end — the span of work whose Breadcrumbs belong
-together, and that shares one Breadcrumb trail. In the browser the page is the only unit of work.
+together, and that shares one Breadcrumb trail. An Execution Context either continues the Unit of
+Work it was derived from or begins a new one. In the browser the page is the only unit of work.
 
 **Breadcrumb**:
 A timestamped entry — a message, optionally a category, level and data — recording something that

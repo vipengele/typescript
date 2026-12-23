@@ -1,5 +1,7 @@
 # Breadcrumbs are a bounded buffer per Unit of Work
 
+Which Unit of Work a Breadcrumb belongs to is amended by [`0045-the-context-holds-its-span-and-descends-from-one-realm-root.md`](0045-the-context-holds-its-span-and-descends-from-one-realm-root.md).
+
 An Error Event is easier to diagnose with the trail of what happened just before it: the requests,
 clicks and log lines of the same Unit of Work. This records what a Breadcrumb is, where the trail
 lives, and how it reaches the wire. It supersedes the scope-tag Breadcrumb of

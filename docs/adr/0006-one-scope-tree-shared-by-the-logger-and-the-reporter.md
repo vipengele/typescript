@@ -1,5 +1,7 @@
 # One Scope tree, shared by the logger and the reporter
 
+Superseded by [`0043-execution-context-is-passed-explicitly-and-required-to-log.md`](0043-execution-context-is-passed-explicitly-and-required-to-log.md): there is no ambient Scope.
+
 A Log Record and an Error Event raised in the same Unit of Work carry the same context because both
 read it from one place: the current `Scope`, a class in `@vipengele/ts-core-common` modelled on
 Java's MDC. Scopes form a tree.
