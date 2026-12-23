@@ -130,7 +130,8 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     type-guard and, for the first three, detail fields passed as a `details` constructor argument.
   - `packages/http` — `@vipengele/ts-core-http`: an HTTP client over `fetch`. `HttpClient.builder()`
     configures a client, whose immutable request builders end in the terminals `send`, `exchange`,
-    `json`, `text` and `void`; an ordered chain of filters (`filter`, the `Order` bands, lower is
+    `json`, `text` and `void`, each taking a required `ExecutionContext` that filters read as
+    `HttpContext.execution`, and `jsonBody(value)` sets a JSON body; an ordered chain of filters (`filter`, the `Order` bands, lower is
     outermost, a tie only when every filter at that order sets `allowsOrderTie`) wraps dispatch,
     which guards one-shot bodies. `HttpStatusError` and `HttpConfigError` come from `./errors`, each
     with an `http.<kind>` `code` and a guard (ADR-0029). The resilience filters (`retryFilter`,
