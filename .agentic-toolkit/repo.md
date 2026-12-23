@@ -150,6 +150,15 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     HEAD `200` in a `ResponseStore` (`memoryResponseStore`, `indexedDbResponseStore`, composed with
     `fallbackResponseStore`) under a required Partition and revalidates every read, serving a stored
     response with an `Age` header and never in place of a failure (ADR-0035).
+  - `packages/auth` — `@vipengele/ts-core-auth`: verification of the identity tokens callers present
+    to an application, one sub-path per provider. `./google`'s `createGoogleIdTokenVerifier` takes
+    required, non-empty `audiences` and `allowedEmails` (strings or regular expressions matching the
+    whole address, ignoring case), with `fetch` and `clock` as the only other options, and `verify`
+    resolves to the token's claims or a `Refusal` with a `reason` (`keys-unavailable` when Google's
+    keys cannot be fetched). Keys past their cache lifetime are never used, and only fetched keys are
+    cached, never a fetch in flight. The root exports the `Refusal` types, `AuthConfigError`
+    (`code` `auth.config`) and `isAuthConfigError`. Its only runtime dependency is
+    `@vipengele/ts-core-common`, and the umbrella does not re-export it (ADR-0042).
 - `source/ts/` — `@vipengele/ts`, the framework's batteries-included umbrella package
   (`packages/ts/`, nested so `release.yml`'s publish-order globbing sees it). Its name is a
   deliberate exception to the `@vipengele/ts-<project>-<package>` convention (ADR-0003). It
@@ -195,7 +204,9 @@ Every package runs unchanged in the browser and in Node 24+. `vitest.shared.ts` 
 `*.test.ts` in both a `node` and a `chromium` Vitest project; a suite that only makes sense in one
 runtime is named `*.node.test.ts` or `*.browser.test.ts`. Coverage is the union of both runs.
 Runtime-specific code is chosen by feature detection or conditional `exports`, never by assuming
-`window` or `process` exists. `@vipengele/ts-core-common/runtime` (`detectRuntime`,
+`window` or `process` exists. workerd is exercised for `ts-core-auth` alone: a `*.node.test.ts` smoke
+test that runs the built package in the `workerd` binary is its only coverage there.
+`@vipengele/ts-core-common/runtime` (`detectRuntime`,
 `detectCapability`) is where that detection lives.
 
 Shipped `src/` never imports a `node:` specifier outside `import type`: a Biome grit plugin
