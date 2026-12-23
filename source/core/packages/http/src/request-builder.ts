@@ -1,3 +1,4 @@
+import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { HttpBody } from "./body";
 import type { ClientConfig } from "./client-config";
 import { createRootContext, type HttpRequest } from "./context";
@@ -7,7 +8,8 @@ import { cancelBody, decodeJson, type HttpResponse, toHttpResponse } from "./htt
 import { resolveUrl } from "./url";
 
 /**
- * One request, built up step by step and sent by a terminal method.
+ * One request, built up step by step and sent by a terminal method. Each terminal takes the
+ * {@link ExecutionContext} the call runs for, which filters read as `HttpContext.execution`.
  *
  * Immutable: every setter returns a new builder and leaves this one unchanged, so a builder can
  * be shared and extended from. It is not thenable; nothing is sent until a terminal is called,
@@ -19,14 +21,14 @@ export interface RequestBuilder {
   /** Appends a query parameter, keeping any query the URL already carries. */
   query(name: string, value: string | number | boolean): RequestBuilder;
   /**
-   * Serializes `body` with `JSON.stringify` now and sends it as the body, with
+   * Serializes `value` with `JSON.stringify` now and sends it as the body, with
    * `content-type: application/json` when no `content-type` is present at send time.
-   * Replaces any earlier `body` or `json` body.
+   * Replaces any earlier `body` or `jsonBody` body.
    *
-   * @throws HttpConfigError when `body` does not serialize: `undefined`, a function or symbol, or a
+   * @throws HttpConfigError when `value` does not serialize: `undefined`, a function or symbol, or a
    *   value `JSON.stringify` throws on (a cycle, a `BigInt`), the thrown error being the `cause`.
    */
-  json(body: unknown): RequestBuilder;
+  jsonBody(value: unknown): RequestBuilder;
   /**
    * Sends the request with `accept: application/json` when no `accept` is present, and reads the
    * body as JSON. An empty body resolves `undefined` (status 204 or 205, a `HEAD` request, or a
@@ -36,8 +38,8 @@ export interface RequestBuilder {
    * @throws HttpStatusError for status 400 and above, whatever `throwOnError` says; the body is
    *   left unread.
    */
-  json<T = unknown>(): Promise<T>;
-  /** Sets a raw body, sent as it is with no automatic `content-type`. Replaces any earlier `body` or `json` body. */
+  json<T = unknown>(ctx: ExecutionContext): Promise<T>;
+  /** Sets a raw body, sent as it is with no automatic `content-type`. Replaces any earlier `body` or `jsonBody` body. */
   body(body: HttpBody): RequestBuilder;
   /** Sets the signal that aborts the request. */
   signal(signal: AbortSignal): RequestBuilder;
@@ -49,21 +51,21 @@ export interface RequestBuilder {
    * @throws HttpStatusError for status 400 and above when the client sets `throwOnError`; the body
    *   is left unread.
    */
-  send(): Promise<Response>;
+  send(ctx: ExecutionContext): Promise<Response>;
   /** Sends the request and resolves with an {@link HttpResponse} whatever its status. */
-  exchange(): Promise<HttpResponse>;
+  exchange(ctx: ExecutionContext): Promise<HttpResponse>;
   /**
    * Sends the request and reads the body as text.
    *
    * @throws HttpStatusError for status 400 and above, whatever `throwOnError` says; the body is left unread.
    */
-  text(): Promise<string>;
+  text(ctx: ExecutionContext): Promise<string>;
   /**
    * Sends the request and cancels the body unread.
    *
    * @throws HttpStatusError for status 400 and above, whatever `throwOnError` says; the body is left unread.
    */
-  void(): Promise<void>;
+  void(ctx: ExecutionContext): Promise<void>;
 }
 
 /** What a builder carries. Never mutated: each setter copies what it changes. */
@@ -113,20 +115,10 @@ class Builder implements RequestBuilder {
     return this.#with({ url });
   }
 
-  json(body: unknown): RequestBuilder;
-  json<T = unknown>(): Promise<T>;
-  json<T>(...args: [] | [unknown]): RequestBuilder | Promise<T> {
-    if (args.length === 0) {
-      return this.#exchange(true).then((exchanged) => {
-        if (exchanged.response.status >= 400) {
-          throw statusError(exchanged);
-        }
-        return decodeJson<T>(exchanged.response, exchanged.request.method);
-      });
-    }
+  jsonBody(value: unknown): RequestBuilder {
     let text: string | undefined;
     try {
-      text = JSON.stringify(args[0]);
+      text = JSON.stringify(value);
     } catch (cause) {
       throw new HttpConfigError("The JSON body does not serialize", { cause });
     }
@@ -134,6 +126,14 @@ class Builder implements RequestBuilder {
       throw new HttpConfigError("The JSON body serializes to nothing; give a value JSON can represent");
     }
     return this.#with({ body: text, jsonBody: true });
+  }
+
+  async json<T = unknown>(ctx: ExecutionContext): Promise<T> {
+    const exchanged = await this.#exchange(ctx, true);
+    if (exchanged.response.status >= 400) {
+      throw statusError(exchanged);
+    }
+    return decodeJson<T>(exchanged.response, exchanged.request.method);
   }
 
   body(body: HttpBody): RequestBuilder {
@@ -150,29 +150,29 @@ class Builder implements RequestBuilder {
     return this.#with({ attributes });
   }
 
-  async send(): Promise<Response> {
-    const exchanged = await this.#exchange(false);
+  async send(ctx: ExecutionContext): Promise<Response> {
+    const exchanged = await this.#exchange(ctx, false);
     if (this.#state.config.throwOnError && exchanged.response.status >= 400) {
       throw statusError(exchanged);
     }
     return exchanged.response;
   }
 
-  async exchange(): Promise<HttpResponse> {
-    const { request, response } = await this.#exchange(false);
+  async exchange(ctx: ExecutionContext): Promise<HttpResponse> {
+    const { request, response } = await this.#exchange(ctx, false);
     return toHttpResponse(response, request.method);
   }
 
-  async text(): Promise<string> {
-    const exchanged = await this.#exchange(false);
+  async text(ctx: ExecutionContext): Promise<string> {
+    const exchanged = await this.#exchange(ctx, false);
     if (exchanged.response.status >= 400) {
       throw statusError(exchanged);
     }
     return exchanged.response.text();
   }
 
-  async void(): Promise<void> {
-    const exchanged = await this.#exchange(false);
+  async void(ctx: ExecutionContext): Promise<void> {
+    const exchanged = await this.#exchange(ctx, false);
     if (exchanged.response.status >= 400) {
       throw statusError(exchanged);
     }
@@ -186,7 +186,7 @@ class Builder implements RequestBuilder {
    * reported is the one dispatch sent for the response, which a filter may have forked and
    * rewritten; a response dispatch never produced (a filter built or cached it) reports the root.
    */
-  async #exchange(acceptJson: boolean): Promise<Exchanged> {
+  async #exchange(execution: ExecutionContext, acceptJson: boolean): Promise<Exchanged> {
     const { config, method, url, body, jsonBody, signal, attributes } = this.#state;
     const headers = new Headers(config.headers);
     for (const [name, value] of this.#state.headers) {
@@ -199,7 +199,7 @@ class Builder implements RequestBuilder {
       headers.set("accept", JSON_MEDIA_TYPE);
     }
     const request: HttpRequest = { url: new URL(url.href), method, headers, body, signal };
-    const response = await config.chain(createRootContext(request, config.fetch, new Map(attributes)));
+    const response = await config.chain(createRootContext(request, config.fetch, execution, new Map(attributes)));
     return { request: dispatchedRequest(response) ?? request, response };
   }
 }

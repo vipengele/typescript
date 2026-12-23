@@ -1,8 +1,11 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { HttpBody } from "./body";
 import { createRootContext, type HttpFetch, type HttpRequest } from "./context";
 import { dispatch, dispatchedRequest, resolveFetch } from "./dispatch";
 import { isHttpConfigError } from "./errors/http-errors";
+
+const execution = ExecutionContext.root();
 
 type Call = { input: string; init: RequestInit & { duplex?: "half" } };
 
@@ -48,7 +51,7 @@ describe("dispatch", () => {
     const signal = new AbortController().signal;
     const request = makeRequest({ body: "payload", signal });
 
-    const response = await dispatch(createRootContext(request, fetch));
+    const response = await dispatch(createRootContext(request, fetch, execution));
 
     expect(await response.text()).toBe("ok");
     expect(calls).toHaveLength(1);
@@ -62,8 +65,8 @@ describe("dispatch", () => {
 
   test("sets no body or signal key when the request carries neither", async () => {
     const { calls, fetch } = recordingFetch();
-    await dispatch(createRootContext(makeRequest({ method: "GET" }), fetch));
-    await dispatch(createRootContext(makeRequest({ method: "GET", body: null }), fetch));
+    await dispatch(createRootContext(makeRequest({ method: "GET" }), fetch, execution));
+    await dispatch(createRootContext(makeRequest({ method: "GET", body: null }), fetch, execution));
 
     for (const { init } of calls) {
       expect("body" in init).toBe(false);
@@ -83,7 +86,7 @@ describe("dispatch", () => {
   test.each(replayable)("passes a %s body as it is with no duplex key, on every dispatch and fork", async (_name, make) => {
     const { calls, fetch } = recordingFetch();
     const body = make();
-    const ctx = createRootContext(makeRequest({ body }), fetch);
+    const ctx = createRootContext(makeRequest({ body }), fetch, execution);
 
     await dispatch(ctx);
     await dispatch(ctx);
@@ -100,7 +103,7 @@ describe("dispatch", () => {
     const { calls, fetch } = recordingFetch();
     const body = streamOf(bytes);
 
-    await dispatch(createRootContext(makeRequest({ body }), fetch));
+    await dispatch(createRootContext(makeRequest({ body }), fetch, execution));
 
     const [{ init }] = calls as [Call];
     expect(init.body).toBe(body);
@@ -110,7 +113,7 @@ describe("dispatch", () => {
   test("wraps an async iterable body in a ReadableStream that reads back to its bytes, with duplex half", async () => {
     const { calls, fetch } = recordingFetch();
 
-    await dispatch(createRootContext(makeRequest({ body: chunks() }), fetch));
+    await dispatch(createRootContext(makeRequest({ body: chunks() }), fetch, execution));
 
     const [{ init }] = calls as [Call];
     expect(init.body).toBeInstanceOf(ReadableStream);
@@ -125,7 +128,7 @@ describe("dispatch", () => {
 
   test.each(oneShot)("rejects a second dispatch of the same %s without calling fetch", async (_name, make) => {
     const { calls, fetch } = recordingFetch();
-    const ctx = createRootContext(makeRequest({ body: make() }), fetch);
+    const ctx = createRootContext(makeRequest({ body: make() }), fetch, execution);
 
     await dispatch(ctx);
     const error = await dispatch(ctx).catch((e: unknown) => e);
@@ -137,7 +140,7 @@ describe("dispatch", () => {
 
   test.each(oneShot)("rejects a fork's dispatch of the %s an earlier attempt sent", async (_name, make) => {
     const { calls, fetch } = recordingFetch();
-    const ctx = createRootContext(makeRequest({ body: make() }), fetch);
+    const ctx = createRootContext(makeRequest({ body: make() }), fetch, execution);
 
     await dispatch(ctx);
     const error = await dispatch(ctx.fork()).catch((e: unknown) => e);
@@ -150,8 +153,8 @@ describe("dispatch", () => {
     const { calls, fetch } = recordingFetch();
     const body = make();
 
-    await dispatch(createRootContext(makeRequest({ body }), fetch));
-    const error = await dispatch(createRootContext(makeRequest({ body }), fetch)).catch((e: unknown) => e);
+    await dispatch(createRootContext(makeRequest({ body }), fetch, execution));
+    const error = await dispatch(createRootContext(makeRequest({ body }), fetch, execution)).catch((e: unknown) => e);
 
     expect(isHttpConfigError(error)).toBe(true);
     expect(calls).toHaveLength(1);
@@ -159,7 +162,7 @@ describe("dispatch", () => {
 
   test("sends a fresh stream a filter puts on a fork after the first was sent", async () => {
     const { calls, fetch } = recordingFetch();
-    const ctx = createRootContext(makeRequest({ body: streamOf(bytes) }), fetch);
+    const ctx = createRootContext(makeRequest({ body: streamOf(bytes) }), fetch, execution);
     await dispatch(ctx);
 
     const retry = ctx.fork();
@@ -173,7 +176,7 @@ describe("dispatch", () => {
 
   test("never throws synchronously, even for a body already sent", async () => {
     const { fetch } = recordingFetch();
-    const ctx = createRootContext(makeRequest({ body: streamOf(bytes) }), fetch);
+    const ctx = createRootContext(makeRequest({ body: streamOf(bytes) }), fetch, execution);
     await dispatch(ctx);
 
     let pending: Promise<Response> | undefined;
@@ -185,9 +188,13 @@ describe("dispatch", () => {
 
   test("propagates a network TypeError from fetch unchanged", async () => {
     const failure = new TypeError("Failed to fetch");
-    const ctx = createRootContext(makeRequest(), async () => {
-      throw failure;
-    });
+    const ctx = createRootContext(
+      makeRequest(),
+      async () => {
+        throw failure;
+      },
+      execution,
+    );
 
     await expect(dispatch(ctx)).rejects.toBe(failure);
   });
@@ -196,9 +203,13 @@ describe("dispatch", () => {
     const controller = new AbortController();
     const reason = new DOMException("stopped", "AbortError");
     controller.abort(reason);
-    const ctx = createRootContext(makeRequest({ signal: controller.signal }), async (_input, init) => {
-      throw init.signal?.reason;
-    });
+    const ctx = createRootContext(
+      makeRequest({ signal: controller.signal }),
+      async (_input, init) => {
+        throw init.signal?.reason;
+      },
+      execution,
+    );
 
     await expect(dispatch(ctx)).rejects.toBe(reason);
   });
@@ -207,7 +218,7 @@ describe("dispatch", () => {
 describe("dispatchedRequest", () => {
   test("returns the request dispatch sent for a response it produced", async () => {
     const { fetch } = recordingFetch();
-    const ctx = createRootContext(makeRequest(), fetch);
+    const ctx = createRootContext(makeRequest(), fetch, execution);
 
     const response = await dispatch(ctx);
 
@@ -229,7 +240,7 @@ describe("resolveFetch", () => {
 
     const resolved = resolveFetch(injected);
     await resolved("https://example.com/", {});
-    await dispatch(createRootContext(makeRequest(), resolved));
+    await dispatch(createRootContext(makeRequest(), resolved, execution));
 
     expect(receivers).toEqual([undefined, undefined]);
   });
@@ -248,7 +259,7 @@ describe("resolveFetch", () => {
     const { calls, fetch } = recordingFetch();
     vi.stubGlobal("fetch", fetch);
 
-    await dispatch(createRootContext(makeRequest(), resolved));
+    await dispatch(createRootContext(makeRequest(), resolved, execution));
 
     expect(calls).toHaveLength(1);
     expect(calls[0]?.input).toBe("https://example.com/upload?x=1");

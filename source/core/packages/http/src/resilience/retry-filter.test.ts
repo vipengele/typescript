@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
 import { createRetry, fixedBackoff } from "@vipengele/ts-core-resilience";
 import { describe, expect, test } from "vitest";
@@ -7,6 +8,8 @@ import { isHttpStatusError } from "../errors/http-errors";
 import { type Filter, filter, Order } from "../filter";
 import { HttpResilienceAttributes, RetryNonIdempotent } from "./predicates";
 import { retryFilter } from "./retry-filter";
+
+const execution = ExecutionContext.root();
 
 const URL_A = "https://h.test/a";
 const BACKOFF_MS = 100;
@@ -90,7 +93,7 @@ describe("retryFilter", () => {
     const { fetch, calls } = scriptedFetch(new TypeError("network down"), respond(503), respond(200));
     const client = HttpClient.builder().fetch(fetch).filter(retryFilter(policy)).build();
 
-    const pending = client.get(URL_A).text();
+    const pending = client.get(URL_A).text(execution);
     await runWaits(time, 2);
 
     await expect(pending).resolves.toBe("body 200");
@@ -103,7 +106,7 @@ describe("retryFilter", () => {
     const { fetch, calls } = scriptedFetch(new TypeError("first"), new TypeError("second"), last);
     const client = HttpClient.builder().fetch(fetch).filter(retryFilter(policy)).build();
 
-    const pending = client.get(URL_A).send();
+    const pending = client.get(URL_A).send(execution);
     pending.catch(() => {});
     await runWaits(time, 2);
 
@@ -117,14 +120,14 @@ describe("retryFilter", () => {
     const { fetch } = scriptedFetch(...responses);
     const client = HttpClient.builder().fetch(fetch).filter(retryFilter(policy)).build();
 
-    const sent = client.get(URL_A).send();
+    const sent = client.get(URL_A).send(execution);
     await runWaits(time, 2);
     const response = await sent;
     expect(response).toBe(responses[2]);
     expect(response.status).toBe(500);
 
     const { fetch: again } = scriptedFetch(respond(503));
-    const converting = HttpClient.builder().fetch(again).filter(retryFilter(policy)).build().get(URL_A).text();
+    const converting = HttpClient.builder().fetch(again).filter(retryFilter(policy)).build().get(URL_A).text(execution);
     converting.catch(() => {});
     await runWaits(time, 2);
     const error = await converting.catch((caught: unknown) => caught);
@@ -141,7 +144,8 @@ describe("retryFilter", () => {
       .filter(capture("outer", Order.OBSERVABILITY, outer), retryFilter(policy), capture("inner", Order.ATTEMPT, inner))
       .build();
 
-    const pending = client.get(URL_A).send();
+    const given = execution.child("retried");
+    const pending = client.get(URL_A).send(given);
     await runWaits(time, 2);
     await pending;
 
@@ -155,6 +159,7 @@ describe("retryFilter", () => {
       expect(ctx.attributes).toBe(base.attributes);
       expect(ctx.fetch).toBe(base.fetch);
     }
+    expect(inner.map((ctx) => ctx.execution === given)).toEqual([true, true, true]);
   });
 
   test("a header set by an attempt-order filter does not reach the next attempt", async () => {
@@ -173,7 +178,7 @@ describe("retryFilter", () => {
     });
     const client = HttpClient.builder().fetch(fetch).filter(retryFilter(policy), stamping).build();
 
-    const pending = client.get(URL_A).send();
+    const pending = client.get(URL_A).send(execution);
     await runWaits(time, 1);
     await pending;
 
@@ -188,7 +193,7 @@ describe("retryFilter", () => {
     const { fetch } = scriptedFetch(...responses);
     const client = HttpClient.builder().fetch(fetch).filter(retryFilter(policy)).build();
 
-    const pending = client.get(URL_A).send();
+    const pending = client.get(URL_A).send(execution);
     await runWaits(time, 2);
     const response = await pending;
 
@@ -205,7 +210,7 @@ describe("retryFilter", () => {
     const { fetch } = scriptedFetch(locked, respond(200));
     const client = HttpClient.builder().fetch(fetch).filter(retryFilter(policy)).build();
 
-    const pending = client.get(URL_A).text();
+    const pending = client.get(URL_A).text(execution);
     await runWaits(time, 1);
 
     await expect(pending).resolves.toBe("body 200");
@@ -219,7 +224,7 @@ describe("retryFilter", () => {
     const controller = new AbortController();
     const client = HttpClient.builder().fetch(fetch).filter(retryFilter(policy)).build();
 
-    const pending = client.get(URL_A).signal(controller.signal).send();
+    const pending = client.get(URL_A).signal(controller.signal).send(execution);
     pending.catch(() => {});
     await untilSleeping(time);
     const reason = new Error("caller gave up");
@@ -240,7 +245,7 @@ describe("retryFilter", () => {
       .build();
     const reason = new Error("already aborted");
 
-    await expect(client.get(URL_A).signal(AbortSignal.abort(reason)).send()).rejects.toBe(reason);
+    await expect(client.get(URL_A).signal(AbortSignal.abort(reason)).send(execution)).rejects.toBe(reason);
     expect(calls).toHaveLength(0);
     expect(seen[0]?.attributes.get(HttpResilienceAttributes.attempts)).toBe(0);
   });
@@ -256,7 +261,7 @@ describe("retryFilter", () => {
       },
     });
 
-    const response = await client.put(URL_A).body(stream).send();
+    const response = await client.put(URL_A).body(stream).send(execution);
 
     expect(response.status).toBe(503);
     expect(calls).toHaveLength(1);
@@ -267,10 +272,10 @@ describe("retryFilter", () => {
     const { fetch, calls } = scriptedFetch(respond(503), respond(503), respond(200));
     const client = HttpClient.builder().fetch(fetch).filter(retryFilter(policy)).build();
 
-    expect((await client.post(URL_A).body("x").send()).status).toBe(503);
+    expect((await client.post(URL_A).body("x").send(execution)).status).toBe(503);
     expect(calls).toHaveLength(1);
 
-    const pending = client.post(URL_A).body("x").attribute(RetryNonIdempotent, true).send();
+    const pending = client.post(URL_A).body("x").attribute(RetryNonIdempotent, true).send(execution);
     await runWaits(time, 1);
     expect((await pending).status).toBe(200);
     expect(calls).toHaveLength(3);
@@ -284,7 +289,7 @@ describe("retryFilter", () => {
       .filter(retryFilter(policy, { clock: time.clock }))
       .build();
 
-    const pending = client.get(URL_A).send();
+    const pending = client.get(URL_A).send(execution);
     await untilSleeping(time);
     await time.advance(BACKOFF_MS);
     expect(calls).toHaveLength(1);
@@ -303,7 +308,7 @@ describe("retryFilter", () => {
       .filter(retryFilter(policy, { maxRetryAfterMs: 1000 }))
       .build();
 
-    const response = await client.get(URL_A).send();
+    const response = await client.get(URL_A).send(execution);
 
     expect(response).toBe(capped);
     expect(response.bodyUsed).toBe(false);
@@ -319,7 +324,7 @@ describe("retryFilter", () => {
       .filter(capture("outer", Order.OBSERVABILITY, seen), retryFilter(policy))
       .build();
 
-    const succeeding = client.get(URL_A).send();
+    const succeeding = client.get(URL_A).send(execution);
     await runWaits(time, 1);
     await succeeding;
     expect(seen[0]?.attributes.get(HttpResilienceAttributes.attempts)).toBe(2);
@@ -329,7 +334,7 @@ describe("retryFilter", () => {
       .fetch(failing)
       .filter(capture("outer", Order.OBSERVABILITY, seen), retryFilter(policy))
       .build();
-    const rejected = failingClient.get(URL_A).send();
+    const rejected = failingClient.get(URL_A).send(execution);
     rejected.catch(() => {});
     await runWaits(time, 2);
     await expect(rejected).rejects.toThrow("down");
@@ -338,11 +343,12 @@ describe("retryFilter", () => {
 
   test("runs directly on a hand-made context, leaving it untouched", async () => {
     const { time, policy } = setup();
-    const root = createRootContext({ url: new URL(URL_A), method: "GET", headers: new Headers() }, async () => respond(200));
+    const root = createRootContext({ url: new URL(URL_A), method: "GET", headers: new Headers() }, async () => respond(200), execution);
     const attributes = new Map<string | symbol, unknown>();
     const base: HttpContext = {
       request: root.request,
       attributes,
+      execution,
       attempt: 9,
       fetch: root.fetch,
       replayable: true,

@@ -1,3 +1,4 @@
+import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { type HttpBody, isOneShotBody } from "./body";
 
 /** The request a filter chain carries towards dispatch; filters may change any field. */
@@ -16,6 +17,8 @@ export type HttpFetch = (input: string, init: RequestInit) => Promise<Response>;
 export interface HttpContext {
   /** The request as it stands; a filter may mutate it before calling `next`. */
   readonly request: HttpRequest;
+  /** The execution the call runs for, as given to the terminal method; every fork and attempt holds the same one. */
+  readonly execution: ExecutionContext;
   /** Values filters hand each other, shared by every fork of the call. */
   readonly attributes: Map<string | symbol, unknown>;
   /**
@@ -29,7 +32,7 @@ export interface HttpContext {
   readonly replayable: boolean;
   /**
    * A context for another attempt: its own copy of the URL and headers, the same body, signal and
-   * attributes, and `attempt` one higher.
+   * attributes and execution, and `attempt` one higher.
    */
   fork(): HttpContext;
 }
@@ -56,13 +59,21 @@ function sentOneShotBodies(): WeakSet<object> {
 
 class Context implements HttpContext {
   readonly request: HttpRequest;
+  readonly execution: ExecutionContext;
   readonly attributes: Map<string | symbol, unknown>;
   readonly attempt: number;
   readonly fetch: HttpFetch;
 
-  constructor(request: HttpRequest, fetch: HttpFetch, attributes: Map<string | symbol, unknown>, attempt: number) {
+  constructor(
+    request: HttpRequest,
+    fetch: HttpFetch,
+    execution: ExecutionContext,
+    attributes: Map<string | symbol, unknown>,
+    attempt: number,
+  ) {
     this.request = request;
     this.fetch = fetch;
+    this.execution = execution;
     this.attributes = attributes;
     this.attempt = attempt;
   }
@@ -78,7 +89,7 @@ class Context implements HttpContext {
 
 /**
  * A context for attempt number `attempt` of `source`'s call: its own copy of the URL and headers,
- * the same body, signal, attributes and fetch.
+ * the same body, signal, attributes, execution and fetch.
  *
  * Reads only the public {@link HttpContext} fields, so `source` may come from another resolved copy
  * of the package or be any object implementing the interface.
@@ -86,16 +97,17 @@ class Context implements HttpContext {
 export function createAttemptContext(source: HttpContext, attempt: number): HttpContext {
   const { url, method, headers, body, signal } = source.request;
   const request: HttpRequest = { url: new URL(url.href), method, headers: new Headers(headers), body, signal };
-  return new Context(request, source.fetch, source.attributes, attempt);
+  return new Context(request, source.fetch, source.execution, source.attributes, attempt);
 }
 
 /** Creates the root context of a logical call: attempt 1. */
 export function createRootContext(
   request: HttpRequest,
   fetch: HttpFetch,
+  execution: ExecutionContext,
   attributes: Map<string | symbol, unknown> = new Map(),
 ): HttpContext {
-  return new Context(request, fetch, attributes, 1);
+  return new Context(request, fetch, execution, attributes, 1);
 }
 
 /** Records the one-shot `body` as dispatched, for every call in the realm. */

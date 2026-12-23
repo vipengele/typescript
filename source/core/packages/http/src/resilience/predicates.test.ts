@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import {
   BulkheadFullError,
   CircuitOpenError,
@@ -10,6 +11,8 @@ import { createRootContext, type HttpFetch, type HttpRequest } from "../context"
 import { HttpConfigError } from "../errors/http-errors";
 import { defaultIsFailure, defaultRetryPredicate, HttpResilienceAttributes, RetryNonIdempotent } from "./predicates";
 
+const execution = ExecutionContext.root();
+
 const stubFetch: HttpFetch = async () => new Response("ok");
 
 const makeRequest = (overrides: Partial<HttpRequest> = {}): HttpRequest => ({
@@ -19,7 +22,7 @@ const makeRequest = (overrides: Partial<HttpRequest> = {}): HttpRequest => ({
   ...overrides,
 });
 
-const baseContext = (overrides: Partial<HttpRequest> = {}) => createRootContext(makeRequest(overrides), stubFetch);
+const baseContext = (overrides: Partial<HttpRequest> = {}) => createRootContext(makeRequest(overrides), stubFetch, execution);
 
 const thrown = (error: unknown): Outcome<unknown> => ({ ok: false, error });
 

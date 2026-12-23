@@ -1,9 +1,12 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
 import { createRateLimiter, isRateLimitExceededError } from "@vipengele/ts-core-resilience";
 import { describe, expect, test } from "vitest";
 import { HttpClient } from "../client";
 import { Order } from "../filter";
 import { rateLimiterFilter } from "./rate-limiter-filter";
+
+const execution = ExecutionContext.root();
 
 const URL_A = "https://h.test/a";
 const PERIOD_MS = 1000;
@@ -43,8 +46,8 @@ describe("rateLimiterFilter", () => {
       .filter(rateLimiterFilter(policy))
       .build();
 
-    await client.get(URL_A).send();
-    const second = client.get(URL_A).text();
+    await client.get(URL_A).send(execution);
+    const second = client.get(URL_A).text(execution);
     await untilSleeping(time);
     expect(calls).toBe(1);
     await time.advance(PERIOD_MS);
@@ -64,10 +67,10 @@ describe("rateLimiterFilter", () => {
       .filter(rateLimiterFilter(policy))
       .build();
 
-    await client.get(URL_A).send();
+    await client.get(URL_A).send(execution);
     const error = await client
       .get(URL_A)
-      .send()
+      .send(execution)
       .catch((caught: unknown) => caught);
 
     expect(isRateLimitExceededError(error)).toBe(true);
@@ -83,8 +86,8 @@ describe("rateLimiterFilter", () => {
     const caller = new AbortController();
     const reason = new Error("gave up");
 
-    await client.get(URL_A).send();
-    const second = client.get(URL_A).signal(caller.signal).send();
+    await client.get(URL_A).send(execution);
+    const second = client.get(URL_A).signal(caller.signal).send(execution);
     second.catch(() => {});
     await untilSleeping(time);
     caller.abort(reason);

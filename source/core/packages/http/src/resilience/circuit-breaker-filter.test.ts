@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { createCircuitBreaker, isCircuitOpenError } from "@vipengele/ts-core-resilience";
 import { describe, expect, test } from "vitest";
@@ -6,6 +7,8 @@ import type { HttpContext, HttpFetch } from "../context";
 import { filter, Order } from "../filter";
 import { circuitBreakerFilter } from "./circuit-breaker-filter";
 import { HttpResilienceAttributes } from "./predicates";
+
+const execution = ExecutionContext.root();
 
 const URL_A = "https://h.test/a";
 
@@ -56,11 +59,11 @@ describe("circuitBreakerFilter", () => {
     };
     const { client } = clientFor(fetch, circuitBreakerFilter(policy));
 
-    expect((await client.get(URL_A).send()).status).toBe(503);
-    expect((await client.get(URL_A).send()).status).toBe(503);
+    expect((await client.get(URL_A).send(execution)).status).toBe(503);
+    expect((await client.get(URL_A).send(execution)).status).toBe(503);
     const error = await client
       .get(URL_A)
-      .send()
+      .send(execution)
       .catch((caught: unknown) => caught);
 
     expect(isCircuitOpenError(error)).toBe(true);
@@ -72,7 +75,7 @@ describe("circuitBreakerFilter", () => {
     const { policy } = setup();
     const { client, contexts } = clientFor(async () => new Response("ok"), circuitBreakerFilter(policy));
 
-    await client.get(URL_A).send();
+    await client.get(URL_A).send(execution);
 
     expect(contexts[0]?.attributes.get(HttpResilienceAttributes.circuitState)).toBe("closed");
   });
@@ -88,7 +91,7 @@ describe("circuitBreakerFilter", () => {
 
     const error = await client
       .get(URL_A)
-      .send()
+      .send(execution)
       .catch((caught: unknown) => caught);
 
     expect(isCircuitOpenError(error)).toBe(true);
@@ -104,11 +107,11 @@ describe("circuitBreakerFilter", () => {
 
     await client
       .get(URL_A)
-      .send()
+      .send(execution)
       .catch(() => {});
     await client
       .get(URL_A)
-      .send()
+      .send(execution)
       .catch(() => {});
 
     expect(policy.state).toBe("open");
@@ -125,9 +128,9 @@ describe("circuitBreakerFilter", () => {
     });
     const { client } = clientFor(async () => new Response("down", { status: 503 }), lenient);
 
-    await client.get(URL_A).send();
-    await client.get(URL_A).send();
-    await client.get(URL_A).send();
+    await client.get(URL_A).send(execution);
+    await client.get(URL_A).send(execution);
+    await client.get(URL_A).send(execution);
 
     expect(policy.state).toBe("closed");
     expect(seen).toHaveLength(3);

@@ -1,9 +1,12 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createBulkhead, isBulkheadFullError } from "@vipengele/ts-core-resilience";
 import { describe, expect, test } from "vitest";
 import { HttpClient } from "../client";
 import type { HttpFetch } from "../context";
 import { Order } from "../filter";
 import { bulkheadFilter } from "./bulkhead-filter";
+
+const execution = ExecutionContext.root();
 
 const URL_A = "https://h.test/a";
 
@@ -27,10 +30,10 @@ describe("bulkheadFilter", () => {
     };
     const client = HttpClient.builder().fetch(fetch).filter(bulkheadFilter(policy)).build();
 
-    const first = client.get(URL_A).text();
+    const first = client.get(URL_A).text(execution);
     const error = await client
       .get(URL_A)
-      .send()
+      .send(execution)
       .catch((caught: unknown) => caught);
 
     expect(isBulkheadFullError(error)).toBe(true);
@@ -38,7 +41,7 @@ describe("bulkheadFilter", () => {
 
     release(new Response("first"));
     await expect(first).resolves.toBe("first");
-    const again = client.get(URL_A).text();
+    const again = client.get(URL_A).text(execution);
     release(new Response("again"));
     await expect(again).resolves.toBe("again");
     expect(calls).toBe(2);

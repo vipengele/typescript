@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
 import {
   createRegistry,
@@ -12,6 +13,8 @@ import type { HttpFetch } from "../context";
 import { isHttpConfigError, isHttpError } from "../errors/http-errors";
 import { type Filter, filter, Order } from "../filter";
 import { resilienceFilters } from "./resilience-filters";
+
+const execution = ExecutionContext.root();
 
 const URL_A = "https://h.test/a";
 const BACKOFF_MS = 100;
@@ -171,7 +174,7 @@ describe("resilienceFilters", () => {
       .filter(...resilienceFilters(registry, "api", { kinds: ["retry"], isFailure }))
       .build();
 
-    const pending = client.get(URL_A).text();
+    const pending = client.get(URL_A).text(execution);
     await untilSleeping(time);
     await time.advance(BACKOFF_MS);
 
@@ -195,11 +198,11 @@ describe("resilienceFilters", () => {
       .filter(...resilienceFilters(registry, "api", { isFailure: () => true }))
       .build();
 
-    await client.get(URL_A).send();
-    await client.get(URL_A).send();
+    await client.get(URL_A).send(execution);
+    await client.get(URL_A).send(execution);
     const error = await client
       .get(URL_A)
-      .send()
+      .send(execution)
       .catch((caught: unknown) => caught);
 
     expect(isCircuitOpenError(error)).toBe(true);
@@ -216,7 +219,7 @@ describe("resilienceFilters", () => {
       .filter(...resilienceFilters(registry, "api", { kinds: ["retry"], clock: time.clock }))
       .build();
 
-    const pending = client.get(URL_A).text();
+    const pending = client.get(URL_A).text(execution);
     await untilSleeping(time);
     await time.advance(2999);
     expect(calls()).toBe(1);
@@ -235,7 +238,7 @@ describe("resilienceFilters", () => {
       .filter(...resilienceFilters(registry, "api", { kinds: ["retry"], maxRetryAfterMs: 1000 }))
       .build();
 
-    const response = await client.get(URL_A).send();
+    const response = await client.get(URL_A).send(execution);
 
     expect(response.status).toBe(503);
     expect(calls()).toBe(1);
@@ -256,7 +259,7 @@ describe("resilienceFilters end to end", () => {
       .resilience(registry, "api", { clock: time.clock })
       .build();
 
-    const pending = client.get(URL_A).text();
+    const pending = client.get(URL_A).text(execution);
     await untilSleeping(time);
     await time.advance(1999);
     expect(calls()).toBe(1);
