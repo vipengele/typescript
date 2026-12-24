@@ -446,7 +446,8 @@ redactUrlsInText("request to https://example.com/p?token=abc failed", secretKeys
   (`?next=https%3A%2F%2Fu%3Apw%40example.com%2F`) is decoded once, read both as one whole URL and as
   text, redacted and encoded again, so its markers read `%5BREDACTED%5D`. A value with nothing to
   redact is kept as written; one that cannot be decoded becomes `[REDACTED]`.
-- A relative URL, and one percent-encoded more than once, are not found.
+- A relative URL, one percent-encoded more than once, and one percent-encoded outside a parameter
+  value, such as in a path segment, are not found.
 - `redactUrl`'s over-redaction applies: in a stack frame such as
   `http://localhost:5173/node_modules/@scope/x.js:1:2`, the text between `//` and the `@` is replaced.
 
