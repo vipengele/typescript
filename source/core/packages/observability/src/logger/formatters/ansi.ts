@@ -110,16 +110,17 @@ function renderError(error: SerializedError, prefix: string, indent: string): st
  * Formats a record for a colour terminal: the time as dim UTC ISO 8601 text, the level upper-cased
  * and padded in its {@link LEVEL_STYLES} colour, the category in bold, then the message unstyled.
  * Attributes follow as one compact `JSON.stringify` of the attribute object, in its key order, and
- * are left out when there are none. A record's error follows on the next lines with its stack,
+ * are left out when there are none. A record's `downstream_request_id` follows them as
+ * `downstream_request_id=<id>`, when it has one. A record's error follows on the next lines with its stack,
  * `cause` chain and `errors` entries. Every styled segment ends in a reset, so no style reaches the
  * message, the attributes or the error. The text is returned behind `"%s"`, so a `%` in user text
  * never reaches the console's format string.
  *
- * Control characters in the category, the message, the attributes and every error's type, message,
+ * Control characters in the category, the message, the attributes, the `downstream_request_id` and every error's type, message,
  * code, data and stack (C0 controls other than tab and newline, DEL and C1 controls, which
  * `JSON.stringify` leaves raw above U+001F) are shown as `\uXXXX` escapes, so
  * the only escape sequences reaching the terminal are the formatter's own styles. Every line of
- * the category and the message after the first is indented by {@link INDENT}, as error lines are,
+ * the category, the message and the `downstream_request_id` after the first is indented by {@link INDENT}, as error lines are,
  * so a newline in user text never starts a line that reads as a record of its own.
  */
 export const ansiFormatter: Formatter = {
@@ -130,6 +131,9 @@ export const ansiFormatter: Formatter = {
     let line = `${time} ${level} ${category} ${continued(visible(record.message))}`;
     if (Object.keys(record.attributes).length > 0) {
       line += ` ${visible(JSON.stringify(record.attributes))}`;
+    }
+    if (record.downstream_request_id !== undefined) {
+      line += ` downstream_request_id=${continued(visible(record.downstream_request_id))}`;
     }
     if (record.error !== undefined) {
       line += `\n${renderError(record.error, "", INDENT)}`;

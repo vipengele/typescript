@@ -88,6 +88,13 @@ describe("browserFormatter", () => {
     expect(args[6]).toBe(error);
   });
 
+  test("passes downstream_request_id after the attributes and ahead of the error", () => {
+    const error: SerializedError = { type: "Error", message: "boom" };
+    const attributes = Object.freeze({ orderId: "o-1" });
+    const args = browserFormatter.format({ ...RECORD, attributes, downstream_request_id: "d-1", error }, RESOURCE);
+    expect(args.slice(5)).toEqual([attributes, { downstream_request_id: "d-1" }, error]);
+  });
+
   test("passes the serialized error straight after the message when there are no attributes", () => {
     const error: SerializedError = { type: "Error", message: "boom" };
     const args = browserFormatter.format({ ...RECORD, level: "error", error }, RESOURCE);

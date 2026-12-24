@@ -117,6 +117,24 @@ describe("ansiFormatter", () => {
     expect(formatted(RECORD).endsWith("order placed")).toBe(true);
   });
 
+  test("writes downstream_request_id after the attributes and ahead of the error", () => {
+    const record: LogRecord = {
+      ...RECORD,
+      attributes: { orderId: "o-1" },
+      downstream_request_id: "d-1",
+      error: { type: "Error", message: "boom" },
+    };
+
+    expect(formatted(record)).toBe(`${TIME} ${INFO} ${CATEGORY} order placed {"orderId":"o-1"} downstream_request_id=d-1\n  Error: boom`);
+    expect(formatted(RECORD)).not.toContain("downstream_request_id");
+  });
+
+  test("shows controls in downstream_request_id as escapes and indents its later lines", () => {
+    expect(formatted({ ...RECORD, downstream_request_id: `d${RAW_ESC}\nforged` })).toBe(
+      `${TIME} ${INFO} ${CATEGORY} order placed downstream_request_id=d${SHOWN_ESC}\n  forged`,
+    );
+  });
+
   test("renders an error with its stack frames and cause chain on the following lines", () => {
     const error: SerializedError = {
       type: "Error",
