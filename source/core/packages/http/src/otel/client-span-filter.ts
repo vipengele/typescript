@@ -22,8 +22,9 @@ export type ClientSpanFilterOptions = {
   /**
    * How `url.full` is redacted. `policy` is added to `secretKeys`, never in place of it, so a key it
    * lists is redacted alongside the defaults. `except` is policy-wide once composed, so an `except` in
-   * `policy` also exempts a `secretKeys` key it matches: a deliberate opt-out. The policy given to
-   * `loggingFilter` is not picked up: each filter takes its own.
+   * `policy` also exempts a `secretKeys` key it matches: a deliberate opt-out. Only `keys` and
+   * `except` apply to a URL: `detectors` are ignored, so a sensitive query parameter has to be matched by
+   * name in `keys`. The policy given to `loggingFilter` is not picked up: each filter takes its own.
    */
   readonly redaction?: { readonly policy?: RedactionPolicy };
 };

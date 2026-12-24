@@ -162,8 +162,9 @@ await runInSpan(ctx, "load things", (inner) => client.get("/things").json<{ item
 ```
 
 `url.full` is redacted with `secretKeys`, a URL nested in a query value included.
-`clientSpanFilter({ redaction: { policy } })` adds `policy` to `secretKeys`. The policy given to
-`loggingFilter` is not picked up, so pass it to both.
+`clientSpanFilter({ redaction: { policy } })` adds `policy` to `secretKeys`. Only its `keys`
+and `except` apply to a URL: `detectors` are ignored, so list a sensitive query parameter by name in
+`keys`. The policy given to `loggingFilter` is not picked up, so pass it to both.
 
 The client span is not made OpenTelemetry's active span, so a `fetch` auto-instrumentation can
 overwrite `traceparent`. It is not put on the call's context either: a record logged inside the chain
@@ -258,8 +259,12 @@ const client = HttpClient.builder().filter(loggingFilter()).build();
 ```
 
 The record is written at `info` for a success, so a category with nothing configured (`warn`) shows
-only failures until `vipengele.http` is raised. `logCircuitTransitions(registry.events)` writes a
-`warn` record for each circuit breaker state change.
+only failures until `vipengele.http` is raised. `loggingFilter({ redaction: { policy } })` adds
+`policy` to `secretKeys` for URLs and, with `headers: true`, for headers. Only its `keys` and `except`
+apply: `detectors` are ignored, so list a sensitive query parameter or header by name in `keys`.
+
+`logCircuitTransitions(registry.events)` writes a `warn` record for each circuit breaker state
+change.
 
 ## Testing
 

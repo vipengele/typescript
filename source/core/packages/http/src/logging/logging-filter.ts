@@ -26,6 +26,8 @@ export type LoggingFilterOptions = {
    * How every URL and header is redacted. `policy` is added to `secretKeys`, never in place of it, so
    * a key it lists is redacted alongside the defaults. `except` is policy-wide once composed, so an
    * `except` in `policy` also exempts a `secretKeys` key it matches: a deliberate opt-out.
+   * Only `keys` and `except` apply: `detectors` are ignored, so a sensitive query parameter or header
+   * has to be matched by name in `keys`.
    */
   readonly redaction?: { readonly policy?: RedactionPolicy };
 };

@@ -289,8 +289,9 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").filter(cl
   and ends when the response arrives, before the body is read. A status of 400 or more, or a throw,
   marks it failed; a throw adds `error.type` and never the error's message.
 - `url.full` is redacted with `secretKeys`, a URL nested in a query value included.
-  `clientSpanFilter({ redaction: { policy } })` adds `policy` to `secretKeys`. The policy given to
-  `loggingFilter` is not picked up, so pass it to both.
+  `clientSpanFilter({ redaction: { policy } })` adds `policy` to `secretKeys`. Only its `keys`
+  and `except` apply to a URL: `detectors` are ignored, so list a sensitive query parameter by name in
+  `keys`. The policy given to `loggingFilter` is not picked up, so pass it to both.
 - The filter owns `traceparent` and `tracestate`: a value the request already carries is removed, and
   the registered OpenTelemetry propagator writes the span's. With no propagator registered, neither
   header is sent. Baggage is not propagated.
@@ -375,6 +376,8 @@ const client = HttpClient.builder().filter(loggingFilter()).build();
   never in place of it: `secretKeys` leaves a bare `key` or `sig` parameter alone, and
   `{ policy: { keys: [{ segments: "key" }, { segments: "sig" }] } }` covers them too. An `except` in
   that policy applies to the whole composed policy, so it can exempt a `secretKeys` key on purpose.
+  Only `keys` and `except` apply: `detectors` are ignored, so list a sensitive query parameter or
+  header by name in `keys`.
 - `url.full` and `error.message` are redacted whole and cut to 8192 UTF-16 code units, with
   `…[truncated]` appended, only after every redaction pass, so a cut never lands inside a secret
   that a later pass would then fail to recognise.
