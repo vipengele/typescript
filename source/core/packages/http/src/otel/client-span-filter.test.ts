@@ -74,6 +74,27 @@ describe("clientSpanFilter", () => {
     expect(span.status.code).toBe(SpanStatusCode.UNSET);
   });
 
+  test("redacts a parameter the given policy matches, alongside the secretKeys ones", async () => {
+    const http = HttpClient.builder()
+      .fetch(scriptedFetch(ok).fetch)
+      .filter(clientSpanFilter({ redaction: { policy: { keys: ["email"] } } }))
+      .build();
+
+    await http.get(`${URL_A}?email=ada@example.test&token=secret&page=2`).send(execution);
+
+    expect(onlySpan().attributes["url.full"]).toBe(`${URL_A}?email=[REDACTED]&token=[REDACTED]&page=2`);
+  });
+
+  test("redacts the credentials of a URL nested in a query value", async () => {
+    const { fetch } = scriptedFetch(ok);
+
+    await client(fetch).build().get(`${URL_A}?target=https://svc:hunter2@internal.test/`).send(execution);
+
+    const url = onlySpan().attributes["url.full"];
+    expect(url).toContain("internal.test");
+    expect(url).not.toContain("hunter2");
+  });
+
   test("parents the span on the one the ExecutionContext holds", async () => {
     const { fetch, sent } = scriptedFetch(ok);
     const holding = execution.withSpan({ spanContext: () => held });

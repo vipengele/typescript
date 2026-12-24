@@ -105,7 +105,8 @@ ADR-0035 (`0035-response-cache-revalidates-every-read-and-never-substitutes-a-st
   `CORRELATION_HEADERS` attribute for requests made outside the chain.
 - `src/otel/` holds `./otel`, never re-exported from the root: `client-span-filter.ts`
   (`clientSpanFilter`, `"client-span"` at `Order.TRACING`). The parent is the span on
-  `ctx.execution`, never the ambient one; the filter owns `traceparent`/`tracestate`, injects no
+  `ctx.execution`, never the ambient one; `url.full` is redacted like a URL in a message, with
+  `options.redaction.policy` added to `secretKeys` (`loggingFilter`'s policy is not picked up); the filter owns `traceparent`/`tracestate`, injects no
   baggage and records no error message. `isolation.node.test.ts` bundles the built `dist/`, so it
   needs this package built first.
 - `src/logging/` holds `./logging` (ADR-0032), never re-exported from the root: `logging-filter.ts`

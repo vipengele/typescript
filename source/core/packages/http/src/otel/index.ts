@@ -1,1 +1,1 @@
-export { clientSpanFilter } from "./client-span-filter";
+export { type ClientSpanFilterOptions, clientSpanFilter } from "./client-span-filter";

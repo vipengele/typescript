@@ -285,9 +285,12 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").filter(cl
 
 - The span is named by the request method and is a child of the span the call's `ExecutionContext`
   holds; with none it starts a trace, since a span that is only active belongs to other work.
-- It carries `http.request.method`, `url.full` (through `redactUrl`) and `http.response.status_code`,
+- It carries `http.request.method`, `url.full` and `http.response.status_code`,
   and ends when the response arrives, before the body is read. A status of 400 or more, or a throw,
   marks it failed; a throw adds `error.type` and never the error's message.
+- `url.full` is redacted with `secretKeys`, a URL nested in a query value included.
+  `clientSpanFilter({ redaction: { policy } })` adds `policy` to `secretKeys`. The policy given to
+  `loggingFilter` is not picked up, so pass it to both.
 - The filter owns `traceparent` and `tracestate`: a value the request already carries is removed, and
   the registered OpenTelemetry propagator writes the span's. With no propagator registered, neither
   header is sent. Baggage is not propagated.

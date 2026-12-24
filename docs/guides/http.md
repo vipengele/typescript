@@ -161,6 +161,10 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").filter(cl
 await runInSpan(ctx, "load things", (inner) => client.get("/things").json<{ items: string[] }>(inner));
 ```
 
+`url.full` is redacted with `secretKeys`, a URL nested in a query value included.
+`clientSpanFilter({ redaction: { policy } })` adds `policy` to `secretKeys`. The policy given to
+`loggingFilter` is not picked up, so pass it to both.
+
 The client span is not made OpenTelemetry's active span, so a `fetch` auto-instrumentation can
 overwrite `traceparent`. It is not put on the call's context either: a record logged inside the chain
 carries the parent span's IDs.
