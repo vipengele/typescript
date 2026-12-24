@@ -240,9 +240,10 @@ active in OpenTelemetry is not read.
 browser page or web worker every context shares one trail; elsewhere `newUnitOfWork` and
 `continueFrom` begin a new one. The error reporter attaches the trail of the context it captures
 under. Automatic breadcrumbs record into the Root Context's trail. On a server that trail is shared by
-every concurrent request, so a server that must keep tenants apart passes
-`autoBreadcrumbs({ console: false, fetch: false, xhr: false })` and records per-request steps with
-`context.addBreadcrumb`.
+every concurrent request, so `autoBreadcrumbs` records console, `fetch` and XHR breadcrumbs by default
+only in a browser page or a worker. Switching one on elsewhere, as in
+`autoBreadcrumbs({ console: true })`, lets an event captured under the root carry other requests'
+messages and URLs. Record per-request steps with `context.addBreadcrumb`.
 
 ## Recognising a context
 

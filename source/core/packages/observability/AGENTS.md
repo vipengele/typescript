@@ -228,7 +228,9 @@ package built first (`turbo.json` here, and the `setup` step in `.lydite/compone
 ## Automatic breadcrumbs (`src/errors/integrations/auto-breadcrumbs/`, `src/breadcrumb-suppression.ts`)
 
 - `autoBreadcrumbs` is an `Integration` recording console, fetch, XHR, navigation and click breadcrumbs
-  into the Root Context's trail. Each global is patched at most once per realm through a `globalThis` slot
+  into the Root Context's trail. Console, fetch and XHR are on by default only when `detectRuntime` says
+  `browser` or `worker`; elsewhere concurrent requests share that trail, so they need an explicit `true`
+  or options object. Each global is patched at most once per realm through a `globalThis` slot
   (`Symbol.for("vipengele:breadcrumbs:instrumentation:<type>:v1")`, `registry.ts`); every install joins
   the slot's list, the oldest live install's options apply, and a restore only undoes a property that
   still holds its own wrapper. Per-property patching is fallible: a failed assignment is skipped

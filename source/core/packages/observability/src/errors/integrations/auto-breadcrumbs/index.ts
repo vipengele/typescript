@@ -1,4 +1,5 @@
 import { type Clock, systemClock } from "@vipengele/ts-core-common";
+import { detectRuntime, type Runtime } from "@vipengele/ts-core-common/runtime";
 import { type RedactionPolicy, secretKeys } from "@vipengele/ts-core-redaction";
 import type { Integration } from "../../integration";
 import { ReporterConfigError } from "../../reporter-config-error";
@@ -52,8 +53,10 @@ export interface ClickBreadcrumbsOptions {
 }
 
 /**
- * What {@link autoBreadcrumbs} accepts. Each breadcrumb type is on by default wherever the runtime
- * has its global: `false` turns it off, and an options object turns it on and configures it.
+ * What {@link autoBreadcrumbs} accepts. `false` turns a breadcrumb type off, and `true` or an options
+ * object turns it on wherever the runtime has its global. Left out, `navigation` and `clicks` are on,
+ * and `console`, `fetch` and `xhr` are on only in a browser page or a worker: in any other runtime
+ * every concurrent request shares the trail they record into.
  */
 export interface AutoBreadcrumbsOptions {
   /** Each call to `console.debug`, `info`, `log`, `warn` and `error`, in category `"console"`. */
@@ -85,6 +88,13 @@ const TYPES = ["console", "fetch", "xhr", "navigation", "clicks"] as const;
 
 type BreadcrumbType = (typeof TYPES)[number];
 
+/** The types off by default on a server, where their crumbs would mix concurrent requests in the one root trail. */
+const OFF_ON_SERVERS: ReadonlySet<BreadcrumbType> = new Set(["console", "fetch", "xhr"]);
+
+function onByDefault(type: BreadcrumbType, runtime: Runtime): boolean {
+  return !OFF_ON_SERVERS.has(type) || runtime === "browser" || runtime === "worker";
+}
+
 /** Every option resolved and frozen; a type set to `undefined` is off. */
 interface Resolved {
   readonly clock: Clock;
@@ -110,9 +120,9 @@ function isRedactionPolicy(value: unknown): value is RedactionPolicy {
   return isRecord(value) && Array.isArray(value.keys) && isOptionalArray(value.except) && isOptionalArray(value.detectors);
 }
 
-function resolveToggle(type: BreadcrumbType, toggle: unknown): boolean {
+function resolveToggle(type: BreadcrumbType, toggle: unknown, runtime: Runtime): boolean {
   if (toggle === undefined) {
-    return true;
+    return onByDefault(type, runtime);
   }
   if (typeof toggle === "boolean") {
     return toggle;
@@ -144,7 +154,7 @@ function resolveSelectorAttributes(clicks: unknown): readonly string[] {
   return Object.freeze(copy as string[]);
 }
 
-function resolve(given: unknown): Resolved {
+function resolve(given: unknown, runtime: Runtime): Resolved {
   const options = given === undefined ? {} : given;
   if (!isRecord(options)) {
     throw new ReporterConfigError(`Invalid autoBreadcrumbs options ${describe(options)}: expected an object.`);
@@ -159,7 +169,7 @@ function resolve(given: unknown): Resolved {
   }
   const enabled = {} as Record<BreadcrumbType, boolean>;
   for (const type of TYPES) {
-    enabled[type] = resolveToggle(type, options[type]);
+    enabled[type] = resolveToggle(type, options[type], runtime);
   }
   return Object.freeze({
     clock: clock as Clock,
@@ -192,12 +202,16 @@ function install(resolved: Resolved, targets: AutoBreadcrumbsTargets): (() => vo
 
 /**
  * {@link autoBreadcrumbs}, instrumenting the globals `targets` gives rather than the realm's own.
- * `targets` is read at each `setup`.
+ * `targets` is read at each `setup`, and `runtime` decides which types are on by default.
  *
  * @throws {ReporterConfigError} As {@link autoBreadcrumbs} does.
  */
-export function createAutoBreadcrumbs(options: AutoBreadcrumbsOptions | undefined, targets: () => AutoBreadcrumbsTargets): Integration {
-  const resolved = resolve(options);
+export function createAutoBreadcrumbs(
+  options: AutoBreadcrumbsOptions | undefined,
+  targets: () => AutoBreadcrumbsTargets,
+  runtime: Runtime,
+): Integration {
+  const resolved = resolve(options, runtime);
   return {
     name: "autoBreadcrumbs",
     setup() {
@@ -219,8 +233,12 @@ function realmTargets(): AutoBreadcrumbsTargets {
 /**
  * Creates an {@link Integration} that records Breadcrumbs from the runtime's own globals into the
  * Root Context's trail, since a global has no Execution Context to take: console calls, `fetch` and `XMLHttpRequest` requests, `history`
- * navigations and clicks on the document. Each type is on wherever the runtime has its global and
- * is skipped silently where it does not, so in Node only console and fetch install.
+ * navigations and clicks on the document. A type whose global the runtime lacks is skipped silently.
+ *
+ * Console, `fetch` and `XMLHttpRequest` breadcrumbs are on by default only in a browser page or a
+ * worker, so on a server nothing installs unless `options` names it. A server's Root Context trail is
+ * shared by every concurrent request: with one of these switched on there, an event captured under
+ * the root can carry console messages and URLs from other requests.
  *
  * Every URL a breadcrumb records is redacted with `redaction` before it is stored. A click is
  * recorded as the clicked element's selector, built from tag names, ids, classes and the listed
@@ -238,5 +256,5 @@ function realmTargets(): AutoBreadcrumbsTargets {
  * a `RedactionPolicy`; or `clock` is not a function.
  */
 export function autoBreadcrumbs(options?: AutoBreadcrumbsOptions): Integration {
-  return createAutoBreadcrumbs(options, realmTargets);
+  return createAutoBreadcrumbs(options, realmTargets, detectRuntime());
 }

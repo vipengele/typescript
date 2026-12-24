@@ -1084,7 +1084,8 @@ web worker, where every context shares one. `data` is normalized and the entry f
 recorded, and `time` (epoch milliseconds) defaults to the system clock. The call never throws: an
 input without a string `message` is dropped.
 [Automatic breadcrumbs](#automatic-breadcrumbs) records console, `fetch`, `XMLHttpRequest`, navigation and
-click crumbs without a call to `addBreadcrumb`; it redacts their URLs when it records them, and leaves
+click crumbs without a call to `addBreadcrumb`, the first three by default only in a browser page or a
+worker; it redacts their URLs when it records them, and leaves
 console messages and click selectors to the redaction stage, like any other crumb.
 
 ```ts
@@ -1432,16 +1433,18 @@ const reporter = createReporter((builder) =>
 );
 ```
 
-> **Warning: a server's Root Context trail is shared by every concurrent request.** An event
-> captured under the root, every `globalHandlers` event included, can carry console messages and
-> `fetch`/`XMLHttpRequest` URLs from other requests and tenants. A server that must keep tenants
-> apart passes `autoBreadcrumbs({ console: false, fetch: false, xhr: false })` and records
-> per-request steps with `context.addBreadcrumb`.
+**On a server** — `console`, `fetch` and `xhr` are on by default only in a browser page or a worker.
+In any other runtime (Node, Deno, Bun, an edge runtime or an unknown one) they are off, because every
+concurrent request shares the Root Context's trail. Switching one on there, as in
+`autoBreadcrumbs({ console: true, fetch: true })`, means an event captured under the root, every
+`globalHandlers` event included, can carry console messages and request URLs from other requests and
+tenants. Record per-request steps with `context.addBreadcrumb` instead.
 
-- **Toggles** — `console`, `fetch`, `xhr`, `navigation` and `clicks`. Each is on by default wherever
-  the runtime has its global and is skipped silently where it does not: in Node only `console` and
-  `fetch` install, in the browser all five. `false` turns a type off, `true` or an options object
-  turns it on. Only `clicks` has an option of its own, `selectorAttributes`.
+- **Toggles** — `console`, `fetch`, `xhr`, `navigation` and `clicks`. `false` turns a type off, `true`
+  or an options object turns it on. Left out, `navigation` and `clicks` are on, and the other three
+  follow the runtime as above. A type whose global the runtime lacks is skipped silently, so in a
+  browser page all five install by default and in Node none does. Only `clicks` has an option of its
+  own, `selectorAttributes`.
 - **`redaction`** — the `RedactionPolicy` every recorded URL is redacted with. Defaults to
   `secretKeys`. It does not apply to console messages or click selectors.
 - **`clock`** — supplies each crumb's `time` and each request's `duration_ms`. Defaults to

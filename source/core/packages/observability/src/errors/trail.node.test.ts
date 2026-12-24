@@ -48,7 +48,7 @@ describe("the trail of an event on a server", () => {
 
   it("holds nothing of the root's, neither a breadcrumb added to it nor one recorded automatically", async () => {
     const transport = createTestTransport();
-    const reporter = createReporter((b) => b.transport(transport).add(autoBreadcrumbs({ fetch: false })));
+    const reporter = createReporter((b) => b.transport(transport).add(autoBreadcrumbs({ console: true })));
     const [first, second] = twoRequests();
     const root = ExecutionContext.root();
     root.addBreadcrumb({ message: "from the root" });

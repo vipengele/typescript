@@ -65,6 +65,10 @@ one realm.
    start time are read when the request starts (for XHR, at `send`), so a request that settles after
    every install is torn down still records with what it started under.
    Event-time redaction (ADR-0027 item 8) still runs over the crumb on top.
+8. **Console, fetch and XHR are on by default only in a browser page or a worker**, as `detectRuntime`
+   reports it. In any other runtime every concurrent request shares the root's trail (item 7), so an
+   event captured under the root would carry other requests' messages and URLs. There the application
+   switches a type on explicitly. Navigation and clicks are on by default everywhere.
 
 ## Narrowing ADR-0027 item 8
 
