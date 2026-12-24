@@ -8,6 +8,7 @@ describe("Order", () => {
   test("places the built-in filters from outermost to innermost", () => {
     expect(Order).toEqual({
       OBSERVABILITY: 100,
+      CORRELATION: 125,
       RESPONSE_CACHE: 150,
       AUTH: 200,
       RETRY: 1000,
