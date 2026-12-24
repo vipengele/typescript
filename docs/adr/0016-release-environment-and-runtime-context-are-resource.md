@@ -1,7 +1,6 @@
 # Release, environment and runtime context are Resource, and the Reporter gates on the environment
 
-The Resource the root Scope holds (`0006-one-scope-tree-shared-by-the-logger-and-the-reporter.md`)
-has eleven reserved keys:
+The Resource `Scope.resource()` returns has eleven reserved keys:
 
 | Key | Set by | Vocabulary |
 |---|---|---|

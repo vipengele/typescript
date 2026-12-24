@@ -2,14 +2,13 @@
 
 An error written with `log.error(message, error)` is an error the program caught and chose to log. It
 should reach the Reporter's Transport without the application calling `captureException` beside every
-log call. This records where that bridge lives, how the active span reaches an Error Event, and how a
+log call. This records where that bridge lives, how a span reaches an Error Event, and how a
 Log Record maps onto an event.
 
 ## Context
 
 The logger and the Reporter are two entry points of one package, and an application that only logs
-should bundle no reporter code. The active-span reader (`readActiveTrace`) is reachable only from the
-logger, while an Error Event needs the same span. The bridge from a Log Record to an Error Event needs
+should bundle no reporter code. A Log Record and an Error Event need the same span reader. The bridge from a Log Record to an Error Event needs
 the `LogRecord` and `Sink` types.
 
 ## The surface
@@ -33,16 +32,16 @@ else implements it.
 
 ## Trace
 
-- The active-span reader (`readActiveTrace`, `LogTrace` and the guards) lives in `src/trace.ts`,
-  imported by both entry points. There is no shim re-exporting it from `logger/`, so shipped `errors/`
-  needs no runtime import from `logger/`.
-- `ErrorEvent.trace` is typed `LogTrace`. The `enrich` stage reads the active span for every capture,
-  global handlers included; with no span the event has no `trace` key.
-- On the sink path the record's own `trace` wins over the live span: the record was written where the
-  span was active, and the sink may run elsewhere.
-- Redaction never touches `trace`: identifiers of a fixed shape are not caller data, as on the Log Record (`0021`).
-- After processors and `beforeSend`, a `trace` that fails the guards is dropped and the event kept, so
-  a Transport never sees a malformed id. A processor may still add, replace or strip it.
+- `LogTrace`, the span reader and the guards live in `src/trace.ts`, imported by both entry points.
+  There is no shim re-exporting it from `logger/`, so shipped `errors/` needs no runtime import from
+  `logger/`.
+- `ErrorEvent.trace` is typed `LogTrace`. The `enrich` stage takes it from the span the Execution
+  Context holds (ADR-0045), global handlers included, which capture under the Root Context. With no
+  valid span the event has no `trace` key.
+- On the sink path the event takes the record's own `trace` and context fields: the sink may run
+  elsewhere.
+- Redaction never touches `trace`: identifiers of a fixed shape are not caller data.
+- A processor and `beforeSend` cannot add, replace or strip `trace` or the context fields.
 
 ## The mapping
 
@@ -51,16 +50,15 @@ else implements it.
   value. It is bounded by the logger's serialization limits, not the Reporter's `limits(...)`, except
   that each link's frames are cut to `maxBreadth`.
 - **Level.** The record's level.
-- **Attributes.** The record's attributes, which already carry the Scope as it was when the record
-  was written, plus `logger.category` and `logger.message`. The Scope is not read again at capture: a
-  sink behind `createBatchingSink` writes later under an unrelated Scope, and a key a log processor
-  stripped from the record would otherwise come back from it.
+- **Attributes.** The record's attributes, which already carry the context's properties as they were
+  when the record was written, plus `logger.category` and `logger.message`. The context is not read
+  again at capture: a key a log processor stripped from the record would otherwise come back from it.
 - **Mechanism.** `{ handled: true, source: "logger" }`.
 - **Time.** The Reporter's clock.
 - **Selection.** A record that carries an `error` at `minLevel` (default `"error"`) or above. A bare
   error message has nothing to report as an exception and is ignored. An invalid `minLevel` throws
   `ReporterConfigError`.
-- **Stages.** Every pipeline stage applies; `enrich` skips only the Scope read. The event is handled, so deduplication and the rate limit
+- **Stages.** Every pipeline stage applies; `enrich` skips only the reading of an Execution Context. The event is handled, so deduplication and the rate limit
   bound it (`0020`). The logger's attributes are already redacted and the Reporter redacts again,
   which is idempotent.
 - **Re-entrancy.** A write that arrives while the same sink's own capture is on the stack is dropped,

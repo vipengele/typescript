@@ -55,6 +55,8 @@ targets (v1.37) is a constant in the Transport, raised deliberately rather than 
 
 ## The Scope and OpenTelemetry's context are independent
 
+Superseded by [`0043-execution-context-is-passed-explicitly-and-required-to-log.md`](0043-execution-context-is-passed-explicitly-and-required-to-log.md) and [`0045-the-context-holds-its-span-and-descends-from-one-realm-root.md`](0045-the-context-holds-its-span-and-descends-from-one-realm-root.md): there is no ambient Scope, and `trace` comes from the span an ExecutionContext holds.
+
 See ADR-0006: the Scope is never carried inside OpenTelemetry's `Context`, and neither creates the
 other.
 

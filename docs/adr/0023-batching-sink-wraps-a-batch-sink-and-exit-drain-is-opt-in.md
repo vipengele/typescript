@@ -6,7 +6,7 @@ a `Promise` — so a target that can send many records at once (an HTTP endpoint
 pays one call per batch. A plain `Sink` is accepted too, replayed one record at a time in order.
 The wrapper returns `Sink & { flush; close }`, as `createOtlpLogSink` does; `Sink` and the provider
 gain no lifecycle members, since the `(record, resource)` arity is the shared
-`vipengele.logger.provider.v1` slot protocol (ADR-0005, ADR-0022).
+`vipengele.logger.provider.v2` slot protocol (ADR-0005, ADR-0022).
 
 One batch is in flight at a time and a returned `Promise` is awaited before the next. The wrapper
 does not retry: retry belongs to the destination, as it does to a Transport (ADR-0010). A batch

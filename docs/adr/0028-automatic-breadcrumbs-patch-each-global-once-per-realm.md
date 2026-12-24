@@ -60,11 +60,10 @@ one realm.
    through `redactUrl` from `@vipengele/ts-core-redaction`, with `secretKeys` unless the
    integration's `redaction` option names another policy. A URL the policy fails on is replaced
    whole by a placeholder. The buffer never holds a raw URL.
-7. **A request's crumb records into the Unit of Work that started it.** A fetch or XHR wrapper
-   captures the current Scope when the request starts (for XHR, at `send`) and records there when
-   it settles, wherever the settlement runs. The options, the suppression answer and the start time
-   are read at the same moment, so a request that settles after every install is torn down still
-   records with what it started under.
+7. **A request's crumb records into the Root Context's trail**, as every automatic breadcrumb does:
+   a global has no Execution Context to take (ADR-0045). The options, the suppression answer and the
+   start time are read when the request starts (for XHR, at `send`), so a request that settles after
+   every install is torn down still records with what it started under.
    Event-time redaction (ADR-0027 item 8) still runs over the crumb on top.
 
 ## Narrowing ADR-0027 item 8
@@ -82,7 +81,7 @@ changes.
 
 ADR-0012 declines a `Symbol.for` guard on `globalHandlers` because the second Reporter "would silently
 capture nothing": each Reporter is its own destination, and each listener sees every error. A
-patch of a global has no such independence. Every Reporter reads one shared trail (ADR-0027 item 7),
+patch of a global has no such independence. Every Reporter reads the same trail (ADR-0027 item 7),
 so a second wrapper records into the buffer the first already fills, and the trail would hold each
 event twice. One patch per realm gives every Reporter the whole trail. The guard costs no capture.
 
@@ -114,7 +113,7 @@ event twice. One patch per realm gives every Reporter the whole trail. The guard
 - A fetch or XHR that settles after every install is torn down still records, with the options it
   saw when it started.
 - A console crumb holds the logged text, unredacted, in the shared trail until an event attaches
-  it. Anything that reads the raw trail before the redaction stage sees that text: `breadcrumbs()`
-  from `@vipengele/ts-core-common/scope`, and a Reporter's `beforeBreadcrumb` hook, which runs in
+  it. Anything that reads the raw trail before the redaction stage sees that text: the
+  framework-internal `contextBreadcrumbs()`, and a Reporter's `beforeBreadcrumb` hook, which runs in
   the enrich stage ahead of redaction. A secret logged to the console is masked in the event, not
   in the buffer.

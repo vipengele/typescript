@@ -10,7 +10,7 @@ interface Integration {
 }
 
 interface IntegrationHost {
-  capture(error: unknown, context: { mechanism: Mechanism; level?: Level; attributes?: AttributesInput }): string;
+  capture(context: ExecutionContext, error: unknown, options: { mechanism: Mechanism; level?: Level; attributes?: AttributesInput }): string;
   flush(timeoutMs?: number): Promise<boolean>;
 }
 ```

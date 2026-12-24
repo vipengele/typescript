@@ -21,47 +21,29 @@ A sub-path needs both a `tsup.config.ts` `entry` and a `package.json` `exports` 
 
 ## Scope (`src/scope`, `./scope`)
 
-- `Scope` is the ambient context tree: `current`, `propagate`, `inherit`, `isolated`, `resource`,
-  `setResource`, `setUser`, `setTag`, `setContext`, `addBreadcrumb`, `useCarrier`. Its root holds the
-  eleven reserved Resource keys (`service.name`, `service.version`, `service.dist`,
-  `deployment.environment.name`, `process.runtime.name`, `process.runtime.version`, `os.type`,
-  `os.version`, `browser.name`, `browser.version`, `device.type`; ADR-0016) and never changes except
-  through `setResource`.
-- `Scope.resource()` returns the `Resource` (exported type) read from the realm's one root,
-  whatever scope is current, as a frozen per-call snapshot. The logger passes it to every Sink per
+- `Scope` is `{ resource, setResource }`, the realm's `Resource` (`resource.ts`), behind a
+  `Symbol.for("vipengele:scope:resource")` `globalThis` slot. It holds the eleven reserved Resource
+  keys (`service.name`, `service.version`, `service.dist`, `deployment.environment.name`,
+  `process.runtime.name`, `process.runtime.version`, `os.type`, `os.version`, `browser.name`,
+  `browser.version`, `device.type`; ADR-0016). There is no ambient scope (ADR-0043).
+- `Scope.resource()` returns a frozen per-call snapshot. The logger passes it to every Sink per
   record and the reporter to every Transport per event; it is a function, not a captured value,
-  because `Scope.setResource(partial)` can change the root after a Logger or Reporter exists.
-- `setResource` (`root.ts`) swaps the root's frozen attribute bag for a new frozen one on the same
-  node, so every scope and every package copy reads the merged values via the `Symbol.for` slots. A
-  key that is `undefined` or not a string is skipped, an unknown key ignored, and it never throws.
-- `setUser`/`setTag`/`setContext` write flat dotted keys (`user.id`/`user.email`/`user.username`;
-  the plain key; `name.field`, one level deep) to the current scope. `writeAll` validates every key
-  (`assertSettable`) before writing any, so a Resource key throws `ReservedScopeKeyError` with
-  nothing half-written; `setContext`'s `name` must be a non-empty string (`TypeError`).
-- `snapshot(scope)` (framework-internal, exported from `./scope`) flattens a scope and its non-root
-  ancestors into one prototype-less record, innermost wins, never the Resource. Only the reporter's
-  enrich stage uses it; `Scope` itself exposes no ancestry (ADR-0006).
-- Breadcrumbs (`breadcrumbs.ts`, ADR-0027): each node holds a plain-array buffer in its own
-  `Symbol.for("vipengele:scope:breadcrumbs")` slot, outside the attribute bag. A child of the root
-  (`isolated`, the default scope) gets a fresh buffer; any other child (`inherit`) shares its
-  parent's, so one Unit of Work has one trail. `Scope.addBreadcrumb(input)` stores a deep-frozen
-  `Breadcrumb` (`data` through `normalizeAttributes`, `time` defaulting to `systemClock`), keeps the
-  newest 100, and never throws: a non-string `message` drops the entry, a bad `category`/`level`/`data`
-  drops that field. `breadcrumbs(scope)` (framework-internal, exported from `./scope`) returns a
-  copy, oldest first. A node another copy built without the slot reads empty and ignores records.
-- `@isolatedScope`/`@scoped` support both decorator dialects (`agentic/rules/method-decorator-supports-both-dialects.md` at the repo root).
+  because `Scope.setResource(partial)` can change the Resource after a Logger or Reporter exists.
+- `setResource` installs a new frozen object, so every package copy reads the merged values. A key
+  that is `undefined` or not a string is skipped, an unknown key ignored, and it never throws.
 
 ## Execution Context (`src/execution-context`, `./execution-context`)
 
 - `ExecutionContext` (ADR-0043, ADR-0045; `docs/guides/execution-context.md`) is passed as an
-  argument and is separate from the ambient `Scope`. `root.ts` holds the realm's root in the
+  argument. `root.ts` holds the realm's root in the
   `Symbol.for("vipengele:execution-context:v1")` `globalThis` slot; `node.ts` holds the contexts.
 - The root is created on first use, never at import: a Worker forbids random values at module scope.
-- Breadcrumb types and `recordBreadcrumb` live in `execution-context/breadcrumbs.ts`; `./scope`
-  re-exports the types and records into its own buffers with the same function.
+- Breadcrumb types and `recordBreadcrumb` (ADR-0027) live in `execution-context/breadcrumbs.ts`. A
+  trail keeps the newest 100 entries and recording never throws: a non-string `message` drops the
+  entry, a bad `category`/`level`/`data` drops that field.
 - `contextProperties` and `contextBreadcrumbs` are framework-internal: exported from the sub-path,
   not re-exported by `@vipengele/ts`.
-- `contextKey` reserves `RESOURCE_KEYS` (`scope/root.ts`) and the names a record writes for itself.
+- `contextKey` reserves `RESOURCE_KEYS` (`scope/resource.ts`) and the names a record writes for itself.
 - `./testing` exports `resetRootContext`. `copies.node.test.ts` exercises two package copies through
   `vi.resetModules`, which gives a second module instance under Node only.
 

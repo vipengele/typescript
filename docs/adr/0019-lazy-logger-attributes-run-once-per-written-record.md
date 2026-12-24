@@ -9,7 +9,7 @@ AttributesInput`, exported as a type from `@vipengele/ts-core-observability/logg
 as a thunk when `typeof` says it is a function. It runs after the level check, the no-sink early
 return and the sampling and rate-limit check (`0025-logger-sampling-and-rate-limits-drop-before-the-record-is-built.md`),
 once per record however many sinks receive it, before normalization and redaction. The merge
-order stays Scope, then bindings, then the call.
+order is the Execution Context's properties, then bindings, then the call.
 
 In `warn`, `error` and `fatal` the `error` parameter stays `unknown`, so a function in that position
 is an error value, serialized like any thrown value, never a thunk. This is the trade-off: a caller
@@ -43,13 +43,13 @@ unevaluated the child gets its own cell and evaluates at its own first record, s
 can disagree. `with()` returns the same Logger only for an empty static input; any thunk makes a new
 one.
 
-The first record decides the value, so a thunk that reads ambient context such as the Scope captures
-the context of that record for all later ones. The README points to Scope attributes for values that
+The first record decides the value, so a thunk that reads changing state captures
+its value at that record for all later ones. The README points to context properties for values that
 follow each record.
 
 ## What "no allocation" means
 
-A disabled call makes the Logger allocate nothing and run nothing: no thunk, clock, Scope read or
+A disabled call makes the Logger allocate nothing and run nothing: no thunk, clock, context read or
 emit settings read. The level entry for a category with nothing configured is one shared frozen
 entry. An arrow function written inline at a disabled call site is a closure the caller allocates,
 which no Logger can avoid; `if (log.enabled("debug"))` is the guard that costs nothing.
@@ -57,7 +57,7 @@ which no Logger can avoid; `if (log.enabled("debug"))` is the guard that costs n
 ## Proof
 
 - `hot-path.test.ts`, in both runtimes: a disabled call, and a call with no sink, never runs the
-  thunk, the clock, the Scope or the emit settings.
+  thunk, the clock, the context or the emit settings.
 - `hot-path.node.test.ts`, in Node only: one hoisted thunk, 2e4 warm-up calls, then 1e5 disabled
   `debug` calls, with heap growth under 256 KB. A garbage collection can free what the loop
   allocated and hide it, so the test observes collections through `PerformanceObserver` and
@@ -77,6 +77,6 @@ which no Logger can avoid; `if (log.enabled("debug"))` is the guard that costs n
 
 ## Consequences
 
-- A bound thunk that reads the Scope fixes its value at the first record.
+- A bound thunk that reads a context property fixes its value at the first record.
 - Parent and child loggers can hold different values from the same thunk.
 - A function can never be a thunk in the `error` position.

@@ -26,7 +26,7 @@ const provider = Logging.createProvider(b => b.addLevels({ '*': 'trace' }).addSi
 
 ## One default provider per process, plus isolated providers
 
-`Logging`'s methods act on a default `LoggerProvider` kept on `globalThis` behind the `Symbol.for('vipengele.logger.provider.v1')` slot, because the
+`Logging`'s methods act on a default `LoggerProvider` kept on `globalThis` behind the `Symbol.for('vipengele.logger.provider.v2')` slot, because the
 package is routinely loaded more than once — symlinked workspaces, a library that depends on
 `@vipengele/ts-core-observability` directly next to an app on `@vipengele/ts` — and a table each
 copy keeps for itself makes raising a level change a table nothing reads. `createProvider` returns
@@ -48,12 +48,13 @@ The registry is split by how each part breaks across versions:
   name a copy does not know resolves to the nearest one it does, never to
   "everything on". This is the switch people flip, so it must reach every copy.
 - **Sinks and provider state** are keyed by record-protocol version,
-  `Symbol.for('vipengele.logger.provider.v1')`, bumped only when the Log Record's shape breaks.
+  `Symbol.for('vipengele.logger.provider.v2')`, bumped only when the Log Record's shape or
+  `Sink.write`'s arguments break.
   A Sink built for one shape is never handed another.
 - Each copy registers its protocol version; a copy that finds another protocol already present
   emits one `warn` saying Sinks configured on one do not receive the other's records. A copy finds
   one by enumerating the symbols on `globalThis` for a `vipengele.logger.provider.` description other
-  than `v1`, and warns once per copy, the first time its default provider is resolved.
+  than `v2`, and warns once per copy, the first time its default provider is resolved.
 
 One key for everything hands old Sinks new records. One key per package major splits the level
 table, so an application raising a level silently misses a library pinned to the other major.

@@ -92,7 +92,8 @@ a browser or Node console. It confirms every change with a Log Record of its own
 Level Source with higher precedence holds a Category's Level.
 
 **Log Record**:
-One structured log entry: time, level, category, message, attributes and optionally an error.
+One structured log entry: time, level, category, message, attributes, the identity of the Execution
+Context it was written under, and optionally an error.
 _Avoid_: line, log line (a record is not text until a Formatter makes it so)
 
 **Trace Correlation**:
@@ -132,7 +133,8 @@ them into Error Events and hands them to a Transport.
 
 **Error Event**:
 One captured error after normalization and enrichment: the exception chain with parsed stack
-frames, its mechanism (handled or unhandled, and what caught it) and its scope's attributes.
+frames, its mechanism (handled or unhandled, and what caught it), its attributes and the identity of
+the Execution Context it was captured under.
 _Avoid_: exception (that is one link of the chain), issue (a grouping on the backend)
 
 **Error Event Processor**:
@@ -183,11 +185,10 @@ smoke test.
 _Avoid_: platform, environment
 
 **Scope**:
-The attributes a Log Record and an Error Event are enriched from, held by an Execution Context and
-passed with it, never read from ambient state. Scopes form a tree: the root holds the environment
-and never changes except through `Scope.setResource`; every other scope holds its own attributes
-and sees its ancestors', the innermost value winning, except that no scope may set a key the root
-already holds.
+The attributes a Log Record and an Error Event are enriched from: the properties of an Execution
+Context and of its ancestors, the innermost value winning, passed with the context and never read
+from ambient state. A property can never take the name of a Resource key. In code, the name `Scope`
+covers only the reading and writing of the Resource.
 _Avoid_: request context, MDC-style ambient data
 
 **Execution Context**:
@@ -243,7 +244,7 @@ that fixed order (ADR-0004).
 _Avoid_: context (OpenTelemetry's word for its own propagation object)
 
 **Resource**:
-The root Scope seen from outside the process: which service, release, environment and runtime is
+What a process says of itself: which service, release, environment and runtime is
 emitting. Set through `Scope.setResource`, and sent once alongside Log Records and Error Events
 (a Sink's and a Transport's second argument), never repeated inside each one. It holds eleven
 reserved keys: the service's name, version, dist and deployment environment, which the application
@@ -275,7 +276,7 @@ Work it was derived from or begins a new one. In the browser the page is the onl
 A timestamped entry — a message, optionally a category, level and data — recording something that
 happened in a Unit of Work (a request, a click, a Log Record). The recent entries of a Unit of Work
 form a bounded trail, oldest dropped first, and an Error Event carries the trail as it stood when it
-was raised. A Scope's tag is only its label, not a Breadcrumb.
+was raised. An Execution Context's entry point is only its label, not a Breadcrumb.
 
 **Instrumentation**:
 A source that records Breadcrumbs from a runtime global (`console`, `fetch`, `XMLHttpRequest`,

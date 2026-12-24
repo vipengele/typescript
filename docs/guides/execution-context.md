@@ -5,9 +5,34 @@ argument to the code that runs it. Nothing reads it from ambient state, so it is
 `await` and not picked up from another request.
 
 It is exported by `@vipengele/ts-core-common/execution-context` and by the umbrella `@vipengele/ts`.
-The logger and the error reporter of `@vipengele/ts-core-observability` take their attributes from the
-ambient `Scope`, and the HTTP client sends no context headers: an application reads and writes what an
-`ExecutionContext` carries itself.
+Every logger call and error capture of `@vipengele/ts-core-observability` takes one first, and the
+record or event carries its properties, identity, breadcrumb trail and span. The HTTP client sends no
+context headers: an application reads and writes those itself.
+
+## Logging and reporting
+
+```ts
+import { contextKey, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { createConsoleTransport, createReporter } from "@vipengele/ts-core-observability/errors";
+import { Logging } from "@vipengele/ts-core-observability/logger";
+
+const orderId = contextKey<string>("order_id");
+const log = Logging.logger("app.checkout");
+const reporter = createReporter((builder) => builder.transport(createConsoleTransport()));
+
+function checkout(context: ExecutionContext) {
+  context.set(orderId, "o-9");
+  log.warn(context, "checkout is slow"); // attributes: { order_id: "o-9" }
+  reporter.captureMessage(context, "checkout started", "info");
+}
+
+checkout(ExecutionContext.root().newUnitOfWork("POST /checkout"));
+```
+
+A record and an Error Event carry `execution_context` (`id`, `chain` joined by `,`, `entry_point`),
+`correlation_id`, `request_id`, `upstream_id`, `upstream_service` and `security_context`, each where
+the context has it, beside `attributes` and never redacted. No processor can remove or change them.
+Work with no execution of its own passes `ExecutionContext.root()`.
 
 ## The root
 
@@ -208,10 +233,13 @@ control character, and a system ID is a valid service name.
 `SpanLike`. Both views share their properties, Security Context and breadcrumb trail, so a `set` on
 either is seen by both.
 
+The span a context holds is the only source of a record's or an event's `trace`; a span that is only
+active in OpenTelemetry is not read.
+
 `addBreadcrumb` records into the trail of the context's Unit of Work, which keeps the newest 100. In a
 browser page or web worker every context shares one trail; elsewhere `newUnitOfWork` and
-`continueFrom` begin a new one. The error reporter's trail is the ambient `Scope`'s, filled by
-`Scope.addBreadcrumb`.
+`continueFrom` begin a new one. The error reporter attaches the trail of the context it captures
+under. Automatic breadcrumbs record into the Root Context's trail.
 
 ## Recognising a context
 

@@ -299,9 +299,10 @@ const client = HttpClient.builder().filter(loggingFilter()).build();
   that a later pass would then fail to recognise.
 - The logger defaults to `Logging.logger("vipengele.http")`, and a category with nothing configured
   resolves to `warn`, so success records appear only once `vipengele.http` is at `info`. `logger` and
-  `clock` replace the defaults.
-- `logCircuitTransitions(events, logger?)` writes a `warn` record for each circuit breaker state
-  change of a registry's `events` and returns the `Unsubscribe`; nothing subscribes unless it is called.
+  `clock` replace the defaults. The record is written under the `ExecutionContext` the terminal was
+  given.
+- `logCircuitTransitions(events, logger?)` writes a `warn` record under the Root Context for each
+  circuit breaker state change of a registry's `events` and returns the `Unsubscribe`; nothing subscribes unless it is called.
 
 The decisions are in `docs/adr/0032-http-logging-filter-over-an-optional-observability-peer.md`.
 

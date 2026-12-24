@@ -10,12 +10,12 @@ depends on a single package. It re-exports:
   `isDateTimeParseError`, `isInvalidDateTimeError`, `isUnknownZoneError`, `isZoneResolutionError` and
   the `DateSegment`, `DateSegmentType`, `DateTimeSegment`, `DateTimeSegmentType`, `TimeSegment`,
   `TimeSegmentType`, `DateTimeTryParseResult`, `Disambiguation`, `IsoDayOfWeek` and `ZonedDateTimeOptions` types);
-- `Scope`, `normalizeAttributes` (with its types) and `VipengeleError`;
+- `Scope` (`resource` and `setResource`), `normalizeAttributes` (with its types) and `VipengeleError`;
 - the execution context: `ExecutionContext`, `contextKey`, `requestIdKey`, `upstreamIdKey`,
   `upstreamServiceKey`, `userPrincipal`, `systemPrincipal`, `isExecutionContext`,
   `isValidCorrelationId`, `isValidServiceName`, `InvalidContextKeyError`, `InvalidEntryPointError`,
   `InvalidPrincipalError`, `RootContextStartedError`, `SecurityContextError` with their guards, and
-  the `ContextKey`, `DeriveOptions`, `Principal`, `SecurityContext`, `SpanLike` and `Upstream` types;
+  the `Breadcrumb`, `BreadcrumbInput`, `ContextKey`, `DeriveOptions`, `Principal`, `SecurityContext`, `SpanLike` and `Upstream` types;
 - from redaction, `redact`, `secretKeys`, `composePolicies`, `redactUrl`, `redactQueryString` and
   `redactHeaders` (with `RedactionPolicy`, `KeyMatcher`, `RedactOptions`, `RedactStringOptions`,
   `Replacement`);

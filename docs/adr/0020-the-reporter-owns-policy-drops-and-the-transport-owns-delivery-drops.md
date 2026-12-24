@@ -17,7 +17,7 @@ a Transport delivers every event it is handed, or drops it because it cannot.
 2. **Sampling.** `sampleRate`, a fraction from 0 to 1, keeps that share of events at random.
 3. **Normalize.** The thrown value or message becomes an Error Event.
 4. **`ignoreErrors`.** Matches the normalized event, before redaction.
-5. **Enrich.** The event takes what the ambient Scope carries.
+5. **Enrich.** The event takes what the Execution Context it is captured under carries.
 6. **Redaction.** The Reporter's redaction setting (`0011-redaction-presets-and-exceptions.md`).
 7. **Processors.** Every processor added with `ReporterBuilder#addProcessor`, in the order added.
 8. **`beforeSend`.** One slot; a later call replaces the earlier hook. It runs after every processor.

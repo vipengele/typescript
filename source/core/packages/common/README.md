@@ -55,99 +55,30 @@ store.propagate(captured, () => afterTheGap());
 
 ## `./scope`
 
-`Scope` is the ambient context tree a log record or an error event reads its attributes from: a
-node holds attributes of its own, and `get` walks up to the nearest ancestor holding a key when
-the node itself doesn't. The realm has one tree — a root built once from a `Resource` (`service.name`,
-`service.version`, `service.dist`, `deployment.environment.name`, `process.runtime.name`,
-`process.runtime.version`, `os.type`, `os.version`, `browser.name`, `browser.version`,
-`device.type`), and a default scope
-beneath it that's current until something propagates a different one.
+`Scope` reads and writes the realm's `Resource`: what the process says of itself on every log record
+and error event (`service.name`, `service.version`, `service.dist`, `deployment.environment.name`,
+`process.runtime.name`, `process.runtime.version`, `os.type`, `os.version`, `browser.name`,
+`browser.version`, `device.type`). Attributes that belong to one execution are properties of its
+[`ExecutionContext`](#execution-context); nothing is read from ambient state.
 
 ```ts
 import { Scope } from "@vipengele/ts-core-common/scope";
 
-Scope.current().get("requestId"); // undefined outside any propagation
-
-Scope.isolated("http-request", { requestId: "abc" }, () => {
-  Scope.current().get("requestId"); // "abc"
-
-  Scope.inherit("db-query", { table: "users" }, () => {
-    Scope.current().get("requestId"); // "abc" — inherited from the parent
-    Scope.current().get("table"); // "users"
-  });
-});
+Scope.setResource({ "service.name": "checkout", "deployment.environment.name": "production" });
+Scope.resource()["service.name"]; // "checkout"
 ```
 
-- `Scope.current()` — the scope installed by the innermost enclosing propagation, or the realm's
-  default scope outside any.
-- `Scope.propagate(scope, fn)` — calls `fn` with `scope` current, restoring the enclosing scope once
-  `fn` returns or throws. `Scope.propagate(fn)`, its 1-argument form, captures the scope current now
-  and returns a function that reinstalls it whenever a disconnected callback eventually runs.
-- `Scope.inherit(tag, attributes, fn)` — a child of the current scope carrying `tag` and
-  `attributes`, current for `fn`.
-- `Scope.isolated(tag, attributes, fn)` — a child of the root, not of whatever scope is current: the
-  start of a Unit of Work that reads nothing any other Unit of Work's scopes hold, only the root's
-  Resource.
-- `Scope.resource()` — a frozen snapshot of the root's Resource, read per call.
-- `Scope.setResource(partial)` — merges the eleven Resource keys into the realm's one root, in place,
-  from whichever copy of the package calls it; Loggers and Reporters already built read the merged
+- `Scope.resource()` — a frozen snapshot of the Resource, every key present, read per call.
+- `Scope.setResource(partial)` — merges the eleven Resource keys into the realm's one Resource, from
+  whichever copy of the package calls it; Loggers and Reporters already built read the merged
   values. A key that is `undefined` or not a string is skipped, never cleared or coerced; an
   unknown key is ignored; it never throws.
-- `Scope.setUser({ id, email, username })` — sets `user.id`, `user.email` and `user.username` on the
-  current scope, from the fields that are not `undefined`.
-- `Scope.setTag(key, value)` — sets the plain `key` on the current scope.
-- `Scope.setContext(name, data)` — sets one `name.field` key per own field of `data` on the current
-  scope, one level deep; `name` must be a non-empty string, else a `TypeError`.
-- `Scope.addBreadcrumb({ message, category?, level?, data?, time? })` — records a `Breadcrumb` into
-  the current Unit of Work's trail: every scope of one `isolated` call, and the scopes it `inherit`s,
-  share one trail, and the default scope has its own. `data` is normalized and the entry frozen when
-  recorded, `time` (epoch milliseconds) defaults to the system clock, and the trail keeps the newest
-  100 entries. It never throws: an entry without a string `message` is dropped, and a `category`,
-  `level` or `data` of the wrong type is left out of the entry.
-- `Scope.useCarrier(carrier)` — replaces the carrier the current scope rides on, seen by every copy
-  of the package in the realm from then on.
-- `snapshot(scope)` — the attributes `scope` and its non-root ancestors hold, flattened into one
-  null-prototype record, innermost winning and never the Resource keys. Framework-internal, not for
-  application use.
-- `breadcrumbs(scope)` — a copy of the trail `scope` records into, oldest first. Framework-internal,
-  not for application use.
-
-`setUser`, `setTag` and `setContext` write flat dotted keys to the current scope, and validate every
-key before writing any: a Resource key throws `ReservedScopeKeyError` and leaves nothing written.
-
-```ts
-Scope.setResource({ "service.name": "checkout", "deployment.environment.name": "production" });
-
-Scope.setUser({ id: "u-42", email: "ada@example.com" }); // user.id, user.email
-Scope.setTag("region", "eu-west"); // region
-Scope.setContext("cart", { id: "c-9", items: 3 }); // cart.id, cart.items
-```
-
-`isolatedScope(tag)` and `scoped(tag, attributes)` are method decorators wrapping a method's whole
-call in `Scope.isolated`/`Scope.inherit` respectively, usable under either the standard decorator
-dialect or `experimentalDecorators`.
-
-The root's eleven Resource keys, and the root scope itself, are reserved: `Scope.current().set(...)`
-throws a `ReservedScopeKeyError` when the target is the root, or the key is one the root holds.
-Check for it with `isReservedScopeKeyError`, never `instanceof ReservedScopeKeyError`:
-
-```ts
-import { isReservedScopeKeyError, Scope } from "@vipengele/ts-core-common/scope";
-
-try {
-  Scope.current().set("service.name", "checkout");
-} catch (e) {
-  if (isReservedScopeKeyError(e)) {
-    // "service.name" is a Resource key — every scope refuses to set it.
-  }
-}
-```
 
 ## `./execution-context`
 
 An `ExecutionContext` stands for one execution — a request, a job, a start-up — and is passed as an
 argument. Nothing reads it from ambient state, so it cannot be lost at an `await` or picked up from
-another request. The logger and the error reporter read the ambient Scope and do not take it.
+another request. Every logger call and error capture takes one first.
 
 ```ts
 import { contextKey, ExecutionContext, userPrincipal } from "@vipengele/ts-core-common/execution-context";
