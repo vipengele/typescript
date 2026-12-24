@@ -1,11 +1,21 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { Resource } from "@vipengele/ts-core-common/scope";
 import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { type BatchingSink, type BatchingSinkOptions, type BatchSink, createBatchingSink } from "./batching-sink";
 import type { LogRecord } from "./record";
 
+const CTX = ExecutionContext.root();
+
 function aRecord(message: string): LogRecord {
-  return Object.freeze({ time: 0, level: "info", category: "app", message, attributes: Object.freeze({}) });
+  return Object.freeze({
+    time: 0,
+    level: "info",
+    category: "app",
+    message,
+    attributes: Object.freeze({}),
+    execution_context: { id: "c1", chain: "c1", entry_point: "root" },
+  });
 }
 
 const resource: Resource = Object.freeze({
@@ -94,14 +104,14 @@ describe("createBatchingSink flushOnExit under Node", () => {
     const { sink, added } = setupWithExitListener(inner, { flushOnExit: true, limits: { maxBatchSize: 2 } });
     const [listener] = added as [() => void];
 
-    sink.write(aRecord("a"), resource);
+    sink.write(aRecord("a"), resource, CTX);
     expect(batches).toEqual([]);
 
     // The buffered record goes out with nothing awaited, as it must inside a real exit listener.
     listener();
     expect(batches).toEqual([["a"]]);
 
-    sink.write(aRecord("b"), resource);
+    sink.write(aRecord("b"), resource, CTX);
     listener();
     expect(batches).toEqual([["a"]]);
   });
@@ -118,8 +128,8 @@ describe("createBatchingSink flushOnExit under Node", () => {
     );
     const [listener] = added as [() => void];
 
-    sink.write(aRecord("a"), resource);
-    sink.write(aRecord("b"), resource);
+    sink.write(aRecord("a"), resource, CTX);
+    sink.write(aRecord("b"), resource, CTX);
     expect(() => listener()).not.toThrow();
     expect(drops).toEqual([["failed", 2, boom]]);
   });
@@ -143,9 +153,9 @@ describe("createBatchingSink flushOnExit under Node", () => {
     const { sink, added } = setupWithExitListener(inner, { flushOnExit: true, limits: { maxBatchSize: 1 } });
     const [listener] = added as [() => void];
 
-    sink.write(aRecord("a"), resource);
-    sink.write(aRecord("b"), resource);
-    sink.write(aRecord("c"), resource);
+    sink.write(aRecord("a"), resource, CTX);
+    sink.write(aRecord("b"), resource, CTX);
+    sink.write(aRecord("c"), resource, CTX);
     const closing = sink.close();
     expect(batches).toEqual([["a"]]);
 

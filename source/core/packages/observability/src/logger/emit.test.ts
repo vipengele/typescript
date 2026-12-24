@@ -1,5 +1,6 @@
 import type { Attributes, SerializedError } from "@vipengele/ts-core-common";
-import { type Resource, Scope } from "@vipengele/ts-core-common/scope";
+import { contextKey, ExecutionContext, requestIdKey, userPrincipal } from "@vipengele/ts-core-common/execution-context";
+import type { Resource } from "@vipengele/ts-core-common/scope";
 import { type RedactionPolicy, secretKeys } from "@vipengele/ts-core-redaction";
 import { afterEach, describe, expect, type Mock, test, vi } from "vitest";
 import { type BindingLayer, DROPPED_ATTRIBUTE, emitRecord, evaluateAttributes } from "./emit";
@@ -7,7 +8,20 @@ import { isNormalized, markNormalized } from "./normalized";
 import type { Admission } from "./policy";
 import type { EmitSettings, LogProcessor, LogRecord, Sink, SinkRegistration } from "./record";
 import { redactionProcessor } from "./redaction-processor";
-import type { LogTrace } from "../trace";
+
+const CTX = ExecutionContext.root();
+
+/** The context fields of a record written under {@link CTX}. */
+const CTX_FIELDS = { execution_context: { id: CTX.id, chain: CTX.id, entry_point: "root" } };
+
+/** A context beneath `parent` holding `properties`. */
+function contextWith(properties: Record<string, unknown>, parent: ExecutionContext = CTX): ExecutionContext {
+  const context = parent.child("request");
+  for (const [name, value] of Object.entries(properties)) {
+    context.set(contextKey(name), value);
+  }
+  return context;
+}
 
 const RESOURCE: Resource = Object.freeze({
   "service.name": "checkout",
@@ -75,18 +89,18 @@ describe("emitRecord", () => {
       {
         write(record, resource) {
           order.push("first");
-          first.write(record, resource);
+          first.write(record, resource, CTX);
         },
       },
       {
         write(record, resource) {
           order.push("second");
-          second.write(record, resource);
+          second.write(record, resource, CTX);
         },
       },
     ];
 
-    emitRecord(settings({ sinks }), "info", "app.db", "connected", { host: "db1", port: 5432 }, undefined);
+    emitRecord(settings({ sinks }), CTX, "info", "app.db", "connected", { host: "db1", port: 5432 }, undefined);
 
     expect(order).toEqual(["first", "second"]);
     expect(first.written).toHaveLength(1);
@@ -97,6 +111,7 @@ describe("emitRecord", () => {
       category: "app.db",
       message: "connected",
       attributes: { host: "db1", port: 5432 },
+      ...CTX_FIELDS,
     });
     expect(Object.hasOwn(record, "error")).toBe(false);
     expect(Object.hasOwn(record, "timestamp")).toBe(false);
@@ -113,7 +128,7 @@ describe("emitRecord", () => {
       },
     };
 
-    emitRecord(settings({ sinks: [tamper, after], onSinkError }), "warn", "a", "original", undefined, undefined);
+    emitRecord(settings({ sinks: [tamper, after], onSinkError }), CTX, "warn", "a", "original", undefined, undefined);
 
     expect(Object.isFrozen(after.written[0]?.record)).toBe(true);
     expect(after.written[0]?.record.message).toBe("original");
@@ -158,6 +173,7 @@ describe("emitRecord", () => {
 
     emitRecord(
       settings({ sinks: [...tamperers, after], redaction, onSinkError }),
+      CTX,
       "error",
       "a",
       "m",
@@ -182,8 +198,8 @@ describe("emitRecord", () => {
     const meta = { tags: ["x"] };
     const error = Object.assign(new Error("e"), { meta });
 
-    emitRecord(settings({ sinks: [sink], redaction: null }), "error", "a", "m", attributes, error);
-    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), "error", "a", "m", attributes, error);
+    emitRecord(settings({ sinks: [sink], redaction: null }), CTX, "error", "a", "m", attributes, error);
+    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), CTX, "error", "a", "m", attributes, error);
 
     expect(Object.isFrozen(sink.written[0]?.record.attributes.nested)).toBe(true);
     expect(Object.isFrozen(sink.written[1]?.record.error?.data?.meta)).toBe(true);
@@ -198,13 +214,14 @@ describe("emitRecord", () => {
 
     emitRecord(
       settings({ sinks: [sink] }),
+      CTX,
       "debug",
       "a",
       "m",
       { at: date, big: 10n, tags: new Set(["x"]), map: new Map([["k", 1]]), skipped: undefined },
       undefined,
     );
-    emitRecord(settings({ sinks: [sink] }), "debug", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [sink] }), CTX, "debug", "a", "m", undefined, undefined);
 
     expect(sink.written[0]?.record.attributes).toEqual({ at: date.toISOString(), big: "10n", tags: ["x"], map: { k: 1 } });
     expect(sink.written[1]?.record.attributes).toEqual({});
@@ -216,7 +233,7 @@ describe("emitRecord", () => {
     const inner = new TypeError("inner", { cause: root });
     const aggregate = new AggregateError([inner, "plain string"], "many failed");
 
-    emitRecord(settings({ sinks: [sink] }), "error", "a", "failed", undefined, aggregate);
+    emitRecord(settings({ sinks: [sink] }), CTX, "error", "a", "failed", undefined, aggregate);
 
     const error = sink.written[0]?.record.error;
     expect(error).toMatchObject({
@@ -237,9 +254,9 @@ describe("emitRecord", () => {
   test("a thrown value that is not an Error, null included, is serialized as a synthetic error", () => {
     const sink = collector();
 
-    emitRecord(settings({ sinks: [sink] }), "fatal", "a", "m", undefined, { reason: "quota" });
-    emitRecord(settings({ sinks: [sink] }), "fatal", "a", "m", undefined, null);
-    emitRecord(settings({ sinks: [sink] }), "fatal", "a", "m", undefined, 0);
+    emitRecord(settings({ sinks: [sink] }), CTX, "fatal", "a", "m", undefined, { reason: "quota" });
+    emitRecord(settings({ sinks: [sink] }), CTX, "fatal", "a", "m", undefined, null);
+    emitRecord(settings({ sinks: [sink] }), CTX, "fatal", "a", "m", undefined, 0);
 
     expect(sink.written.map(({ record }) => record.error)).toEqual([
       { type: "Error", message: '{"reason":"quota"}', synthetic: true },
@@ -251,7 +268,7 @@ describe("emitRecord", () => {
   test("an undefined error gives a record without an error", () => {
     const sink = collector();
 
-    emitRecord(settings({ sinks: [sink] }), "error", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [sink] }), CTX, "error", "a", "m", undefined, undefined);
 
     expect(Object.hasOwn(sink.written[0]?.record as LogRecord, "error")).toBe(false);
   });
@@ -262,8 +279,8 @@ describe("emitRecord bindings", () => {
     const sink = collector();
     const bindings = Object.freeze({ requestId: "r-1", step: "bound" });
 
-    emitRecord(settings({ sinks: [sink] }), "info", "a", "m", { step: "call", status: 200 }, undefined, [layer(bindings)]);
-    emitRecord(settings({ sinks: [sink] }), "info", "a", "m", undefined, undefined, [layer(bindings)]);
+    emitRecord(settings({ sinks: [sink] }), CTX, "info", "a", "m", { step: "call", status: 200 }, undefined, [layer(bindings)]);
+    emitRecord(settings({ sinks: [sink] }), CTX, "info", "a", "m", undefined, undefined, [layer(bindings)]);
 
     expect(sink.written.map(({ record }) => record.attributes)).toEqual([
       { requestId: "r-1", step: "call", status: 200 },
@@ -275,7 +292,9 @@ describe("emitRecord bindings", () => {
   test("redacts a bound secret key with the policy in force", () => {
     const sink = collector();
 
-    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), "info", "a", "m", { user: "ada" }, undefined, [layer({ apiKey: "k" })]);
+    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), CTX, "info", "a", "m", { user: "ada" }, undefined, [
+      layer({ apiKey: "k" }),
+    ]);
 
     expect(sink.written[0]?.record.attributes).toEqual({ apiKey: "[REDACTED]", user: "ada" });
   });
@@ -287,7 +306,10 @@ describe("emitRecord binding layers", () => {
     const first = vi.fn(() => Object.freeze({ step: "first", first: 1 }));
     const second = vi.fn(() => Object.freeze({ step: "second", second: 2 }));
 
-    emitRecord(settings({ sinks: [sink, collector()] }), "info", "a", "m", { call: 3 }, undefined, [{ read: first }, { read: second }]);
+    emitRecord(settings({ sinks: [sink, collector()] }), CTX, "info", "a", "m", { call: 3 }, undefined, [
+      { read: first },
+      { read: second },
+    ]);
 
     expect(sink.written[0]?.record.attributes).toEqual({ step: "second", first: 1, second: 2, call: 3 });
     expect(first).toHaveBeenCalledOnce();
@@ -297,7 +319,7 @@ describe("emitRecord binding layers", () => {
   test("with no sink it reads no layer", () => {
     const read = vi.fn(() => ({}));
 
-    emitRecord(settings({ sinks: [] }), "info", "a", "m", undefined, undefined, [{ read }]);
+    emitRecord(settings({ sinks: [] }), CTX, "info", "a", "m", undefined, undefined, [{ read }]);
 
     expect(read).not.toHaveBeenCalled();
   });
@@ -310,7 +332,7 @@ describe("emitRecord attributes thunk", () => {
     const date = new Date("2024-01-02T03:04:05.000Z");
     const thunk = vi.fn(() => ({ at: date, big: 10n }));
 
-    emitRecord(settings({ sinks: [first, second] }), "info", "a", "m", thunk, undefined, [layer({ bound: 1 })]);
+    emitRecord(settings({ sinks: [first, second] }), CTX, "info", "a", "m", thunk, undefined, [layer({ bound: 1 })]);
 
     expect(thunk).toHaveBeenCalledOnce();
     expect(first.written[0]?.record.attributes).toEqual({ bound: 1, at: date.toISOString(), big: "10n" });
@@ -320,7 +342,7 @@ describe("emitRecord attributes thunk", () => {
   test("with no sink it never runs", () => {
     const thunk = vi.fn(() => ({ a: 1 }));
 
-    emitRecord(settings({ sinks: [] }), "info", "a", "m", thunk, undefined);
+    emitRecord(settings({ sinks: [] }), CTX, "info", "a", "m", thunk, undefined);
 
     expect(thunk).not.toHaveBeenCalled();
   });
@@ -329,19 +351,18 @@ describe("emitRecord attributes thunk", () => {
     const sink = collector();
     const onSinkError = vi.fn();
 
-    Scope.isolated("request", { scoped: 1 }, () => {
-      emitRecord(
-        settings({ sinks: [sink], onSinkError }),
-        "warn",
-        "a",
-        "m",
-        () => {
-          throw new Error("thunk");
-        },
-        undefined,
-        [layer({ bound: 1 })],
-      );
-    });
+    emitRecord(
+      settings({ sinks: [sink], onSinkError }),
+      contextWith({ scoped: 1 }),
+      "warn",
+      "a",
+      "m",
+      () => {
+        throw new Error("thunk");
+      },
+      undefined,
+      [layer({ bound: 1 })],
+    );
 
     expect(sink.written).toHaveLength(1);
     expect(sink.written[0]?.record).toMatchObject({ message: "m", attributes: { scoped: 1, bound: 1 } });
@@ -358,7 +379,7 @@ describe("emitRecord attributes thunk", () => {
   ])("a thunk returning $kind gives an empty call layer", ({ value }) => {
     const sink = collector();
 
-    emitRecord(settings({ sinks: [sink] }), "info", "a", "m", () => value as never, undefined, [layer({ bound: 1 })]);
+    emitRecord(settings({ sinks: [sink] }), CTX, "info", "a", "m", () => value as never, undefined, [layer({ bound: 1 })]);
 
     expect(sink.written[0]?.record.attributes).toEqual({ bound: 1 });
   });
@@ -367,11 +388,11 @@ describe("emitRecord attributes thunk", () => {
     const sink = collector();
     const emitSettings = settings({ sinks: [sink] });
     const thunk = vi.fn((): Record<string, unknown> => {
-      emitRecord(emitSettings, "debug", "a", "inner", thunk, undefined);
+      emitRecord(emitSettings, CTX, "debug", "a", "inner", thunk, undefined);
       return { outer: true };
     });
 
-    emitRecord(emitSettings, "info", "a", "outer", thunk, undefined);
+    emitRecord(emitSettings, CTX, "info", "a", "outer", thunk, undefined);
 
     expect(thunk).toHaveBeenCalledOnce();
     expect(sink.written.map(({ record }) => [record.message, record.attributes])).toEqual([
@@ -384,8 +405,8 @@ describe("emitRecord attributes thunk", () => {
     const sink = collector();
     const thunk = vi.fn(() => ({ n: 1 }));
 
-    emitRecord(settings({ sinks: [sink] }), "info", "a", "m", thunk, undefined);
-    emitRecord(settings({ sinks: [sink] }), "info", "a", "m", thunk, undefined);
+    emitRecord(settings({ sinks: [sink] }), CTX, "info", "a", "m", thunk, undefined);
+    emitRecord(settings({ sinks: [sink] }), CTX, "info", "a", "m", thunk, undefined);
 
     expect(thunk).toHaveBeenCalledTimes(2);
     expect(sink.written.map(({ record }) => record.attributes)).toEqual([{ n: 1 }, { n: 1 }]);
@@ -394,7 +415,15 @@ describe("emitRecord attributes thunk", () => {
   test("redacts a secret key the thunk returns with the policy in force", () => {
     const sink = collector();
 
-    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), "info", "a", "m", () => ({ password: "p", user: "ada" }), undefined);
+    emitRecord(
+      settings({ sinks: [sink], redaction: secretKeys }),
+      CTX,
+      "info",
+      "a",
+      "m",
+      () => ({ password: "p", user: "ada" }),
+      undefined,
+    );
 
     expect(sink.written[0]?.record.attributes).toEqual({ password: "[REDACTED]", user: "ada" });
   });
@@ -433,133 +462,189 @@ describe("evaluateAttributes", () => {
   });
 });
 
-describe("emitRecord scope attributes", () => {
-  const RESOURCE_KEYS = ["service.name", "service.version", "deployment.environment.name", "process.runtime.name"];
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  test("carries the current Scope's attributes", () => {
+describe("emitRecord context attributes", () => {
+  function attributesUnder(context: ExecutionContext, overrides: SettingsOverrides = {}): Attributes | undefined {
     const sink = collector();
+    emitRecord(settings({ sinks: [sink], ...overrides }), context, "info", "a", "m", undefined, undefined);
+    return sink.written[0]?.record.attributes;
+  }
 
-    Scope.isolated("request", { requestId: "r-1", user: "ada" }, () => {
-      emitRecord(settings({ sinks: [sink] }), "info", "a", "m", undefined, undefined);
+  test("carries the properties of the context and its ancestors, the nearest winning a shared key", () => {
+    const outer = contextWith({ outer: "outer", both: "outer" });
+
+    expect(attributesUnder(contextWith({ inner: "inner", both: "inner" }, outer))).toEqual({
+      outer: "outer",
+      inner: "inner",
+      both: "inner",
     });
-
-    expect(sink.written[0]?.record.attributes).toEqual({ requestId: "r-1", user: "ada" });
+    expect(attributesUnder(outer)).toEqual({ outer: "outer", both: "outer" });
   });
 
-  test("takes every enclosing scope's attributes, the innermost winning a shared key", () => {
-    const sink = collector();
-
-    Scope.isolated("request", { outer: "outer", both: "outer" }, () => {
-      Scope.inherit("step", { inner: "inner", both: "inner" }, () => {
-        emitRecord(settings({ sinks: [sink] }), "info", "a", "m", undefined, undefined);
-      });
-    });
-
-    expect(sink.written[0]?.record.attributes).toEqual({ outer: "outer", inner: "inner", both: "inner" });
-  });
-
-  test("lays the Scope beneath the bindings and the bindings beneath the call", () => {
+  test("lays the context beneath the bindings and the bindings beneath the call", () => {
     const sink = collector();
     const bindings = Object.freeze({ boundOver: "bound", allThree: "bound", bound: 1 });
+    const context = contextWith({ boundOver: "context", callOver: "context", allThree: "context", held: 1 });
 
-    Scope.isolated("request", { boundOver: "scope", callOver: "scope", allThree: "scope", scoped: 1 }, () => {
-      emitRecord(settings({ sinks: [sink] }), "info", "a", "m", { callOver: "call", allThree: "call", called: 1 }, undefined, [
-        layer(bindings),
-      ]);
-    });
+    emitRecord(settings({ sinks: [sink] }), context, "info", "a", "m", { callOver: "call", allThree: "call", called: 1 }, undefined, [
+      layer(bindings),
+    ]);
 
     expect(sink.written[0]?.record.attributes).toEqual({
       boundOver: "bound",
       callOver: "call",
       allThree: "call",
-      scoped: 1,
+      held: 1,
       bound: 1,
       called: 1,
     });
   });
 
-  test("an isolated scope hides the attributes of the scope it runs inside", () => {
-    const sink = collector();
-
-    Scope.isolated("outer", { outer: true }, () => {
-      Scope.isolated("inner", { inner: true }, () => {
-        emitRecord(settings({ sinks: [sink] }), "info", "a", "m", undefined, undefined);
-      });
-    });
-
-    expect(sink.written[0]?.record.attributes).toEqual({ inner: true });
-  });
-
-  test("normalizes the Scope's attributes into their JSON-safe shape", () => {
-    const sink = collector();
+  test("normalizes the properties into their JSON-safe shape, within the default limits", () => {
     const date = new Date("2024-01-02T03:04:05.000Z");
 
-    Scope.isolated("request", { at: date, big: 10n }, () => {
-      emitRecord(settings({ sinks: [sink] }), "info", "a", "m", undefined, undefined);
+    const attributes = attributesUnder(contextWith({ at: date, big: 10n, long: "x".repeat(9_000) }));
+
+    expect(attributes).toMatchObject({ at: date.toISOString(), big: "10n" });
+    expect(attributes?.long).toBe(`${"x".repeat(8_192)}…[truncated]`);
+  });
+
+  test("redacts a secret property with the secretKeys preset", () => {
+    expect(attributesUnder(contextWith({ apiKey: "k", user: "ada" }), { redaction: secretKeys })).toEqual({
+      apiKey: "[REDACTED]",
+      user: "ada",
     });
-
-    expect(sink.written[0]?.record.attributes).toEqual({ at: date.toISOString(), big: "10n" });
   });
 
-  test("redacts a secret key in the Scope with the secretKeys preset", () => {
-    const sink = collector();
-
-    Scope.isolated("request", { apiKey: "k", user: "ada" }, () => {
-      emitRecord(settings({ sinks: [sink], redaction: secretKeys }), "info", "a", "m", undefined, undefined);
-    });
-
-    expect(sink.written[0]?.record.attributes).toEqual({ apiKey: "[REDACTED]", user: "ada" });
-  });
-
-  test("never copies the Resource into the record's attributes", () => {
-    // The realm's root is the default scope's parent; its attribute bag is put back afterwards so
-    // the Resource set here never reaches another test.
-    const defaultScope = Scope.current() as unknown as Record<symbol, unknown>;
-    const root = defaultScope[Symbol.for("vipengele:scope:parent")] as Record<symbol, unknown>;
-    const attributes = Symbol.for("vipengele:scope:attributes");
-    const original = root[attributes];
-    const sink = collector();
-
-    try {
-      Scope.setResource({ "service.name": "checkout", "service.version": "1.2.3" });
-      Scope.isolated("request", { request: "a" }, () => {
-        emitRecord(settings({ sinks: [sink] }), "info", "a", "m", { call: 1 }, undefined);
-      });
-    } finally {
-      root[attributes] = original;
-    }
-
-    const recorded = sink.written[0]?.record.attributes;
-    for (const key of RESOURCE_KEYS) {
-      expect(recorded).not.toHaveProperty(key);
-    }
-    expect(recorded).toEqual({ request: "a", call: 1 });
-  });
-
-  test("still writes the record, with the bindings and the call's attributes, when reading the Scope throws", () => {
+  test("a value that is not an Execution Context drops the record without a throw or a report", () => {
     const sink = collector();
     const onSinkError = vi.fn();
-    vi.spyOn(Scope, "current").mockImplementation(() => {
-      throw new Error("scope unreadable");
-    });
 
-    emitRecord(settings({ sinks: [sink], onSinkError }), "info", "a", "m", { called: 1 }, undefined, [layer({ bound: 1 })]);
+    emitRecord(settings({ sinks: [sink], onSinkError }), "message" as never, "info", "a", "m", undefined, undefined);
 
-    expect(sink.written).toHaveLength(1);
-    expect(sink.written[0]?.record.attributes).toEqual({ bound: 1, called: 1 });
+    expect(sink.written).toHaveLength(0);
     expect(onSinkError).not.toHaveBeenCalled();
   });
+});
 
-  test("with no sink it never reads the Scope", () => {
-    const current = vi.spyOn(Scope, "current");
+describe("emitRecord context fields", () => {
+  /** A served request under a caller, with every context field set. */
+  function served(): ExecutionContext {
+    const context = CTX.continueFrom({ correlationId: "op-1", upstreamId: "up-1", upstreamService: "gateway" }, "GET /orders");
+    context.set(requestIdKey, "r-1");
+    context.authenticate(userPrincipal("ada"));
+    return context;
+  }
 
-    emitRecord(settings({ sinks: [] }), "info", "a", "m", undefined, undefined);
+  function fieldsOf(context: ExecutionContext) {
+    return {
+      execution_context: { id: context.id, chain: `${CTX.id},up-1,${context.id}`, entry_point: "GET /orders" },
+      correlation_id: "op-1",
+      request_id: "r-1",
+      upstream_id: "up-1",
+      upstream_service: "gateway",
+      security_context: { id: context.security?.id, principal_kind: "user", principal_id: "ada" },
+    };
+  }
 
-    expect(current).not.toHaveBeenCalled();
+  test("writes the context's identity beside the attributes, unredacted and deeply frozen, with the framework's own properties among them", () => {
+    const sink = collector();
+    const context = served();
+    const redaction: RedactionPolicy = { keys: ["correlation_id", "request_id", "id", "principal_id"] };
+
+    emitRecord(settings({ sinks: [sink], redaction }), context, "info", "a", "m", { k: 1 }, undefined);
+
+    const record = sink.written[0]?.record as LogRecord;
+    expect(record).toEqual({
+      time: 1_700_000_000_000.25,
+      level: "info",
+      category: "a",
+      message: "m",
+      attributes: { k: 1 },
+      ...fieldsOf(context),
+    });
+    expect(Object.isFrozen(record.execution_context)).toBe(true);
+    expect(Object.isFrozen(record.security_context)).toBe(true);
+  });
+
+  test("leaves out every field the context has no value for", () => {
+    const sink = collector();
+
+    emitRecord(settings({ sinks: [sink] }), CTX, "info", "a", "m", undefined, undefined);
+
+    expect(Object.keys(sink.written[0]?.record as LogRecord).sort()).toEqual([
+      "attributes",
+      "category",
+      "execution_context",
+      "level",
+      "message",
+      "time",
+    ]);
+  });
+
+  test("hands every sink the context itself as the trail", () => {
+    const trails: unknown[] = [];
+    const context = served();
+    const sink: Sink = { write: (_record, _resource, trail) => trails.push(trail) };
+
+    emitRecord(settings({ sinks: [sink, sink] }), context, "info", "a", "m", undefined, undefined);
+
+    expect(trails[0]).toBe(context);
+    expect(trails[1]).toBe(context);
+  });
+
+  const forged = {
+    execution_context: { id: "forged", chain: "forged", entry_point: "forged" },
+    correlation_id: "forged",
+    request_id: "forged",
+    upstream_id: "forged",
+    upstream_service: "forged",
+    security_context: { id: "forged", principal_kind: "system", principal_id: "forged" },
+    trace: { traceId: "ab".repeat(16), spanId: "cd".repeat(8), flags: 0 },
+  } as const;
+  const tampering: { readonly name: string; readonly processor: LogProcessor }[] = [
+    { name: "replaces them", processor: (record) => ({ ...record, ...forged }) },
+    {
+      name: "leaves them out",
+      processor: ({ time, level, category, message, attributes }) => ({ time, level, category, message, attributes }) as LogRecord,
+    },
+    { name: "returns a marked record of another call", processor: (record) => markNormalized(Object.freeze({ ...record, ...forged })) },
+    { name: "redacts a copy with other values", processor: (record) => redactionProcessor()({ ...record, ...forged }) },
+  ];
+
+  test.each(tampering)("a processor that $name changes no context field and no trace, global or per sink", ({ processor }) => {
+    const [first, second] = [collector(), collector()];
+    const span = { spanContext: () => ({ traceId: "12".repeat(16), spanId: "34".repeat(8), traceFlags: 1 }) };
+    const context = served().withSpan(span);
+    const expected = { ...fieldsOf(context), trace: { traceId: "12".repeat(16), spanId: "34".repeat(8), flags: 1 } };
+
+    emitRecord(settings({ sinks: [first], processors: [processor] }), context, "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [registered(second, processor, processor)] }), context, "info", "a", "m", undefined, undefined);
+
+    expect(first.written[0]?.record).toMatchObject(expected);
+    expect(second.written[0]?.record).toMatchObject(expected);
+  });
+
+  test("a processor adds no field and no trace the context lacks", () => {
+    const sink = collector();
+
+    emitRecord(
+      settings({ sinks: [registered(sink, (record) => ({ ...record, ...forged }))] }),
+      CTX,
+      "info",
+      "a",
+      "m",
+      undefined,
+      undefined,
+    );
+
+    expect(sink.written[0]?.record).toEqual({
+      time: 1_700_000_000_000.25,
+      level: "info",
+      category: "a",
+      message: "m",
+      attributes: {},
+      ...CTX_FIELDS,
+    });
   });
 });
 
@@ -573,7 +658,7 @@ describe("emitRecord redaction", () => {
   test("with no policy, attributes and error data pass through unredacted", () => {
     const sink = collector();
 
-    emitRecord(settings({ sinks: [sink], redaction: null }), "error", "a", "m", { password: "hunter2" }, chain());
+    emitRecord(settings({ sinks: [sink], redaction: null }), CTX, "error", "a", "m", { password: "hunter2" }, chain());
 
     const { record } = sink.written[0] as Written;
     expect(record.attributes).toEqual({ password: "hunter2" });
@@ -586,7 +671,7 @@ describe("emitRecord redaction", () => {
     const sink = collector();
     const attributes = { user: "ada", auth: { accessToken: "t0", scope: "read" } };
 
-    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), "error", "a", "m", attributes, chain());
+    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), CTX, "error", "a", "m", attributes, chain());
 
     const { record } = sink.written[0] as Written;
     expect(record.attributes).toEqual({ user: "ada", auth: { accessToken: "[REDACTED]", scope: "read" } });
@@ -601,7 +686,7 @@ describe("emitRecord redaction", () => {
     const policy: RedactionPolicy = { keys: ["user", "message", "stack"] };
     const error = Object.assign(new Error("user ada failed"), { user: "ada" });
 
-    emitRecord(settings({ sinks: [sink], redaction: policy }), "warn", "a", "user ada", { user: "ada", password: "p" }, error);
+    emitRecord(settings({ sinks: [sink], redaction: policy }), CTX, "warn", "a", "user ada", { user: "ada", password: "p" }, error);
 
     const { record } = sink.written[0] as Written;
     expect(record.message).toBe("user ada");
@@ -618,7 +703,7 @@ describe("emitRecord redaction", () => {
     const member = Object.assign(new Error("member", { cause: deepest }), { code: "E_MEMBER" });
     const error = Object.assign(new AggregateError([member], "outer"), { code: "E_OUTER" });
 
-    emitRecord(settings({ sinks: [sink], redaction: policy }), "error", "a", "m", undefined, error);
+    emitRecord(settings({ sinks: [sink], redaction: policy }), CTX, "error", "a", "m", undefined, error);
 
     const recorded = sink.written[0]?.record.error;
     expect(recorded?.code).toBe("[REDACTED]");
@@ -635,7 +720,7 @@ describe("emitRecord redaction", () => {
       code: "ENOENT",
     });
 
-    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), "error", "a", "m", undefined, error);
+    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), CTX, "error", "a", "m", undefined, error);
 
     const recorded = sink.written[0]?.record.error;
     expect(recorded?.code).toBe("ENOENT");
@@ -647,7 +732,7 @@ describe("emitRecord redaction", () => {
     const wide = Object.fromEntries(Array.from({ length: 101 }, (_, index) => [`k${index}`, index]));
     const long = "x".repeat(9000);
 
-    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), "info", "a", "m", { wide, long }, undefined);
+    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), CTX, "info", "a", "m", { wide, long }, undefined);
 
     const attributes = sink.written[0]?.record.attributes as Record<string, Record<string, unknown> | string>;
     expect((attributes.wide as Record<string, unknown>)["…"]).toBe("[Truncated: 1 more]");
@@ -692,7 +777,7 @@ describe("emitRecord redaction of a thrown value that is not an Error", () => {
       const value = thrown();
       const snapshot = snapshotOf(value);
 
-      emitRecord(settings({ sinks: [sink], redaction }), "error", "a", "m", undefined, value);
+      emitRecord(settings({ sinks: [sink], redaction }), CTX, "error", "a", "m", undefined, value);
 
       expect(JSON.stringify(sink.written[0]?.record)).not.toContain(SECRET);
       expect(snapshotOf(value)).toBe(snapshot);
@@ -713,8 +798,8 @@ describe("emitRecord redaction of a thrown value that is not an Error", () => {
       const sink = collector();
       const body = JSON.stringify({ [secretKey]: SECRET, reason: "quota" });
 
-      emitRecord(settings({ sinks: [sink], redaction }), "error", "a", "m", undefined, `${leader}${body}`);
-      emitRecord(settings({ sinks: [sink], redaction }), "error", "a", "m", undefined, `${leader}[${body}]`);
+      emitRecord(settings({ sinks: [sink], redaction }), CTX, "error", "a", "m", undefined, `${leader}${body}`);
+      emitRecord(settings({ sinks: [sink], redaction }), CTX, "error", "a", "m", undefined, `${leader}[${body}]`);
 
       expect(JSON.stringify(sink.written[0]?.record)).not.toContain(SECRET);
       expect(sink.written[0]?.record.error?.message).toBe(`{"${secretKey}":"[REDACTED]","reason":"quota"}`);
@@ -725,7 +810,7 @@ describe("emitRecord redaction of a thrown value that is not an Error", () => {
   test("structured text after leading whitespace that does not parse is replaced whole", () => {
     const sink = collector();
 
-    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), "error", "a", "m", undefined, '\uFEFF {"password":"p0"');
+    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), CTX, "error", "a", "m", undefined, '\uFEFF {"password":"p0"');
 
     expect(sink.written[0]?.record.error?.message).toBe("[REDACTED: unparseable structured value]");
   });
@@ -734,8 +819,8 @@ describe("emitRecord redaction of a thrown value that is not an Error", () => {
     const sink = collector();
     const aggregate = new AggregateError([{ token: "t1", id: 7 }], "many", { cause: { password: "p1", reason: "quota" } });
 
-    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), "error", "a", "m", undefined, { password: "p0", user: "ada" });
-    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), "error", "a", "m", undefined, aggregate);
+    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), CTX, "error", "a", "m", undefined, { password: "p0", user: "ada" });
+    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), CTX, "error", "a", "m", undefined, aggregate);
 
     expect(sink.written[0]?.record.error).toEqual({ type: "Error", message: '{"password":"[REDACTED]","user":"ada"}', synthetic: true });
     const error = sink.written[1]?.record.error;
@@ -748,7 +833,7 @@ describe("emitRecord redaction of a thrown value that is not an Error", () => {
     const cut = { password: "p0", blob: "x".repeat(9000) };
 
     for (const thrown of [cut, [cut], "{ not json", "plain failure", "  padded failure", 42, null]) {
-      emitRecord(settings({ sinks: [sink], redaction: secretKeys }), "error", "a", "m", undefined, thrown);
+      emitRecord(settings({ sinks: [sink], redaction: secretKeys }), CTX, "error", "a", "m", undefined, thrown);
     }
 
     expect(sink.written.map(({ record }) => record.error?.message)).toEqual([
@@ -766,8 +851,8 @@ describe("emitRecord redaction of a thrown value that is not an Error", () => {
     const sink = collector();
     const cut = { password: "p0", blob: "x".repeat(9000) };
 
-    emitRecord(settings({ sinks: [sink], redaction: null }), "error", "a", "m", undefined, { password: "p0" });
-    emitRecord(settings({ sinks: [sink], redaction: null }), "error", "a", "m", undefined, new Error("outer", { cause: cut }));
+    emitRecord(settings({ sinks: [sink], redaction: null }), CTX, "error", "a", "m", undefined, { password: "p0" });
+    emitRecord(settings({ sinks: [sink], redaction: null }), CTX, "error", "a", "m", undefined, new Error("outer", { cause: cut }));
 
     expect(sink.written[0]?.record.error?.message).toBe('{"password":"p0"}');
     expect(sink.written[1]?.record.error?.cause?.message).toMatch(/^\{"password":"p0","blob":"x+…\[truncated\]$/u);
@@ -777,7 +862,7 @@ describe("emitRecord redaction of a thrown value that is not an Error", () => {
     const sink = collector();
     const error = new Error('{"password":"p0"}');
 
-    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), "error", "a", "m", undefined, error);
+    emitRecord(settings({ sinks: [sink], redaction: secretKeys }), CTX, "error", "a", "m", undefined, error);
 
     expect(sink.written[0]?.record.error?.message).toBe('{"password":"p0"}');
     expect(sink.written[0]?.record.error?.stack).toBe(error.stack);
@@ -799,7 +884,7 @@ describe("emitRecord failure isolation", () => {
       },
     });
 
-    emitRecord(settings({ sinks: [], clock, resource }), "info", "a", "m", attributes, error);
+    emitRecord(settings({ sinks: [], clock, resource }), CTX, "info", "a", "m", attributes, error);
 
     expect(clock).not.toHaveBeenCalled();
     expect(resource).not.toHaveBeenCalled();
@@ -817,7 +902,7 @@ describe("emitRecord failure isolation", () => {
     };
 
     expect(() =>
-      emitRecord(settings({ sinks: [before, failing, after, failing], onSinkError }), "info", "a", "m", undefined, undefined),
+      emitRecord(settings({ sinks: [before, failing, after, failing], onSinkError }), CTX, "info", "a", "m", undefined, undefined),
     ).not.toThrow();
 
     expect(before.written).toHaveLength(1);
@@ -839,7 +924,7 @@ describe("emitRecord failure isolation", () => {
       throw new Error("report");
     };
 
-    expect(() => emitRecord(settings({ sinks: [failing, after], onSinkError }), "info", "a", "m", undefined, undefined)).not.toThrow();
+    expect(() => emitRecord(settings({ sinks: [failing, after], onSinkError }), CTX, "info", "a", "m", undefined, undefined)).not.toThrow();
     expect(after.written).toHaveLength(1);
   });
 
@@ -850,7 +935,7 @@ describe("emitRecord failure isolation", () => {
       throw new Error("clock");
     };
 
-    expect(() => emitRecord(settings({ sinks: [sink], clock, onSinkError }), "info", "a", "m", undefined, undefined)).not.toThrow();
+    expect(() => emitRecord(settings({ sinks: [sink], clock, onSinkError }), CTX, "info", "a", "m", undefined, undefined)).not.toThrow();
     expect(sink.written).toHaveLength(0);
     expect(onSinkError).not.toHaveBeenCalled();
   });
@@ -865,7 +950,7 @@ describe("emitRecord failure isolation", () => {
     } as RedactionPolicy;
 
     expect(() =>
-      emitRecord(settings({ sinks: [sink], redaction, onSinkError }), "info", "a", "m", { user: "ada" }, undefined),
+      emitRecord(settings({ sinks: [sink], redaction, onSinkError }), CTX, "info", "a", "m", { user: "ada" }, undefined),
     ).not.toThrow();
     expect(sink.written).toHaveLength(0);
     expect(onSinkError).not.toHaveBeenCalled();
@@ -878,7 +963,7 @@ describe("emitRecord failure isolation", () => {
       throw new Error("resource");
     };
 
-    expect(() => emitRecord(settings({ sinks: [sink], resource, onSinkError }), "info", "a", "m", undefined, undefined)).not.toThrow();
+    expect(() => emitRecord(settings({ sinks: [sink], resource, onSinkError }), CTX, "info", "a", "m", undefined, undefined)).not.toThrow();
     expect(sink.written).toHaveLength(0);
     expect(onSinkError).not.toHaveBeenCalled();
   });
@@ -886,7 +971,7 @@ describe("emitRecord failure isolation", () => {
   test("the resource is asked once per record, however many sinks there are", () => {
     const resource = vi.fn(() => RESOURCE);
 
-    emitRecord(settings({ sinks: [collector(), collector()], resource }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [collector(), collector()], resource }), CTX, "info", "a", "m", undefined, undefined);
 
     expect(resource).toHaveBeenCalledOnce();
   });
@@ -899,7 +984,7 @@ describe("emitRecord failure isolation", () => {
     rejected.catch(() => {});
     const asyncSink = { write: () => rejected } as unknown as Sink;
 
-    const result: unknown = emitRecord(settings({ sinks: [asyncSink, after], onSinkError }), "info", "a", "m", undefined, undefined);
+    const result: unknown = emitRecord(settings({ sinks: [asyncSink, after], onSinkError }), CTX, "info", "a", "m", undefined, undefined);
 
     expect(result).toBeUndefined();
     expect(after.written).toHaveLength(1);
@@ -924,7 +1009,7 @@ describe("emitRecord processors", () => {
         return { ...record, message: `${record.message}+${name}` };
       };
 
-    emitRecord(settings({ sinks: [first, second], processors: [tag("a"), tag("b")] }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [first, second], processors: [tag("a"), tag("b")] }), CTX, "info", "a", "m", undefined, undefined);
 
     expect(seen).toEqual(["a:m", "b:m+a"]);
     expect(first.written[0]?.record.message).toBe("m+a+b");
@@ -936,7 +1021,7 @@ describe("emitRecord processors", () => {
     const sink = collector();
     const seen = vi.fn((record: LogRecord) => record);
 
-    emitRecord(settings({ sinks: [sink], processors: [seen], redaction: secretKeys }), "info", "a", "m", { password: "p" }, undefined);
+    emitRecord(settings({ sinks: [sink], processors: [seen], redaction: secretKeys }), CTX, "info", "a", "m", { password: "p" }, undefined);
 
     expect(seen.mock.calls[0]?.[0].attributes).toEqual({ password: "[REDACTED]" });
   });
@@ -950,6 +1035,7 @@ describe("emitRecord processors", () => {
 
     emitRecord(
       settings({ sinks: [registered(first, perSink), second], processors: [() => null, later], resource }),
+      CTX,
       "info",
       "a",
       "m",
@@ -987,6 +1073,7 @@ describe("emitRecord processors", () => {
         ],
         processors: [step("global", rename("global"))],
       }),
+      CTX,
       "info",
       "a",
       "m",
@@ -1006,7 +1093,7 @@ describe("emitRecord processors", () => {
     const after = collector();
     const later = vi.fn((record: LogRecord) => record);
 
-    emitRecord(settings({ sinks: [before, registered(dropped, () => null, later), after] }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [before, registered(dropped, () => null, later), after] }), CTX, "info", "a", "m", undefined, undefined);
 
     expect(before.written).toHaveLength(1);
     expect(dropped.written).toHaveLength(0);
@@ -1020,7 +1107,7 @@ describe("emitRecord processors", () => {
       throw new Error("processor");
     };
 
-    expect(() => emitRecord(settings({ sinks: [sink], processors: [failing] }), "info", "a", "m", undefined, undefined)).not.toThrow();
+    expect(() => emitRecord(settings({ sinks: [sink], processors: [failing] }), CTX, "info", "a", "m", undefined, undefined)).not.toThrow();
     expect(sink.written).toHaveLength(0);
   });
 
@@ -1032,7 +1119,7 @@ describe("emitRecord processors", () => {
     };
 
     expect(() =>
-      emitRecord(settings({ sinks: [registered(dropped, failing), after] }), "info", "a", "m", undefined, undefined),
+      emitRecord(settings({ sinks: [registered(dropped, failing), after] }), CTX, "info", "a", "m", undefined, undefined),
     ).not.toThrow();
     expect(dropped.written).toHaveLength(0);
     expect(after.written).toHaveLength(1);
@@ -1041,7 +1128,7 @@ describe("emitRecord processors", () => {
   test("with no sink no processor runs", () => {
     const processor = vi.fn((record: LogRecord) => record);
 
-    emitRecord(settings({ sinks: [], processors: [processor] }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [], processors: [processor] }), CTX, "info", "a", "m", undefined, undefined);
 
     expect(processor).not.toHaveBeenCalled();
   });
@@ -1094,6 +1181,7 @@ describe("emitRecord processor output", () => {
     expect(() =>
       emitRecord(
         settings({ sinks: [registered(first, perSink), second], processors: [processor, later], resource, onSinkError }),
+        CTX,
         "info",
         "a",
         "m",
@@ -1123,6 +1211,7 @@ describe("emitRecord processor output", () => {
     expect(() =>
       emitRecord(
         settings({ sinks: [before, registered(dropped, processor, later), after], onSinkError }),
+        CTX,
         "info",
         "a",
         "m",
@@ -1152,6 +1241,7 @@ describe("emitRecord processor output", () => {
 
     emitRecord(
       settings({ sinks: [registered(sink, perSink)], processors: [failing, later], onSinkError }),
+      CTX,
       "info",
       "a",
       "m",
@@ -1178,6 +1268,7 @@ describe("emitRecord processor output", () => {
 
     emitRecord(
       settings({ sinks: [registered(dropped, failing, later), registered(after, otherChain)], onSinkError }),
+      CTX,
       "info",
       "a",
       "m",
@@ -1205,7 +1296,15 @@ describe("emitRecord processor output", () => {
       return record;
     };
 
-    emitRecord(settings({ sinks: [registered(sink, shared)], processors: [shared], onSinkError }), "info", "a", "m", undefined, undefined);
+    emitRecord(
+      settings({ sinks: [registered(sink, shared)], processors: [shared], onSinkError }),
+      CTX,
+      "info",
+      "a",
+      "m",
+      undefined,
+      undefined,
+    );
 
     expect(sink.written).toHaveLength(0);
     expect(onSinkError.mock.calls).toEqual([[failure, shared]]);
@@ -1221,7 +1320,7 @@ describe("emitRecord processor output", () => {
     };
 
     expect(() =>
-      emitRecord(settings({ sinks: [registered(collector(), failing), after], onSinkError }), "info", "a", "m", undefined, undefined),
+      emitRecord(settings({ sinks: [registered(collector(), failing), after], onSinkError }), CTX, "info", "a", "m", undefined, undefined),
     ).not.toThrow();
     expect(after.written).toHaveLength(1);
   });
@@ -1231,7 +1330,7 @@ describe("emitRecord processor output", () => {
     const cyclic: Record<string, unknown> = { name: "loop" };
     cyclic.self = cyclic;
 
-    emitRecord(settings({ sinks: [sink], processors: [withAttributes({ cyclic })] }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [sink], processors: [withAttributes({ cyclic })] }), CTX, "info", "a", "m", undefined, undefined);
 
     const record = sink.written[0]?.record as LogRecord;
     expect(record.attributes).toEqual({ cyclic: { name: "loop", self: "[Circular]" } });
@@ -1250,6 +1349,7 @@ describe("emitRecord processor output", () => {
         sinks: [plain, registered(renamed, withAttributes({ at: date, big: 10n, tags: new Set(["y"]), skipped: undefined }))],
         processors: [withAttributes({ map: new Map([["k", 1]]), fn: undefined })],
       }),
+      CTX,
       "info",
       "a",
       "m",
@@ -1269,6 +1369,7 @@ describe("emitRecord processor output", () => {
       settings({
         sinks: [registered(missing, ({ attributes, ...rest }) => rest as LogRecord), registered(empty, withAttributes(null))],
       }),
+      CTX,
       "info",
       "a",
       "m",
@@ -1291,6 +1392,7 @@ describe("emitRecord processor output", () => {
 
     emitRecord(
       settings({ sinks: [sink], processors: [capture, (record) => ({ ...record, message: "renamed" })] }),
+      CTX,
       "info",
       "a",
       "m",
@@ -1311,7 +1413,7 @@ describe("emitRecord processor output", () => {
       return record;
     };
 
-    emitRecord(settings({ sinks: [registered(sink, identity)], processors: [identity] }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [registered(sink, identity)], processors: [identity] }), CTX, "info", "a", "m", undefined, undefined);
 
     expect(sink.written[0]?.record).toBe(handed);
     expect(Object.isFrozen(handed)).toBe(true);
@@ -1332,7 +1434,7 @@ describe("emitRecord processor output", () => {
       },
     };
 
-    emitRecord(settings({ sinks: [tamper, sink], processors: [rebuild], onSinkError }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [tamper, sink], processors: [rebuild], onSinkError }), CTX, "info", "a", "m", undefined, undefined);
 
     const record = sink.written[0]?.record as LogRecord;
     expect(Object.isFrozen(record)).toBe(true);
@@ -1353,7 +1455,7 @@ describe("emitRecord processor output", () => {
       return { ...record, attributes: { ...record.attributes, step: frozen.length } };
     };
 
-    emitRecord(settings({ sinks: [registered(sink, step, step)], processors: [step, step] }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [registered(sink, step, step)], processors: [step, step] }), CTX, "info", "a", "m", undefined, undefined);
 
     expect(frozen).toEqual([true, true, true, true, true, true, true, true]);
     expect(sink.written[0]?.record.attributes).toEqual({ step: 8 });
@@ -1368,7 +1470,7 @@ describe("emitRecord processor output", () => {
     loop.errors = [{ type: "Error", message: "sibling" }, loop];
     const cyclic: LogProcessor = (record) => ({ ...record, error: loop as unknown as SerializedError });
 
-    emitRecord(settings({ sinks: [registered(sink, cyclic)], onSinkError }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [registered(sink, cyclic)], onSinkError }), CTX, "info", "a", "m", undefined, undefined);
 
     const circular = { type: "[Circular]", message: "an error already on this chain" };
     const record = sink.written[0]?.record as LogRecord;
@@ -1401,6 +1503,7 @@ describe("emitRecord processor output", () => {
 
     emitRecord(
       settings({ sinks: [registered(sink, (record) => ({ ...record, error: error as unknown as SerializedError }))] }),
+      CTX,
       "info",
       "a",
       "m",
@@ -1424,6 +1527,7 @@ describe("emitRecord processor output", () => {
 
     emitRecord(
       settings({ sinks: [registered(sink, (record) => ({ ...record, extra: 10n, nested: { k: "v" } }) as LogRecord)] }),
+      CTX,
       "info",
       "a",
       "m",
@@ -1432,7 +1536,7 @@ describe("emitRecord processor output", () => {
     );
 
     const record = sink.written[0]?.record as LogRecord;
-    expect(Object.keys(record).sort()).toEqual(["attributes", "category", "level", "message", "time"]);
+    expect(Object.keys(record).sort()).toEqual(["attributes", "category", "execution_context", "level", "message", "time"]);
     expect(record.attributes).toEqual({ kept: "yes" });
   });
 
@@ -1444,10 +1548,18 @@ describe("emitRecord processor output", () => {
     const error = { type: "Error", message: "outer", data, cause, errors: [cause] };
     const returned = { time: 1, level: "info", category: "a", message: "m", attributes, error };
 
-    emitRecord(settings({ sinks: [registered(sink, () => returned as LogRecord)] }), "info", "a", "m", undefined, undefined);
+    emitRecord(
+      settings({ sinks: [registered(sink, () => returned as unknown as LogRecord)] }),
+      CTX,
+      "info",
+      "a",
+      "m",
+      undefined,
+      undefined,
+    );
 
     const record = sink.written[0]?.record as LogRecord;
-    expect(record).toEqual(returned);
+    expect(record).toEqual({ ...returned, ...CTX_FIELDS });
     expect(Object.isFrozen(record.error?.data?.inner)).toBe(true);
     for (const own of [returned, attributes, attributes.nested, error, data, data.inner, cause, error.errors]) {
       expect(Object.isFrozen(own)).toBe(false);
@@ -1474,6 +1586,7 @@ describe("emitRecord processor output", () => {
         sinks: [registered(whole, (record) => ({ ...record, message: "renamed" })), registered(wrapped, wrap)],
         processors: [capture],
       }),
+      CTX,
       "info",
       "a",
       "m",
@@ -1504,6 +1617,7 @@ describe("emitRecord processor output", () => {
 
     emitRecord(
       settings({ sinks: [registered(sink, withError({ ...link, cause: link, errors: [link] }))] }),
+      CTX,
       "info",
       "a",
       "m",
@@ -1523,7 +1637,7 @@ describe("emitRecord processor output", () => {
       deep = { type: "Error", message: String(index), cause: deep };
     }
 
-    emitRecord(settings({ sinks: [registered(sink, withError(deep))], onSinkError }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [registered(sink, withError(deep))], onSinkError }), CTX, "info", "a", "m", undefined, undefined);
 
     const messages: string[] = [];
     let link = sink.written[0]?.record.error;
@@ -1542,7 +1656,7 @@ describe("emitRecord processor output", () => {
       nested = { type: "AggregateError", message: String(index), errors: [nested] };
     }
 
-    emitRecord(settings({ sinks: [registered(sink, withError(nested))] }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [registered(sink, withError(nested))] }), CTX, "info", "a", "m", undefined, undefined);
 
     let link = sink.written[0]?.record.error;
     for (let index = 0; index < 5; index++) {
@@ -1557,6 +1671,7 @@ describe("emitRecord processor output", () => {
 
     emitRecord(
       settings({ sinks: [registered(sink, withError({ type: "AggregateError", message: "many", errors: entries }))] }),
+      CTX,
       "info",
       "a",
       "m",
@@ -1576,6 +1691,7 @@ describe("emitRecord processor output", () => {
 
     emitRecord(
       settings({ sinks: [registered(sink, withError({ type: "AggregateError", message: "many", errors: entries }))] }),
+      CTX,
       "info",
       "a",
       "m",
@@ -1599,7 +1715,7 @@ describe("emitRecord processor output", () => {
       return { ...record, error: chain as SerializedError };
     };
 
-    emitRecord(settings({ sinks: [registered(sink, wrap)] }), "info", "a", "m", undefined, thrown);
+    emitRecord(settings({ sinks: [registered(sink, wrap)] }), CTX, "info", "a", "m", undefined, thrown);
 
     let link = sink.written[0]?.record.error;
     for (let index = 0; index < 5; index++) {
@@ -1615,10 +1731,10 @@ describe("emitRecord processor output", () => {
     const replaced = collector();
     const replacement = { time: 1, level: "error", category: "b", message: "other", attributes: { k: "v" } };
 
-    emitRecord(settings({ sinks: [plain, registered(replaced, returning(replacement))] }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [plain, registered(replaced, returning(replacement))] }), CTX, "info", "a", "m", undefined, undefined);
 
     expect(plain.written[0]?.record).toMatchObject({ time: 1_700_000_000_000.25, level: "info", category: "a", message: "m" });
-    expect(replaced.written[0]?.record).toEqual(replacement);
+    expect(replaced.written[0]?.record).toEqual({ ...replacement, ...CTX_FIELDS });
     expect(Object.isFrozen(replaced.written[0]?.record)).toBe(true);
     expect(Object.isFrozen(replacement)).toBe(false);
   });
@@ -1641,7 +1757,7 @@ describe("emitRecord processor output marked as normalized", () => {
       return { ...record, message: "next" };
     };
 
-    emitRecord(settings({ sinks: [registered(collector(), step)], processors: [step] }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [registered(collector(), step)], processors: [step] }), CTX, "info", "a", "m", undefined, undefined);
 
     expect(handed).toHaveLength(2);
     expect(handed.every((record) => isNormalized(record))).toBe(true);
@@ -1653,6 +1769,7 @@ describe("emitRecord processor output marked as normalized", () => {
 
     emitRecord(
       settings({ sinks: [registered(sink, capturing(redactionProcessor(), returned))] }),
+      CTX,
       "info",
       "a",
       "m",
@@ -1676,7 +1793,7 @@ describe("emitRecord processor output marked as normalized", () => {
   test("a record without an error from redactionProcessor reaches the sink without one", () => {
     const sink = collector();
 
-    emitRecord(settings({ sinks: [registered(sink, redactionProcessor())] }), "info", "a", "m", { k: "v" }, undefined);
+    emitRecord(settings({ sinks: [registered(sink, redactionProcessor())] }), CTX, "info", "a", "m", { k: "v" }, undefined);
 
     expect(sink.written[0]?.record).toEqual({
       time: 1_700_000_000_000.25,
@@ -1684,6 +1801,7 @@ describe("emitRecord processor output marked as normalized", () => {
       category: "a",
       message: "m",
       attributes: { k: "v" },
+      ...CTX_FIELDS,
     });
   });
 
@@ -1696,7 +1814,7 @@ describe("emitRecord processor output marked as normalized", () => {
       return { ...out, attributes: { ...out.attributes, map: new Map([["k", 1]]) } } as unknown as LogRecord;
     };
 
-    emitRecord(settings({ sinks: [registered(sink, copy)] }), "info", "a", "m", { password: "p" }, new Error("boom"));
+    emitRecord(settings({ sinks: [registered(sink, copy)] }), CTX, "info", "a", "m", { password: "p" }, new Error("boom"));
 
     const record = sink.written[0]?.record as LogRecord;
     expect(record.attributes).toEqual({ password: (returned[0] as LogRecord).attributes.password, map: { k: 1 } });
@@ -1716,7 +1834,7 @@ describe("emitRecord processor output marked as normalized", () => {
         attributes: { at: new Date("2024-01-02T03:04:05.000Z"), cyclic: { ...cyclic } },
       } as unknown as LogRecord);
 
-    emitRecord(settings({ sinks: [registered(sink, capturing(redactBuilt, returned))] }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [registered(sink, capturing(redactBuilt, returned))] }), CTX, "info", "a", "m", undefined, undefined);
 
     const out = returned[0] as LogRecord;
     const record = sink.written[0]?.record as LogRecord;
@@ -1739,7 +1857,7 @@ describe("emitRecord processor output marked as normalized", () => {
     const onSinkError = vi.fn();
     const processor = (() => markNormalized(Object.freeze(value) as unknown as LogRecord)) satisfies LogProcessor;
 
-    emitRecord(settings({ sinks: [registered(dropped, processor), after], onSinkError }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [registered(dropped, processor), after], onSinkError }), CTX, "info", "a", "m", undefined, undefined);
 
     expect(dropped.written).toHaveLength(0);
     expect(after.written).toHaveLength(1);
@@ -1752,7 +1870,7 @@ describe("emitRecord processor output marked as normalized", () => {
     const sink = collector();
     const extra: LogProcessor = (record) => markNormalized(Object.freeze({ ...record, extra: "dropped" }));
 
-    emitRecord(settings({ sinks: [registered(sink, extra)] }), "info", "a", "m", { k: "v" }, undefined);
+    emitRecord(settings({ sinks: [registered(sink, extra)] }), CTX, "info", "a", "m", { k: "v" }, undefined);
 
     const record = sink.written[0]?.record as LogRecord;
     expect("extra" in record).toBe(false);
@@ -1763,103 +1881,63 @@ describe("emitRecord processor output marked as normalized", () => {
 
 describe("emitRecord trace", () => {
   const REGISTRY_SLOT = Symbol.for("opentelemetry.js.api.1");
-  const SPAN_KEY = Symbol.for("OpenTelemetry Context Key SPAN");
   const registry = globalThis as unknown as Record<symbol, unknown>;
 
   // biome-ignore lint/security/noSecrets: the W3C Trace Context example trace id, flagged only for its entropy
   const TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
   const SPAN_ID = "00f067aa0ba902b7";
-  const OTHER_TRACE: LogTrace = { traceId: "ab".repeat(16), spanId: "cd".repeat(8), flags: 0 };
-
-  /** Registers a fake OpenTelemetry API whose active context holds a span with `spanContext`. */
-  function activate(spanContext: unknown): void {
-    const span = { spanContext: () => spanContext };
-    registry[REGISTRY_SLOT] = {
-      context: { active: () => ({ getValue: (key: symbol) => (key === SPAN_KEY ? span : undefined) }) },
-    };
-  }
+  const SPANNED = CTX.withSpan({ spanContext: () => ({ traceId: TRACE_ID, spanId: SPAN_ID, traceFlags: 1 }) });
 
   afterEach(() => {
     delete registry[REGISTRY_SLOT];
   });
 
-  test("a record built while a span is active carries its ids and flags as a frozen trace", () => {
+  test("a record written under a context holding a span carries its ids and flags as a frozen trace", () => {
     const sink = collector();
-    activate({ traceId: TRACE_ID, spanId: SPAN_ID, traceFlags: 1 });
 
-    emitRecord(settings({ sinks: [sink] }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [sink] }), SPANNED, "info", "a", "m", undefined, undefined);
 
     const record = sink.written[0]?.record as LogRecord;
     expect(record.trace).toEqual({ traceId: TRACE_ID, spanId: SPAN_ID, flags: 1 });
     expect(Object.isFrozen(record.trace)).toBe(true);
   });
 
-  test("a record built with no registry, or no active span, has no trace key", () => {
+  test("a span whose spanContext throws leaves the trace out and still writes the record", () => {
     const sink = collector();
-    emitRecord(settings({ sinks: [sink] }), "info", "a", "m", undefined, undefined);
-    registry[REGISTRY_SLOT] = { context: { active: () => ({ getValue: () => undefined }) } };
-    emitRecord(settings({ sinks: [sink] }), "info", "a", "m", undefined, undefined);
-
-    expect(sink.written).toHaveLength(2);
-    expect(sink.written.every(({ record }) => !("trace" in record))).toBe(true);
-  });
-
-  test("a registry whose read throws leaves the trace out and still writes the record", () => {
-    const sink = collector();
-    registry[REGISTRY_SLOT] = {
-      context: {
-        active: () => {
-          throw new Error("boom");
-        },
+    const broken = CTX.withSpan({
+      spanContext: () => {
+        throw new Error("boom");
       },
-    };
+    });
 
-    emitRecord(settings({ sinks: [sink] }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [sink] }), broken, "info", "a", "m", undefined, undefined);
 
-    const record = sink.written[0]?.record as LogRecord;
     expect(sink.written).toHaveLength(1);
-    expect("trace" in record).toBe(false);
+    expect(sink.written[0]?.record).not.toHaveProperty("trace");
   });
 
-  test("the registry is read once per record however many sinks receive it", () => {
-    let reads = 0;
+  test("never reads OpenTelemetry's registry", () => {
+    const read = vi.fn();
     registry[REGISTRY_SLOT] = {
       get context() {
-        reads++;
-        return undefined;
+        return read();
       },
     };
 
-    emitRecord(settings({ sinks: [collector(), collector(), collector()] }), "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [collector()] }), CTX, "info", "a", "m", undefined, undefined);
+    emitRecord(settings({ sinks: [collector()] }), SPANNED, "info", "a", "m", undefined, undefined);
 
-    expect(reads).toBe(1);
-  });
-
-  test("the trace survives a processor that copies the record, kept as the same frozen object", () => {
-    const sink = collector();
-    const handed: LogRecord[] = [];
-    const rename: LogProcessor = (record) => {
-      handed.push(record);
-      return { ...record, message: "renamed" };
-    };
-    activate({ traceId: TRACE_ID, spanId: SPAN_ID, traceFlags: 1 });
-
-    emitRecord(settings({ sinks: [sink], processors: [rename] }), "info", "a", "m", undefined, undefined);
-
-    const record = sink.written[0]?.record as LogRecord;
-    expect(record.message).toBe("renamed");
-    expect(record.trace).toBe(handed[0]?.trace);
-    expect(record.trace).toEqual({ traceId: TRACE_ID, spanId: SPAN_ID, flags: 1 });
+    expect(read).not.toHaveBeenCalled();
   });
 
   test("the trace survives redactionProcessor, on a marked record and on a copy of one", () => {
     const marked = collector();
     const copied = collector();
     const copy: LogProcessor = (record) => redactionProcessor()({ ...record });
-    activate({ traceId: TRACE_ID, spanId: SPAN_ID, traceFlags: 1 });
 
     emitRecord(
       settings({ sinks: [registered(marked, redactionProcessor()), registered(copied, copy)] }),
+      SPANNED,
       "info",
       "a",
       "m",
@@ -1874,91 +1952,6 @@ describe("emitRecord trace", () => {
       expect(Object.isFrozen(record.trace)).toBe(true);
     }
   });
-
-  test.each([
-    { name: "left out", strip: ({ trace, ...rest }: LogRecord): unknown => rest },
-    { name: "set to undefined", strip: (record: LogRecord): unknown => ({ ...record, trace: undefined }) },
-  ])("a processor strips the trace by returning it $name", ({ strip }) => {
-    const sink = collector();
-    activate({ traceId: TRACE_ID, spanId: SPAN_ID, traceFlags: 1 });
-
-    emitRecord(settings({ sinks: [registered(sink, (record) => strip(record) as LogRecord)] }), "info", "a", "m", undefined, undefined);
-
-    const record = sink.written[0]?.record as LogRecord;
-    expect(sink.written).toHaveLength(1);
-    expect("trace" in record).toBe(false);
-  });
-
-  test("a processor replaces the trace with a fresh frozen copy, leaving its own object unfrozen", () => {
-    const sink = collector();
-    const returned = { ...OTHER_TRACE, extra: "dropped" };
-    activate({ traceId: TRACE_ID, spanId: SPAN_ID, traceFlags: 1 });
-
-    emitRecord(
-      settings({ sinks: [registered(sink, (record) => ({ ...record, trace: returned }))] }),
-      "info",
-      "a",
-      "m",
-      undefined,
-      undefined,
-    );
-
-    const record = sink.written[0]?.record as LogRecord;
-    expect(record.trace).toEqual(OTHER_TRACE);
-    expect(record.trace).not.toBe(returned);
-    expect(Object.isFrozen(record.trace)).toBe(true);
-    expect(Object.isFrozen(returned)).toBe(false);
-    expect(returned).toEqual({ ...OTHER_TRACE, extra: "dropped" });
-  });
-
-  test("a processor adds a trace to a record built with no active span", () => {
-    const sink = collector();
-    const returned = { ...OTHER_TRACE };
-
-    emitRecord(
-      settings({ sinks: [registered(sink, (record) => ({ ...record, trace: returned }))] }),
-      "info",
-      "a",
-      "m",
-      undefined,
-      undefined,
-    );
-
-    const record = sink.written[0]?.record as LogRecord;
-    expect(record.trace).toEqual(OTHER_TRACE);
-    expect(record.trace).not.toBe(returned);
-    expect(Object.isFrozen(record.trace)).toBe(true);
-    expect(Object.isFrozen(returned)).toBe(false);
-  });
-
-  const malformedTraces: { readonly name: string; readonly trace: unknown }[] = [
-    { name: "null", trace: null },
-    { name: "a string", trace: TRACE_ID },
-    { name: "a number", trace: 1 },
-    { name: "a trace id that is not hex", trace: { ...OTHER_TRACE, traceId: "z".repeat(32) } },
-    { name: "an all-zero trace id", trace: { ...OTHER_TRACE, traceId: "0".repeat(32) } },
-    { name: "a short span id", trace: { ...OTHER_TRACE, spanId: "cd".repeat(4) } },
-    { name: "an all-zero span id", trace: { ...OTHER_TRACE, spanId: "0".repeat(16) } },
-    { name: "no span id", trace: { traceId: OTHER_TRACE.traceId, flags: 0 } },
-    { name: "string flags", trace: { ...OTHER_TRACE, flags: "1" } },
-    { name: "fractional flags", trace: { ...OTHER_TRACE, flags: 1.5 } },
-    { name: "no flags", trace: { traceId: OTHER_TRACE.traceId, spanId: OTHER_TRACE.spanId } },
-  ];
-
-  test.each(malformedTraces)("a processor returning a trace that is $name drops the record and is reported", ({ trace }) => {
-    const dropped = collector();
-    const after = collector();
-    const onSinkError = vi.fn();
-    const processor: LogProcessor = (record) => ({ ...record, trace }) as LogRecord;
-
-    emitRecord(settings({ sinks: [registered(dropped, processor), after], onSinkError }), "info", "a", "m", undefined, undefined);
-
-    expect(dropped.written).toHaveLength(0);
-    expect(after.written).toHaveLength(1);
-    expect(onSinkError).toHaveBeenCalledOnce();
-    expect(onSinkError.mock.calls[0]?.[0]).toBeInstanceOf(TypeError);
-    expect(onSinkError.mock.calls[0]?.[1]).toBe(processor);
-  });
 });
 
 /** An admission at `time` carrying `dropped`, whose `settle` is a spy. */
@@ -1971,7 +1964,7 @@ describe("emitRecord admission", () => {
     const sink = collector();
     const clock = vi.fn(() => 5);
 
-    emitRecord(settings({ sinks: [sink], clock }), "info", "a", "m", undefined, undefined, [], admission(42.5, 0));
+    emitRecord(settings({ sinks: [sink], clock }), CTX, "info", "a", "m", undefined, undefined, [], admission(42.5, 0));
 
     expect(sink.written[0]?.record.time).toBe(42.5);
     expect(clock).not.toHaveBeenCalled();
@@ -1981,7 +1974,7 @@ describe("emitRecord admission", () => {
     const sink = collector();
     const clock = vi.fn(() => 5);
 
-    emitRecord(settings({ sinks: [sink], clock }), "info", "a", "m", undefined, undefined, [], admission(undefined, 0));
+    emitRecord(settings({ sinks: [sink], clock }), CTX, "info", "a", "m", undefined, undefined, [], admission(undefined, 0));
 
     expect(sink.written[0]?.record.time).toBe(5);
     expect(clock).toHaveBeenCalledOnce();
@@ -1991,7 +1984,7 @@ describe("emitRecord admission", () => {
     const sink = collector();
     const admitted = admission(1, 0);
 
-    emitRecord(settings({ sinks: [sink] }), "info", "a", "m", { k: 1 }, undefined, [], admitted);
+    emitRecord(settings({ sinks: [sink] }), CTX, "info", "a", "m", { k: 1 }, undefined, [], admitted);
 
     expect(sink.written[0]?.record.attributes).toEqual({ k: 1 });
     expect(admitted.settle).toHaveBeenCalledOnce();
@@ -2003,6 +1996,7 @@ describe("emitRecord admission", () => {
 
     emitRecord(
       settings({ sinks: [sink], redaction }),
+      CTX,
       "debug",
       "a",
       "m",
@@ -2027,6 +2021,7 @@ describe("emitRecord admission", () => {
 
     emitRecord(
       settings({ sinks: [registered(first, rebuild), second], processors: [rebuild], redaction: null }),
+      CTX,
       "info",
       "a",
       "m",
@@ -2047,7 +2042,7 @@ describe("emitRecord admission", () => {
       throw new Error("clock failed");
     };
 
-    emitRecord(settings({ sinks: [sink], clock }), "info", "a", "m", undefined, undefined, [], admitted);
+    emitRecord(settings({ sinks: [sink], clock }), CTX, "info", "a", "m", undefined, undefined, [], admitted);
 
     expect(sink.written).toHaveLength(0);
     expect(admitted.settle).not.toHaveBeenCalled();
@@ -2057,7 +2052,7 @@ describe("emitRecord admission", () => {
     const sink = collector();
     const admitted = admission(1, 4);
 
-    emitRecord(settings({ sinks: [sink], processors: [() => null] }), "info", "a", "m", undefined, undefined, [], admitted);
+    emitRecord(settings({ sinks: [sink], processors: [() => null] }), CTX, "info", "a", "m", undefined, undefined, [], admitted);
 
     expect(sink.written).toHaveLength(0);
     expect(admitted.settle).toHaveBeenCalledOnce();

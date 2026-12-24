@@ -1,4 +1,5 @@
 import type { Level } from "@vipengele/ts-core-common";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { CONSOLE_HANDLE_CATEGORY } from "./console-handle";
 import { DROPPED_ATTRIBUTE } from "./emit";
@@ -10,8 +11,10 @@ import { createLoggerProvider } from "./provider";
 import type { EmitSettings } from "./record";
 import { createTestSink } from "./test-sink";
 
+const CTX = ExecutionContext.root();
+
 const LEVELS_SLOT = Symbol.for("vipengele.logger.levels");
-const PROVIDER_SLOT = Symbol.for("vipengele.logger.provider.v1");
+const PROVIDER_SLOT = Symbol.for("vipengele.logger.provider.v2");
 const registry = globalThis as unknown as Record<symbol, unknown>;
 
 afterEach(() => {
@@ -49,10 +52,10 @@ describe("sampling", () => {
     );
     const logger = provider.logger("app.db");
 
-    logger.debug("one");
-    logger.debug("two");
-    logger.info("three");
-    logger.trace("four");
+    logger.debug(CTX, "one");
+    logger.debug(CTX, "two");
+    logger.info(CTX, "three");
+    logger.trace(CTX, "four");
 
     expect(sink.records.map((record) => record.message)).toEqual(["one", "four"]);
   });
@@ -63,10 +66,10 @@ describe("sampling", () => {
     const provider = createLoggerProvider((b) => b.addLevels({ "*": "trace" }).addSink(sink).random(random).sample({ "*": 0 }));
     const logger = provider.logger("app");
 
-    logger.info("dropped");
-    logger.warn("w");
-    logger.error("e");
-    logger.fatal("f");
+    logger.info(CTX, "dropped");
+    logger.warn(CTX, "w");
+    logger.error(CTX, "e");
+    logger.fatal(CTX, "f");
 
     expect(sink.records.map((record) => record.level)).toEqual(["warn", "error", "fatal"]);
     expect(random).toHaveBeenCalledOnce();
@@ -84,7 +87,7 @@ describe("sampling", () => {
     const logger = provider.logger("app");
 
     for (const level of ["trace", "debug", "info", "warn", "error", "fatal"] as const satisfies readonly Level[]) {
-      logger[level]("m");
+      logger[level](CTX, "m");
     }
 
     expect(sink.records.map((record) => record.level)).toEqual(["fatal"]);
@@ -108,8 +111,8 @@ describe("sampling", () => {
       () => settings,
     );
 
-    logger.info("dropped");
-    logger.info("kept");
+    logger.info(CTX, "dropped");
+    logger.info(CTX, "kept");
 
     expect(random).toHaveBeenCalledTimes(2);
     expect(sink.records.map((record) => record.message)).toEqual(["kept"]);
@@ -127,10 +130,10 @@ describe("rate limits", () => {
         .rateLimit({ app: { burst: 2, perMinute: 1 } }),
     );
 
-    provider.logger("app.a").info("a");
-    provider.logger("app.b").info("b");
-    provider.logger("app.c").info("c");
-    provider.logger("other").info("other");
+    provider.logger("app.a").info(CTX, "a");
+    provider.logger("app.b").info(CTX, "b");
+    provider.logger("app.c").info(CTX, "c");
+    provider.logger("other").info(CTX, "other");
 
     expect(sink.records.map((record) => record.message)).toEqual(["a", "b", "other"]);
   });
@@ -147,9 +150,9 @@ describe("rate limits", () => {
 
     for (const category of ["app", "strict"]) {
       const logger = provider.logger(category);
-      logger.info("i");
-      logger.warn("w1");
-      logger.warn("w2");
+      logger.info(CTX, "i");
+      logger.warn(CTX, "w1");
+      logger.warn(CTX, "w2");
     }
 
     expect(sink.records.map((record) => `${record.category}:${record.message}`)).toEqual(["app:i", "app:w1", "app:w2", "strict:i"]);
@@ -162,14 +165,14 @@ describe("rate limits", () => {
       b.addLevels({ "*": "trace" }).addSink(sink).clock(time.clock).rateLimit({ app: ONE_PER_SECOND }),
     );
 
-    provider.logger("app.a").info("first");
-    provider.logger("app.a").info("dropped");
-    provider.logger("app.a").debug("dropped");
-    provider.logger("app.b").trace("dropped");
+    provider.logger("app.a").info(CTX, "first");
+    provider.logger("app.a").info(CTX, "dropped");
+    provider.logger("app.a").debug(CTX, "dropped");
+    provider.logger("app.b").trace(CTX, "dropped");
     time.now = 1_000;
-    provider.logger("app.b").info("second", { [DROPPED_ATTRIBUTE]: "caller", k: 1 });
+    provider.logger("app.b").info(CTX, "second", { [DROPPED_ATTRIBUTE]: "caller", k: 1 });
     time.now = 2_000;
-    provider.logger("app.a").info("third");
+    provider.logger("app.a").info(CTX, "third");
 
     expect(sink.records.map((record) => [record.category, record.message, record.attributes])).toEqual([
       ["app.a", "first", {}],
@@ -191,10 +194,10 @@ describe("rate limits", () => {
     );
     const logger = provider.logger("app");
 
-    logger.info("sampled out");
-    logger.info("sampled out");
-    logger.info("admitted");
-    logger.info("limited");
+    logger.info(CTX, "sampled out");
+    logger.info(CTX, "sampled out");
+    logger.info(CTX, "admitted");
+    logger.info(CTX, "limited");
 
     expect(sink.records.map((record) => [record.message, record.attributes])).toEqual([["admitted", {}]]);
   });
@@ -220,9 +223,9 @@ describe("rate limits", () => {
     );
     const logger = provider.logger("app");
 
-    expect(() => logger.info("lost")).not.toThrow();
+    expect(() => logger.info(CTX, "lost")).not.toThrow();
     failing = false;
-    logger.info("kept");
+    logger.info(CTX, "kept");
 
     expect(sink.records.map((record) => [record.message, record.attributes])).toEqual([["kept", {}]]);
     expect(onSinkError).not.toHaveBeenCalled();
@@ -240,8 +243,8 @@ describe("rate limits", () => {
     );
     const logger = provider.logger("app");
 
-    logger.info("one");
-    logger.info("two");
+    logger.info(CTX, "one");
+    logger.info(CTX, "two");
 
     expect(clock).toHaveBeenCalledTimes(2);
     expect(sink.records.map((record) => record.time)).toEqual([1_000, 2_000]);
@@ -254,8 +257,8 @@ describe("rate limits", () => {
       b.addLevels({ "*": "trace" }).addSink(sink).clock(clock).rateLimit({ app: ONE_PER_SECOND }),
     );
 
-    provider.logger("other").info("m");
-    provider.logger("app").warn("m");
+    provider.logger("other").info(CTX, "m");
+    provider.logger("app").warn(CTX, "m");
 
     expect(clock).toHaveBeenCalledTimes(2);
     expect(sink.records.map((record) => record.time)).toEqual([7, 7]);
@@ -267,13 +270,13 @@ describe("rate limits", () => {
     Logging.configure((b) => b.addLevels({ "*": "trace" }).addSink(sink).clock(time.clock).rateLimit({ app: ONE_PER_SECOND }));
     const logger = Logging.logger("app");
 
-    logger.info("first");
-    logger.info("dropped");
+    logger.info(CTX, "first");
+    logger.info(CTX, "dropped");
     Logging.override("other", "debug");
-    logger.info("dropped");
+    logger.info(CTX, "dropped");
     time.now = 1_000;
     Logging.override("other", null);
-    logger.info("second");
+    logger.info(CTX, "second");
 
     expect(sink.records.map((record) => [record.message, record.attributes])).toEqual([
       ["first", {}],

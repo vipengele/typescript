@@ -1,4 +1,5 @@
 import type { Attributes, Level } from "@vipengele/ts-core-common";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { Resource } from "@vipengele/ts-core-common/scope";
 import { describe, expect, it } from "vitest";
 import { isLoggingConfigError } from "./config-error";
@@ -6,8 +7,17 @@ import { Logging } from "./logging";
 import type { LogRecord } from "./record";
 import { createTestSink } from "./test-sink";
 
+const CTX = ExecutionContext.root();
+
 function aRecord(level: Level, category: string, message: string, attributes: Attributes = {}): LogRecord {
-  return Object.freeze({ time: 0, level, category, message, attributes: Object.freeze({ ...attributes }) });
+  return Object.freeze({
+    time: 0,
+    level,
+    category,
+    message,
+    attributes: Object.freeze({ ...attributes }),
+    execution_context: { id: "c1", chain: "c1", entry_point: "root" },
+  });
 }
 
 function aResource(name: string): Resource {
@@ -29,7 +39,7 @@ function aResource(name: string): Resource {
 function sinkWith(...records: LogRecord[]) {
   const sink = createTestSink();
   for (const record of records) {
-    sink.write(record, aResource("svc"));
+    sink.write(record, aResource("svc"), CTX);
   }
   return sink;
 }
@@ -39,8 +49,8 @@ describe("createTestSink", () => {
     const sink = createTestSink();
     const provider = Logging.createProvider((builder) => builder.addLevels({ "*": "info" }).addSink(sink));
 
-    provider.logger("app.db.pool").info("connected", { host: "db1" });
-    provider.logger("app.http").info("listening", { port: 8080 });
+    provider.logger("app.db.pool").info(CTX, "connected", { host: "db1" });
+    provider.logger("app.http").info(CTX, "listening", { port: 8080 });
 
     const found = sink.find({ category: "app.db", attributes: { host: "db1" } });
 
@@ -55,8 +65,8 @@ describe("createTestSink", () => {
     const firstResource = aResource("one");
     const secondResource = aResource("two");
 
-    sink.write(first, firstResource);
-    sink.write(second, secondResource);
+    sink.write(first, firstResource, CTX);
+    sink.write(second, secondResource, CTX);
 
     expect(sink.records).toHaveLength(2);
     expect(sink.records[0]).toBe(first);
@@ -76,7 +86,7 @@ describe("createTestSink", () => {
     expect(records).toHaveLength(0);
     expect(resources).toHaveLength(0);
 
-    sink.write(aRecord("info", "a", "z"), aResource("svc"));
+    sink.write(aRecord("info", "a", "z"), aResource("svc"), CTX);
     expect(records).toHaveLength(1);
     expect(resources).toHaveLength(1);
   });

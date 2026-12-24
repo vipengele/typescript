@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
 import { createRegistry, fixedBackoff } from "@vipengele/ts-core-resilience";
@@ -45,6 +46,7 @@ describe("logCircuitTransitions", () => {
       ["warn", "circuit breaker state changed", { name: "api", from: "open", to: "half-open", reason: "wait-elapsed" }],
       ["warn", "circuit breaker state changed", { name: "api", from: "half-open", to: "closed", reason: "half-open-passed" }],
     ]);
+    expect(sink.records.map((r) => r.execution_context.id)).toEqual(Array(3).fill(ExecutionContext.root().id));
   });
 
   test("ignores events of other kinds", async () => {

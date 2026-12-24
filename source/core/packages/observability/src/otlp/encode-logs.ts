@@ -1,6 +1,7 @@
 import type { Resource } from "@vipengele/ts-core-common/scope";
 import type { LogRecord } from "../logger/record";
 import { type AnyValue, type KeyValue, toKeyValues } from "./any-value";
+import { contextFieldAttributes } from "./context-fields";
 import { EXCEPTION_KEYS, exceptionAttributes } from "./exception";
 import { groupByResource, resourceAttributes, SEMCONV_SCHEMA_URL } from "./resource";
 import { severityOf } from "./severity";
@@ -55,13 +56,15 @@ function encodeRecord(record: LogRecord, observedMs: number): Record<string, unk
 
 /**
  * The record's attributes, then, when it carries an error, `exception.type`, `exception.message`
- * and `exception.stacktrace`. The error's keys win: a record attribute of the same name is left out,
- * since OTLP attribute keys are unique.
+ * and `exception.stacktrace`, then its Execution Context fields. The encoder's keys win: a record
+ * attribute of the same name is left out, since OTLP attribute keys are unique.
  */
 function recordAttributes(record: LogRecord): KeyValue[] {
-  const attributes = toKeyValues(record.attributes);
+  const context = contextFieldAttributes(record);
+  const written = new Set(context.map(({ key }) => key));
+  const attributes = toKeyValues(record.attributes).filter(({ key }) => !written.has(key));
   if (record.error === undefined) {
-    return attributes;
+    return [...attributes, ...context];
   }
-  return [...attributes.filter(({ key }) => !EXCEPTION_KEYS.has(key)), ...exceptionAttributes(record.error)];
+  return [...attributes.filter(({ key }) => !EXCEPTION_KEYS.has(key)), ...exceptionAttributes(record.error), ...context];
 }

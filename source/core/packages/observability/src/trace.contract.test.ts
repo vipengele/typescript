@@ -8,7 +8,10 @@ import {
   TraceFlags,
   trace,
 } from "@opentelemetry/api";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { afterEach, describe, expect, test } from "vitest";
+import { createLoggerProvider } from "./logger/provider";
+import { createTestSink } from "./logger/test-sink";
 import { readActiveTrace } from "./trace";
 
 // The registry key and the span context key `readActiveTrace` reads are internals of
@@ -120,5 +123,30 @@ describe("readActiveTrace against @opentelemetry/api", () => {
       expect(inside.ids).toMatchObject({ traceId: INVALID_TRACEID, spanId: INVALID_SPANID });
       expect(inside.trace).toBeUndefined();
     });
+  });
+});
+
+describe("a Logger's records against @opentelemetry/api", () => {
+  test("carry the ids of a span attached with withSpan, and none of a span that is only active", () => {
+    context.setGlobalContextManager(createStackContextManager());
+    const sink = createTestSink();
+    const logger = createLoggerProvider((b) => b.addLevels({ "*": "info" }).addSink(sink)).logger("app");
+    const root = ExecutionContext.root();
+    const active = { traceId: TRACE_ID, spanId: "00000000000000a1", traceFlags: 1 };
+    const attached = trace.wrapSpanContext({ traceId: TRACE_ID, spanId: SPAN_ID, traceFlags: TraceFlags.SAMPLED });
+
+    withSpan(active, () => {
+      expect(trace.getActiveSpan()).toBeDefined();
+      logger.info(root, "unattached");
+      logger.info(root.withSpan(attached), "attached");
+      logger.info(root.withSpan(attached).child("step"), "inherited");
+    });
+
+    const ids = { traceId: TRACE_ID, spanId: SPAN_ID, flags: 1 };
+    expect(sink.records.map((record) => [record.message, record.trace])).toEqual([
+      ["unattached", undefined],
+      ["attached", ids],
+      ["inherited", ids],
+    ]);
   });
 });

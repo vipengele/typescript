@@ -7,14 +7,16 @@ import {
   serializeError,
   toJsonSafe,
 } from "@vipengele/ts-core-common";
-import { type Resource, Scope, snapshot } from "@vipengele/ts-core-common/scope";
+import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import type { Resource } from "@vipengele/ts-core-common/scope";
+import { contextAttributes, readContextFields } from "../context-fields";
 import { mergeAttributes } from "../merge-attributes";
 import { redactAttributes, redactError } from "../redaction";
 import type { AttributesThunk } from "./logger";
 import { isNormalized, markNormalized } from "./normalized";
 import type { Admission } from "./policy";
 import type { EmitSettings, LogProcessor, LogRecord, Sink } from "./record";
-import { isSpanId, isTraceFlags, isTraceId, type LogTrace, readActiveTrace } from "../trace";
+import { readSpanTrace } from "../trace";
 
 /**
  * One layer of a Logger's bindings, read once for each record the Logger builds. `read` returns
@@ -38,19 +40,6 @@ export function freezeDeep<T>(value: T): T {
     Object.freeze(value);
   }
   return value;
-}
-
-/**
- * The current Scope's attributes, from the default scope inward, never the Resource. A throw while
- * reading or normalizing them yields an empty record, so the record still goes out with the
- * Logger's bindings and the call's own attributes instead of being dropped.
- */
-function scopeAttributes(): Attributes {
-  try {
-    return normalizeAttributes(snapshot(Scope.current()));
-  } catch {
-    return {};
-  }
 }
 
 /** Whether an attributes thunk is running in this module copy, so a thunk that logs never runs a thunk. */
@@ -80,7 +69,7 @@ export function evaluateAttributes(thunk: AttributesThunk): Attributes | undefin
 /**
  * A call's own attributes, normalized. A thunk runs here, once per record however many sinks
  * receive it; one that throws, or runs while a thunk is already running, yields an empty record, so
- * the record still goes out with the Scope's attributes and the bindings.
+ * the record still goes out with the context's properties and the bindings.
  */
 function callAttributes(attributes: AttributesInput | AttributesThunk | undefined): Attributes {
   if (typeof attributes === "function") {
@@ -94,12 +83,12 @@ export const DROPPED_ATTRIBUTE = "vipengele.logger.dropped";
 
 /**
  * The deeply frozen, marked record for one call. Its attributes merge from least to most specific — the
- * current Scope's, then each of the Logger's `bindings` layers in order, then the call's — each layer
+ * context's properties, then each of the Logger's `bindings` layers in order, then the call's — each layer
  * normalized on its own, so the call wins a shared key over the bindings, a later binding layer over
- * an earlier one and the bindings over the Scope. They are redacted as one record, so a secret key is masked whichever layer it came from. Freezing the record, its attributes and every link of its
+ * an earlier one and the bindings over the context. They are redacted as one record, so a secret key is masked whichever layer it came from. Freezing the record, its attributes and every link of its
  * error lets every sink receive the same object without one sink's writes, at any depth, changing
- * what the next one sees. The span active in OpenTelemetry, when there is one, is read here and
- * carried as the record's `trace`; with none the record has no `trace` key.
+ * what the next one sees. The context's identity fields are read here and never redacted, and so is the
+ * span it holds, carried as the record's `trace`; with no valid span the record has no `trace` key.
  *
  * `time` becomes the record's time; when it is `undefined` the clock is read here. A `dropped`
  * count above zero is written as {@link DROPPED_ATTRIBUTE} after redaction, over any attribute of
@@ -107,6 +96,7 @@ export const DROPPED_ATTRIBUTE = "vipengele.logger.dropped";
  */
 function createRecord(
   settings: EmitSettings,
+  context: ExecutionContext,
   level: Level,
   category: string,
   message: string,
@@ -116,9 +106,9 @@ function createRecord(
   time = settings.clock(),
   dropped = 0,
 ): LogRecord {
-  const normalized = mergeAttributes([scopeAttributes(), ...bindings.map((layer) => layer.read()), callAttributes(attributes)]);
+  const normalized = mergeAttributes([contextAttributes(context), ...bindings.map((layer) => layer.read()), callAttributes(attributes)]);
   const serialized = error === undefined ? undefined : serializeError(error);
-  const trace = readActiveTrace();
+  const trace = readSpanTrace(context.span);
   const policy = settings.redaction;
   const redacted = policy === null ? normalized : redactAttributes(normalized, policy);
   const record: { -readonly [K in keyof LogRecord]: LogRecord[K] } = {
@@ -127,6 +117,7 @@ function createRecord(
     category,
     message,
     attributes: dropped > 0 ? { ...redacted, [DROPPED_ATTRIBUTE]: dropped } : redacted,
+    ...readContextFields(context),
   };
   if (serialized !== undefined) {
     record.error = policy === null ? serialized : redactError(serialized, policy);
@@ -236,23 +227,6 @@ function acceptErrorLink(link: unknown, links: number, known: ReadonlySet<object
 }
 
 /**
- * A fresh copy of a processor's `trace`, holding only the {@link LogTrace} fields. It must be an
- * object whose `traceId` and `spanId` obey the hex rules {@link readActiveTrace} applies and whose
- * `flags` is an integer, or this throws a `TypeError`. Each field is read once, and the processor's
- * object is neither kept nor frozen.
- */
-function acceptTrace(trace: unknown): LogTrace {
-  if (typeof trace !== "object" || trace === null) {
-    throw new TypeError("A log processor returned a trace that is not an object");
-  }
-  const { traceId, spanId, flags } = trace as Partial<LogTrace>;
-  if (!isTraceId(traceId) || !isSpanId(spanId) || !isTraceFlags(flags)) {
-    throw new TypeError("A log processor returned a trace without a valid traceId, spanId and integer flags");
-  }
-  return { traceId, spanId, flags };
-}
-
-/**
  * What a processor handed `previous` returned, made safe for the next processor or a sink. `null`
  * passes through as a drop, and `previous` itself is returned as it is, already frozen. Anything
  * else must be an object carrying a numeric `time` and a string `level`, `category` and `message`,
@@ -262,9 +236,9 @@ function acceptTrace(trace: unknown): LogTrace {
  * processor set is left out. Its attributes go back through `normalizeAttributes` and its error
  * through {@link acceptErrorLink}, which cuts `message` and `stack` and applies the link and
  * error-count limits as for a thrown error, and also cuts `type` and `code`, because a processor's
- * strings are arbitrary. Its `trace` goes through {@link acceptTrace}; one that is `undefined` or
- * left out gives a record without a `trace`, so a processor may add, replace or strip it. Parts that
- * are `previous`'s own are kept rather than bounded a second time.
+ * strings are arbitrary. Parts that are `previous`'s own are kept rather than bounded a second time.
+ * Its context fields and `trace` are `previous`'s, whatever the processor returned, so none can
+ * remove or change whose execution the record describes.
  * Nothing that is cyclic, unbounded or not JSON-safe reaches `freezeDeep`, and
  * the deep freeze walks only fresh copies and `previous`'s already frozen parts, never an object
  * of the processor's. A record {@link markNormalized} marked — one `redactionProcessor` built from a
@@ -291,9 +265,11 @@ function acceptProcessorOutput(previous: LogRecord, next: unknown): LogRecord | 
     throw new TypeError("A log processor returned a record without a numeric time and a string level, category and message");
   }
   if (isNormalized(candidate)) {
-    return acceptNormalized(candidate);
+    return acceptNormalized(previous, candidate);
   }
+  const { error: _error, ...kept } = previous;
   const record: { -readonly [K in keyof LogRecord]: LogRecord[K] } = {
+    ...kept,
     time: candidate.time,
     level: candidate.level,
     category: candidate.category,
@@ -303,19 +279,19 @@ function acceptProcessorOutput(previous: LogRecord, next: unknown): LogRecord | 
   if (candidate.error !== undefined) {
     record.error = acceptErrorLink(candidate.error, 0, chainParts(previous.error), new Set());
   }
-  if (candidate.trace !== undefined) {
-    record.trace = candidate.trace === previous.trace ? previous.trace : acceptTrace(candidate.trace);
-  }
   return markNormalized(freezeDeep(record));
 }
 
 /**
  * A record {@link markNormalized} marked, rebuilt from the {@link LogRecord} fields alone. Its
- * attributes, error and trace are already JSON-safe, bounded and deeply frozen, so they are kept
- * as they are rather than normalized a second time, and only the rebuilt record itself is frozen.
+ * attributes and error are already JSON-safe, bounded and deeply frozen, so they are kept as they are
+ * rather than normalized a second time, and only the rebuilt record itself is frozen. The context
+ * fields and `trace` are `previous`'s: a processor may return a marked record of another call.
  */
-function acceptNormalized(candidate: LogRecord): LogRecord {
+function acceptNormalized(previous: LogRecord, candidate: LogRecord): LogRecord {
+  const { error: _error, ...kept } = previous;
   const record: { -readonly [K in keyof LogRecord]: LogRecord[K] } = {
+    ...kept,
     time: candidate.time,
     level: candidate.level,
     category: candidate.category,
@@ -324,9 +300,6 @@ function acceptNormalized(candidate: LogRecord): LogRecord {
   };
   if (candidate.error !== undefined) {
     record.error = candidate.error;
-  }
-  if (candidate.trace !== undefined) {
-    record.trace = candidate.trace;
   }
   return markNormalized(Object.freeze(record));
 }
@@ -365,8 +338,8 @@ function runProcessors(settings: EmitSettings, processors: readonly LogProcessor
 }
 
 /**
- * Turns one enabled Logger call into a {@link LogRecord} and writes it, with the Resource in
- * force, to every sink of `settings`. Never throws. It checks no level, sampling rule or rate
+ * Turns one enabled Logger call under `context` into a {@link LogRecord} and writes it, with the
+ * Resource in force and `context` as its breadcrumb trail, to every sink of `settings`. Never throws. It checks no level, sampling rule or rate
  * limit: a Logger checks all three before calling it, and a provider calls it directly for a
  * console handle's confirmation, which no category's level or policy may suppress.
  *
@@ -377,9 +350,8 @@ function runProcessors(settings: EmitSettings, processors: readonly LogProcessor
  * read and no count is written.
  *
  * `bindings` are the layers the Logger carries from `with`, each read once per record. They lie
- * over the current Scope's attributes, a later layer winning over an earlier one, and the call's
- * `attributes` win over all of them key by key. A throw while reading the Scope leaves its
- * attributes out rather than dropping the record.
+ * over the context's properties, a later layer winning over an earlier one, and the call's
+ * `attributes` win over all of them key by key.
  *
  * `attributes` given as a function runs only here, after the level, sink, sampling and rate-limit
  * checks and once per record. A
@@ -388,14 +360,13 @@ function runProcessors(settings: EmitSettings, processors: readonly LogProcessor
  *
  * `error` is `undefined` when the call passed none; any other value, `null` included, is a thrown
  * value and is serialized into the record's `error`. With no sink configured nothing else is read
- * or run: neither the clock, nor the Scope, nor the bindings, nor the attributes or their thunk, nor
+ * or run: neither the clock, nor the context, nor the bindings, nor the attributes or their thunk, nor
  * the error.
  *
- * The record carries the span active in OpenTelemetry as its `trace`, read only after the sink
- * check; a call with no sink never reads OpenTelemetry's registry, and a failed read leaves `trace`
- * out rather than dropping the record.
+ * The record carries the span `context` holds as its `trace`; OpenTelemetry's registry is never read
+ * (ADR-0045). A span that is invalid or throws leaves `trace` out rather than dropping the record.
  *
- * Building the record — the clock, normalizing the attributes, serializing the error, redacting
+ * Building the record — the clock, reading the context, normalizing the attributes, serializing the error, redacting
  * them and asking for the Resource — runs inside one guard. A throw there drops the record: no
  * sink receives it, the caller does not see the throw, and nothing is reported, since
  * `onSinkError` is for sink and processor failures alone.
@@ -403,12 +374,11 @@ function runProcessors(settings: EmitSettings, processors: readonly LogProcessor
  * The global processors run on the built record, then each sink's own processors on what the
  * global ones returned. The processor stage fails closed: a processor that throws, or returns
  * anything but `null` or an object with a numeric `time` and a string `level`, `category` and
- * `message`, or an `error` with a link that is not an object with a string `type` and `message`,
- * or a `trace` that is not an object with a valid `traceId`, `spanId` and integer `flags`, drops
+ * `message`, or an `error` with a link that is not an object with a string `type` and `message`, drops
  * the record exactly as a `null` does — for every sink when the processor is global, and the Resource is then not asked for; for its own sink alone when it is a per-sink one. Either way
  * the failure is reported to `onSinkError` with the processor as its source, and the caller does
  * not see the throw. A record a processor returns is rebuilt from the {@link LogRecord} fields
- * alone, its attributes and every link's `data` normalized again, its error chain bounded by
+ * alone, its context fields and `trace` taken from the record the processor was handed, its attributes and every link's `data` normalized again, its error chain bounded by
  * `serializeError`'s link and `errors` limits, each link's `message` and `stack` cut as for a thrown
  * error and its `type` and `code` cut as well because a processor's strings are arbitrary, and a
  * link that recurs on its own chain replaced by a `"[Circular]"` link, then deeply frozen, so every processor and every sink
@@ -423,6 +393,7 @@ function runProcessors(settings: EmitSettings, processors: readonly LogProcessor
  */
 export function emitRecord(
   settings: EmitSettings,
+  context: ExecutionContext,
   level: Level,
   category: string,
   message: string,
@@ -439,7 +410,18 @@ export function emitRecord(
   let record: LogRecord | null;
   let resource: Resource;
   try {
-    const built = createRecord(settings, level, category, message, attributes, error, bindings, admission?.time, admission?.dropped);
+    const built = createRecord(
+      settings,
+      context,
+      level,
+      category,
+      message,
+      attributes,
+      error,
+      bindings,
+      admission?.time,
+      admission?.dropped,
+    );
     admission?.settle();
     record = runProcessors(settings, settings.processors, built);
     if (record === null) {
@@ -456,7 +438,7 @@ export function emitRecord(
       continue;
     }
     try {
-      sink.write(delivered, resource);
+      sink.write(delivered, resource, context);
     } catch (thrown) {
       reportFailure(settings, thrown, sink);
     }

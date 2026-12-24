@@ -68,14 +68,34 @@ export function isTraceFlags(value: unknown): value is number {
 }
 
 /**
+ * The ids and flags of `span` as a fresh frozen {@link LogTrace}. `undefined` stands for no span, ids
+ * that are malformed or all zeros (the no-op tracer's), and flags that are not an integer. A throw
+ * from the span is caught and gives `undefined`, so a broken span never reaches the caller.
+ */
+export function readSpanTrace(span: SpanLike | undefined): LogTrace | undefined {
+  if (span === undefined) {
+    return undefined;
+  }
+  try {
+    const { traceId, spanId, traceFlags } = span.spanContext();
+    if (!isTraceId(traceId) || !isSpanId(spanId) || !isTraceFlags(traceFlags)) {
+      return undefined;
+    }
+    return Object.freeze({ traceId, spanId, flags: traceFlags });
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The span active in OpenTelemetry's registered context manager, as a fresh frozen
  * {@link LogTrace}, read synchronously from the registry `@opentelemetry/api` keeps on
  * `globalThis` (ADR-0021). Nothing is imported: an application without OpenTelemetry has no
  * registry, and the read gives `undefined`.
  *
- * `undefined` also stands for no context manager, no active span, ids that are malformed or all
- * zeros (the no-op tracer's), and flags that are not an integer. A throw anywhere in the read is
- * caught and gives `undefined`, so a broken context manager never reaches the caller.
+ * `undefined` also stands for no context manager, no active span, and a span {@link readSpanTrace}
+ * refuses. A throw anywhere in the read is caught and gives `undefined`, so a broken context manager
+ * never reaches the caller.
  */
 export function readActiveTrace(): LogTrace | undefined {
   try {
@@ -84,15 +104,7 @@ export function readActiveTrace(): LogTrace | undefined {
     if (manager === undefined) {
       return undefined;
     }
-    const span = manager.active().getValue(spanContextSlot()) as SpanLike | undefined;
-    if (span === undefined) {
-      return undefined;
-    }
-    const { traceId, spanId, traceFlags } = span.spanContext();
-    if (!isTraceId(traceId) || !isSpanId(spanId) || !isTraceFlags(traceFlags)) {
-      return undefined;
-    }
-    return Object.freeze({ traceId, spanId, flags: traceFlags });
+    return readSpanTrace(manager.active().getValue(spanContextSlot()) as SpanLike | undefined);
   } catch {
     return undefined;
   }

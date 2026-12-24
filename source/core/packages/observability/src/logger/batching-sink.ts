@@ -4,12 +4,13 @@ import type { Resource } from "@vipengele/ts-core-common/scope";
 import { DEFAULT_DELIVERY_LIMITS, type DeliveryLimits } from "../delivery/delivery";
 import { detectLifecycleTargets, type LifecycleTargets, watchUnload } from "../delivery/unload";
 import { LoggingConfigError } from "./config-error";
-import type { LogRecord, Sink } from "./record";
+import type { BreadcrumbTrail, LogRecord, Sink } from "./record";
 
-/** One record and the Resource it was written under; the Resource can differ from entry to entry. */
+/** One record, and the Resource and breadcrumb trail it was written with; both can differ from entry to entry. */
 export interface BatchEntry {
   readonly record: LogRecord;
   readonly resource: Resource;
+  readonly trail: BreadcrumbTrail;
 }
 
 /**
@@ -103,9 +104,9 @@ export function toBatchSink(inner: BatchSink | Sink, onFailed: (count: number, e
   }
   return {
     writeBatch(entries) {
-      for (const { record, resource } of entries) {
+      for (const { record, resource, trail } of entries) {
         try {
-          inner.write(record, resource);
+          inner.write(record, resource, trail);
         } catch (error) {
           onFailed(1, error);
         }
@@ -201,7 +202,7 @@ class BatchingQueue {
     this.#unwatchExit = options.flushOnExit === true ? watchProcessExit(() => this.#exitDrain()) : noop;
   }
 
-  write(record: LogRecord, resource: Resource): void {
+  write(record: LogRecord, resource: Resource, trail: BreadcrumbTrail): void {
     if (this.#closed) {
       this.#drop("closed", 1);
       return;
@@ -210,7 +211,7 @@ class BatchingQueue {
       this.#drop("queue-full", 1);
       return;
     }
-    this.#buffer.push({ record, resource });
+    this.#buffer.push({ record, resource, trail });
     this.#pump();
   }
 
@@ -426,7 +427,7 @@ export function createBatchingSink(inner: BatchSink | Sink, options: BatchingSin
   assertBatchingSinkOptions(options);
   const queue = new BatchingQueue(inner, options);
   return {
-    write: (record, resource) => queue.write(record, resource),
+    write: (record, resource, trail) => queue.write(record, resource, trail),
     flush: (timeoutMs) => queue.flush(timeoutMs),
     close: (timeoutMs) => queue.close(timeoutMs),
   };

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { isSpanId, isTraceFlags, isTraceId, readActiveTrace } from "./trace";
+import { isSpanId, isTraceFlags, isTraceId, readActiveTrace, readSpanTrace } from "./trace";
 
 const REGISTRY_SLOT = Symbol.for("opentelemetry.js.api.1");
 const SPAN_KEY = Symbol.for("OpenTelemetry Context Key SPAN");
@@ -117,6 +117,29 @@ describe("readActiveTrace", () => {
   ] as const)("gives nothing for %s", ([, spanContext]) => {
     activate(spanWith(spanContext));
     expect(readActiveTrace()).toBeUndefined();
+  });
+});
+
+describe("readSpanTrace", () => {
+  test("gives nothing for no span", () => {
+    expect(readSpanTrace(undefined)).toBeUndefined();
+  });
+
+  test("gives the span's ids and flags as a frozen object", () => {
+    const read = readSpanTrace({ spanContext: () => ({ traceId: TRACE_ID, spanId: SPAN_ID, traceFlags: 1 }) });
+    expect(read).toEqual({ traceId: TRACE_ID, spanId: SPAN_ID, flags: 1 });
+    expect(Object.isFrozen(read)).toBe(true);
+  });
+
+  test("gives nothing for invalid ids, and for a span that throws", () => {
+    expect(readSpanTrace({ spanContext: () => ({ traceId: "0".repeat(32), spanId: SPAN_ID, traceFlags: 1 }) })).toBeUndefined();
+    expect(
+      readSpanTrace({
+        spanContext: () => {
+          throw new Error("boom");
+        },
+      }),
+    ).toBeUndefined();
   });
 });
 

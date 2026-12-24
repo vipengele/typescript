@@ -1,4 +1,5 @@
 import type { Level, Threshold } from "@vipengele/ts-core-common";
+import { contextKey, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { type Resource, Scope } from "@vipengele/ts-core-common/scope";
 import { secretKeys } from "@vipengele/ts-core-redaction";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -9,11 +10,13 @@ import { createLogger } from "./logger";
 import { Logging, setWarnTarget } from "./logging";
 import type { EmitSettings, LogRecord, Sink } from "./record";
 
+const CTX = ExecutionContext.root();
+
 vi.mock("./emit", { spy: true });
 
 /** The binding layers the most recent `emitRecord` call received. */
 function lastBindings(): readonly BindingLayer[] {
-  return vi.mocked(emitRecord).mock.lastCall?.[6] ?? [];
+  return vi.mocked(emitRecord).mock.lastCall?.[7] ?? [];
 }
 
 /** Emit settings for a Logger whose `enabled` is under test; `enabled` never reads them. */
@@ -115,12 +118,12 @@ describe("Logger emit methods", () => {
     );
     const failure = new Error("boom");
 
-    logger.trace("t", { n: 1 });
-    logger.debug("d", { n: 2 });
-    logger.info("i", { n: 3 });
-    logger.warn("w", failure, { n: 4 });
-    logger.error("e", failure, { n: 5 });
-    logger.fatal("f", failure, { n: 6 });
+    logger.trace(CTX, "t", { n: 1 });
+    logger.debug(CTX, "d", { n: 2 });
+    logger.info(CTX, "i", { n: 3 });
+    logger.warn(CTX, "w", failure, { n: 4 });
+    logger.error(CTX, "e", failure, { n: 5 });
+    logger.fatal(CTX, "f", failure, { n: 6 });
 
     expect(records.map(({ level, message, attributes }) => [level, message, attributes])).toEqual([
       ["trace", "t", { n: 1 }],
@@ -150,9 +153,9 @@ describe("Logger emit methods", () => {
       () => settings,
     );
 
-    logger.warn("w");
-    logger.error("e", undefined, { n: 1 });
-    logger.fatal("f", null);
+    logger.warn(CTX, "w");
+    logger.error(CTX, "e", undefined, { n: 1 });
+    logger.fatal(CTX, "f", null);
 
     expect(Object.hasOwn(records[0] as LogRecord, "error")).toBe(false);
     expect(Object.hasOwn(records[1] as LogRecord, "error")).toBe(false);
@@ -181,10 +184,10 @@ describe("Logger emit methods", () => {
     const read = vi.fn(() => settings);
     const logger = createLogger("app", () => entryFor("error"), read);
 
-    logger.trace("t", { password: "p" });
-    logger.debug("d");
-    logger.info("i");
-    logger.warn("w", new Error("e"));
+    logger.trace(CTX, "t", { password: "p" });
+    logger.debug(CTX, "d");
+    logger.info(CTX, "i");
+    logger.warn(CTX, "w", new Error("e"));
 
     expect(read).not.toHaveBeenCalled();
     expect(clock).not.toHaveBeenCalled();
@@ -192,7 +195,7 @@ describe("Logger emit methods", () => {
     expect(resource).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
 
-    logger.error("e");
+    logger.error(CTX, "e");
     expect(write).toHaveBeenCalledOnce();
   });
 
@@ -206,9 +209,9 @@ describe("Logger emit methods", () => {
       () => current,
     );
 
-    logger.info("one");
+    logger.info(CTX, "one");
     current = second.settings;
-    logger.info("two");
+    logger.info(CTX, "two");
 
     expect(first.records.map((record) => record.message)).toEqual(["one"]);
     expect(second.records.map((record) => record.message)).toEqual(["two"]);
@@ -222,8 +225,8 @@ describe("Logger emit methods", () => {
       () => settings,
     );
 
-    info("detached");
-    error("detached error", new Error("x"));
+    info(CTX, "detached");
+    error(CTX, "detached error", new Error("x"));
 
     expect(records.map((record) => [record.category, record.message])).toEqual([
       ["app", "detached"],
@@ -255,7 +258,7 @@ describe("Logger emit methods", () => {
         () => settings,
       );
       for (const level of levels) {
-        expect(() => logger[level]("m", { user: "ada" })).not.toThrow();
+        expect(() => logger[level](CTX, "m", { user: "ada" })).not.toThrow();
       }
     }
   });
@@ -271,8 +274,8 @@ describe("Logger#with", () => {
     );
 
     const child = parent.with({ requestId: "r-1" });
-    child.info("handled", { status: 200 });
-    parent.info("plain");
+    child.info(CTX, "handled", { status: 200 });
+    parent.info(CTX, "plain");
 
     expect(child).not.toBe(parent);
     expect(Object.isFrozen(child)).toBe(true);
@@ -291,8 +294,8 @@ describe("Logger#with", () => {
       () => settings,
     ).with({ requestId: "bound", user: "ada" });
 
-    logger.info("m", { requestId: "call" });
-    logger.error("e", new Error("x"), { user: "grace" });
+    logger.info(CTX, "m", { requestId: "call" });
+    logger.error(CTX, "e", new Error("x"), { user: "grace" });
 
     expect(records.map((record) => record.attributes)).toEqual([
       { requestId: "call", user: "ada" },
@@ -309,8 +312,8 @@ describe("Logger#with", () => {
     ).with({ requestId: "r-1", step: "outer" });
 
     const child = parent.with({ step: "inner", attempt: 2 });
-    child.info("child");
-    parent.info("parent");
+    child.info(CTX, "child");
+    parent.info(CTX, "parent");
 
     expect(records.map((record) => record.attributes)).toEqual([
       { requestId: "r-1", step: "inner", attempt: 2 },
@@ -327,10 +330,10 @@ describe("Logger#with", () => {
       () => settings,
     ).with({ requestId: "r-1" });
 
-    child.info("hidden");
+    child.info(CTX, "hidden");
     expect(child.enabled("info")).toBe(false);
     threshold = "info";
-    child.info("shown");
+    child.info(CTX, "shown");
 
     expect(child.enabled("info")).toBe(true);
     expect(records.map((record) => record.message)).toEqual(["shown"]);
@@ -346,9 +349,9 @@ describe("Logger#with", () => {
       () => current,
     ).with({ requestId: "r-1" });
 
-    child.info("one");
+    child.info(CTX, "one");
     current = second.settings;
-    child.info("two");
+    child.info(CTX, "two");
 
     expect(first.records.map((record) => record.message)).toEqual(["one"]);
     expect(second.records.map((record) => record.message)).toEqual(["two"]);
@@ -365,7 +368,7 @@ describe("Logger#with", () => {
 
     bound.user.id = "u-2";
     bound.user.roles.push("admin");
-    logger.info("m");
+    logger.info(CTX, "m");
 
     expect(records[0]?.attributes).toEqual({ user: { id: "u-1", roles: ["reader"] } });
     expect(Object.isFrozen(records[0]?.attributes.user)).toBe(true);
@@ -381,9 +384,9 @@ describe("Logger#with", () => {
       () => current,
     ).with({ password: "hunter2", user: "ada" });
 
-    logger.info("plain");
+    logger.info(CTX, "plain");
     current = redacting.settings;
-    logger.info("redacted");
+    logger.info(CTX, "redacted");
 
     expect(plain.records[0]?.attributes).toEqual({ password: "hunter2", user: "ada" });
     expect(redacting.records[0]?.attributes).toEqual({ password: "[REDACTED]", user: "ada" });
@@ -398,8 +401,8 @@ describe("Logger#with", () => {
     );
 
     const { info, with: bindAgain } = bind({ requestId: "r-1" });
-    info("detached");
-    bindAgain({ step: "s" }).info("nested");
+    info(CTX, "detached");
+    bindAgain({ step: "s" }).info(CTX, "nested");
 
     expect(records.map((record) => record.attributes)).toEqual([{ requestId: "r-1" }, { requestId: "r-1", step: "s" }]);
   });
@@ -434,7 +437,7 @@ describe("Logger#with", () => {
 
     expect(toJSON).toHaveBeenCalledOnce();
     for (const level of ["trace", "debug", "info", "warn", "error", "fatal"] as const) {
-      child[level]("m");
+      child[level](CTX, "m");
     }
 
     expect(toJSON).toHaveBeenCalledOnce();
@@ -442,7 +445,7 @@ describe("Logger#with", () => {
     expect(write).not.toHaveBeenCalled();
 
     threshold = "info";
-    child.info("m");
+    child.info(CTX, "m");
     expect(toJSON).toHaveBeenCalledOnce();
     expect(write).toHaveBeenCalledOnce();
     expect(write.mock.calls[0]?.[0]).toMatchObject({ attributes: { user: "u-1" } });
@@ -459,12 +462,12 @@ describe("Logger attributes thunk", () => {
     );
     const failure = new Error("boom");
 
-    logger.trace("t", () => ({ n: 1 }));
-    logger.debug("d", () => ({ n: 2 }));
-    logger.info("i", () => ({ n: 3 }));
-    logger.warn("w", failure, () => ({ n: 4 }));
-    logger.error("e", undefined, () => ({ n: 5 }));
-    logger.fatal("f", failure, () => ({ n: 6 }));
+    logger.trace(CTX, "t", () => ({ n: 1 }));
+    logger.debug(CTX, "d", () => ({ n: 2 }));
+    logger.info(CTX, "i", () => ({ n: 3 }));
+    logger.warn(CTX, "w", failure, () => ({ n: 4 }));
+    logger.error(CTX, "e", undefined, () => ({ n: 5 }));
+    logger.fatal(CTX, "f", failure, () => ({ n: 6 }));
 
     expect(records.map(({ level, attributes }) => [level, attributes])).toEqual([
       ["trace", { n: 1 }],
@@ -481,12 +484,12 @@ describe("Logger attributes thunk", () => {
     const thunk = vi.fn(() => ({ n: 1 }));
     const logger = createLogger("app", () => entryFor("off"), read);
 
-    logger.trace("t", thunk);
-    logger.debug("d", thunk);
-    logger.info("i", thunk);
-    logger.warn("w", undefined, thunk);
-    logger.error("e", new Error("x"), thunk);
-    logger.fatal("f", undefined, thunk);
+    logger.trace(CTX, "t", thunk);
+    logger.debug(CTX, "d", thunk);
+    logger.info(CTX, "i", thunk);
+    logger.warn(CTX, "w", undefined, thunk);
+    logger.error(CTX, "e", new Error("x"), thunk);
+    logger.fatal(CTX, "f", undefined, thunk);
 
     expect(thunk).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
@@ -501,9 +504,9 @@ describe("Logger attributes thunk", () => {
     );
     const failure = vi.fn(() => ({ n: 1 }));
 
-    logger.warn("w", failure);
-    logger.error("e", failure);
-    logger.fatal("f", failure, { n: 2 });
+    logger.warn(CTX, "w", failure);
+    logger.error(CTX, "e", failure);
+    logger.fatal(CTX, "f", failure, { n: 2 });
 
     expect(failure).not.toHaveBeenCalled();
     expect(records.map((record) => record.attributes)).toEqual([{}, {}, { n: 2 }]);
@@ -525,14 +528,14 @@ describe("Logger#with a thunk", () => {
       () => current,
     ).with(thunk);
 
-    logger.info("disabled");
+    logger.info(CTX, "disabled");
     threshold = "info";
-    logger.info("no sink");
+    logger.info(CTX, "no sink");
     expect(thunk).not.toHaveBeenCalled();
 
     current = settings;
-    logger.info("one", { n: 1 });
-    logger.warn("two");
+    logger.info(CTX, "one", { n: 1 });
+    logger.warn(CTX, "two");
 
     expect(thunk).toHaveBeenCalledOnce();
     expect(records.map((record) => record.attributes)).toEqual([{ host: "h-1", n: 1 }, { host: "h-1" }]);
@@ -554,9 +557,9 @@ describe("Logger#with a thunk", () => {
       return { attempt: attempts };
     });
 
-    logger.info("first", { n: 1 });
-    logger.info("second");
-    logger.info("third");
+    logger.info(CTX, "first", { n: 1 });
+    logger.info(CTX, "second");
+    logger.info(CTX, "third");
 
     expect(attempts).toBe(2);
     expect(records.map((record) => record.attributes)).toEqual([{ n: 1 }, { attempt: 2 }, { attempt: 2 }]);
@@ -571,8 +574,8 @@ describe("Logger#with a thunk", () => {
       () => settings,
     ).with(thunk);
 
-    logger.info("one");
-    logger.info("two");
+    logger.info(CTX, "one");
+    logger.info(CTX, "two");
 
     expect(thunk).toHaveBeenCalledOnce();
     expect(records.map((record) => record.attributes)).toEqual([{}, {}]);
@@ -592,9 +595,9 @@ describe("Logger#with a thunk", () => {
 
     const child = parent.with({ step: "s" });
     expect(calls).toBe(0);
-    child.info("child");
-    parent.info("parent");
-    child.info("child again");
+    child.info(CTX, "child");
+    parent.info(CTX, "parent");
+    child.info(CTX, "child again");
 
     expect(calls).toBe(2);
     expect(records.map((record) => record.attributes)).toEqual([{ call: 1, step: "s" }, { call: 2 }, { call: 1, step: "s" }]);
@@ -609,9 +612,9 @@ describe("Logger#with a thunk", () => {
       () => settings,
     ).with(thunk);
 
-    parent.info("parent");
-    parent.with({ step: "s" }).info("child");
-    parent.with(() => ({ more: true })).info("lazy child");
+    parent.info(CTX, "parent");
+    parent.with({ step: "s" }).info(CTX, "child");
+    parent.with(() => ({ more: true })).info(CTX, "lazy child");
 
     expect(thunk).toHaveBeenCalledOnce();
     expect(records.map((record) => record.attributes)).toEqual([{ host: "h-1" }, { host: "h-1", step: "s" }, { host: "h-1", more: true }]);
@@ -628,12 +631,12 @@ describe("Logger#with a thunk", () => {
     logger
       .with(() => ({ key: "lazy", lazy: 1 }))
       .with({ key: "static" })
-      .info("static wins");
+      .info(CTX, "static wins");
     logger
       .with({ key: "static", fixed: 1 })
       .with(() => ({ key: "lazy" }))
-      .info("lazy wins");
-    logger.with(() => ({ key: "lazy" })).info("call wins", () => ({ key: "call" }));
+      .info(CTX, "lazy wins");
+    logger.with(() => ({ key: "lazy" })).info(CTX, "call wins", () => ({ key: "call" }));
 
     expect(records.map((record) => record.attributes)).toEqual([{ key: "static", lazy: 1 }, { key: "lazy", fixed: 1 }, { key: "call" }]);
   });
@@ -646,7 +649,7 @@ describe("Logger#with a thunk", () => {
       () => settings,
     )
       .with(() => ({ apiKey: "k", user: "ada" }))
-      .info("m");
+      .info(CTX, "m");
 
     expect(records[0]?.attributes).toEqual({ apiKey: "[REDACTED]", user: "ada" });
   });
@@ -659,13 +662,13 @@ describe("Logger#with a thunk", () => {
       () => settings,
     );
     const thunk = vi.fn(() => {
-      logger.info("inside");
+      logger.info(CTX, "inside");
       return { host: "h-1" };
     });
     const logger = base.with(thunk);
 
-    logger.info("outside");
-    logger.info("again");
+    logger.info(CTX, "outside");
+    logger.info(CTX, "again");
 
     expect(thunk).toHaveBeenCalledOnce();
     expect(records.map((record) => [record.message, record.attributes])).toEqual([
@@ -701,8 +704,8 @@ describe("Logger#with layers", () => {
       .with({ a: 1, shared: "first" })
       .with({ b: 2, shared: "second" })
       .with({ c: { nested: true }, shared: "third" })
-      .info("chained");
-    logger.with({ a: 1, b: 2, c: { nested: true }, shared: "third" }).info("merged");
+      .info(CTX, "chained");
+    logger.with({ a: 1, b: 2, c: { nested: true }, shared: "third" }).info(CTX, "merged");
 
     expect(records[0]?.attributes).toEqual({ a: 1, b: 2, c: { nested: true }, shared: "third" });
     expect(records[0]?.attributes).toEqual(records[1]?.attributes);
@@ -719,7 +722,7 @@ describe("Logger#with layers", () => {
 
     for (let index = 0; index < 20; index++) {
       logger = logger.with({ [`k${index}`]: index });
-      logger.info("m");
+      logger.info(CTX, "m");
       expect(lastBindings()).toHaveLength(1);
     }
     expect(lastBindings()[0]?.read()).toEqual(Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`k${index}`, index])));
@@ -733,13 +736,13 @@ describe("Logger#with layers", () => {
       () => settings,
     ).with({ step: "outer" });
 
-    parent.with({ step: "inner" }).info("child");
-    parent.info("parent");
+    parent.with({ step: "inner" }).info(CTX, "child");
+    parent.info(CTX, "parent");
 
     expect(records.map((record) => record.attributes)).toEqual([{ step: "inner" }, { step: "outer" }]);
   });
 
-  test("a thunk keeps its own layer between static ones, merging as Scope, then layers in order, then the call", () => {
+  test("a thunk keeps its own layer between static ones, merging as the context, then layers in order, then the call", () => {
     const { records, settings } = collecting();
     const thunk = vi.fn(() => ({ fromThunk: "thunk", before: "thunk", after: "thunk", call: "thunk" }));
     const logger = createLogger(
@@ -747,20 +750,21 @@ describe("Logger#with layers", () => {
       () => entryFor("info"),
       () => settings,
     )
-      .with({ before: "static", scope: "binding", first: 1 })
+      .with({ before: "static", shared: "binding", first: 1 })
       .with({ second: 2 })
       .with(thunk)
       .with({ after: "static" })
       .with({ last: 3 });
 
-    Scope.isolated("request", { scope: "scope", onlyScope: true }, () => {
-      logger.info("m", { call: "call" });
-    });
+    const context = CTX.child("request");
+    context.set(contextKey("shared"), "context");
+    context.set(contextKey("onlyContext"), true);
+    logger.info(context, "m", { call: "call" });
 
     expect(lastBindings()).toHaveLength(3);
     expect(records[0]?.attributes).toEqual({
-      onlyScope: true,
-      scope: "binding",
+      onlyContext: true,
+      shared: "binding",
       before: "thunk",
       first: 1,
       second: 2,
@@ -780,9 +784,9 @@ describe("Logger#with layers", () => {
       () => settings,
     ).with(thunk);
 
-    parent.info("parent");
+    parent.info(CTX, "parent");
     const child = parent.with({ key: "static" });
-    child.info("child");
+    child.info(CTX, "child");
 
     expect(thunk).toHaveBeenCalledOnce();
     expect(lastBindings()).toHaveLength(1);
@@ -818,8 +822,8 @@ describe("Logger through a provider", () => {
         }),
     );
 
-    provider.logger("x").info("hello", { password: "hunter2", user: "ada" });
-    provider.logger("x").debug("hidden");
+    provider.logger("x").info(CTX, "hello", { password: "hunter2", user: "ada" });
+    provider.logger("x").debug(CTX, "hidden");
 
     expect(written).toHaveLength(1);
     expect(written[0]?.record).toEqual({
@@ -828,6 +832,7 @@ describe("Logger through a provider", () => {
       category: "x",
       message: "hello",
       attributes: { password: "[REDACTED]", user: "ada" },
+      execution_context: { id: CTX.id, chain: CTX.id, entry_point: "root" },
     });
     expect(written[0]?.resource).toEqual(Scope.resource());
     expect(warnings).toEqual(["A log sink threw while writing a record: TypeError: sink offline"]);
@@ -852,7 +857,7 @@ describe("Logger through a provider", () => {
 
     try {
       Scope.setResource({ "service.name": "checkout", "service.version": "1.2.3" });
-      logger.info("after");
+      logger.info(CTX, "after");
     } finally {
       root[attributes] = original;
     }

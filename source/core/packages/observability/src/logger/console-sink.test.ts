@@ -1,4 +1,5 @@
 import type { Level } from "@vipengele/ts-core-common";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { RuntimeSource } from "@vipengele/ts-core-common/runtime";
 import type { Resource } from "@vipengele/ts-core-common/scope";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -9,6 +10,8 @@ import { ansiFormatter } from "./formatters/ansi";
 import { browserFormatter } from "./formatters/browser";
 import { jsonLinesFormatter } from "./formatters/json-lines";
 import type { LogRecord } from "./record";
+
+const CTX = ExecutionContext.root();
 
 const RESOURCE: Resource = Object.freeze({
   "service.name": "checkout",
@@ -30,6 +33,7 @@ const RECORD: LogRecord = Object.freeze({
   category: "app.checkout",
   message: "order placed",
   attributes: Object.freeze({ orderId: "o-1" }),
+  execution_context: { id: "c1", chain: "c1", entry_point: "root" },
 });
 
 const browserLike: RuntimeSource = { window: {}, document: {} };
@@ -50,7 +54,7 @@ function fixedFormatter(args: readonly unknown[]) {
 /** The arguments of the one `console.info` call a sink selecting from `source` makes for `RECORD`. */
 function writtenArgs(source: RuntimeSource): unknown[] {
   const target = fakeConsole();
-  createConsoleSink({ source, console: target }).write(RECORD, RESOURCE);
+  createConsoleSink({ source, console: target }).write(RECORD, RESOURCE, CTX);
   expect(target.info).toHaveBeenCalledTimes(1);
   return target.info.mock.calls[0] as unknown[];
 }
@@ -73,7 +77,7 @@ describe("createConsoleSink", () => {
     const target = fakeConsole();
     const sink = createConsoleSink({ formatter: fixedFormatter(["line"]), console: target });
 
-    sink.write({ ...RECORD, level }, RESOURCE);
+    sink.write({ ...RECORD, level }, RESOURCE, CTX);
 
     for (const name of ["error", "warn", "info", "debug"] as const) {
       expect(target[name]).toHaveBeenCalledTimes(name === method ? 1 : 0);
@@ -86,7 +90,7 @@ describe("createConsoleSink", () => {
     const attributes = { a: 1 };
     const sink = createConsoleSink({ formatter: fixedFormatter(["%c%s", "color: red", "text", attributes]), console: target });
 
-    sink.write(RECORD, RESOURCE);
+    sink.write(RECORD, RESOURCE, CTX);
 
     expect(target.info).toHaveBeenCalledTimes(1);
     expect(target.info.mock.calls[0]).toEqual(["%c%s", "color: red", "text", attributes]);
@@ -97,7 +101,7 @@ describe("createConsoleSink", () => {
     const formatter = fixedFormatter([]);
     const sink = createConsoleSink({ formatter, console: fakeConsole() });
 
-    sink.write(RECORD, RESOURCE);
+    sink.write(RECORD, RESOURCE, CTX);
 
     expect(formatter.format).toHaveBeenCalledTimes(1);
     expect(formatter.format.mock.calls[0]?.[0]).toBe(RECORD);
@@ -108,7 +112,7 @@ describe("createConsoleSink", () => {
     const target = fakeConsole();
     const sink = createConsoleSink({ formatter: fixedFormatter(["explicit"]), console: target, source: browserLike });
 
-    sink.write(RECORD, RESOURCE);
+    sink.write(RECORD, RESOURCE, CTX);
 
     expect(target.info).toHaveBeenCalledWith("explicit");
   });
@@ -150,7 +154,7 @@ describe("createConsoleSink", () => {
     const sink = createConsoleSink({ source, console: target });
 
     env.NO_COLOR = "1";
-    sink.write(RECORD, RESOURCE);
+    sink.write(RECORD, RESOURCE, CTX);
 
     expect(target.info.mock.calls[0]).toEqual([...ansiFormatter.format(RECORD, RESOURCE)]);
   });
@@ -159,7 +163,7 @@ describe("createConsoleSink", () => {
     const sink = createConsoleSink({ formatter: fixedFormatter(["global"]) });
     const info = vi.spyOn(globalThis.console, "info").mockImplementation(() => undefined);
 
-    sink.write(RECORD, RESOURCE);
+    sink.write(RECORD, RESOURCE, CTX);
 
     expect(info).toHaveBeenCalledWith("global");
   });
@@ -168,7 +172,7 @@ describe("createConsoleSink", () => {
     const sink = createConsoleSink();
     const debug = vi.spyOn(globalThis.console, "debug").mockImplementation(() => undefined);
 
-    sink.write({ ...RECORD, level: "debug" }, RESOURCE);
+    sink.write({ ...RECORD, level: "debug" }, RESOURCE, CTX);
 
     expect(debug).toHaveBeenCalledTimes(1);
     const record: LogRecord = { ...RECORD, level: "debug" };
@@ -188,7 +192,7 @@ describe("createConsoleSink", () => {
       console: target,
     });
 
-    expect(() => sink.write(RECORD, RESOURCE)).toThrow(failure);
+    expect(() => sink.write(RECORD, RESOURCE, CTX)).toThrow(failure);
     expect(target.info).not.toHaveBeenCalled();
   });
 
@@ -200,7 +204,7 @@ describe("createConsoleSink", () => {
     });
     const sink = createConsoleSink({ formatter: fixedFormatter(["line"]), console: target });
 
-    expect(() => sink.write({ ...RECORD, level: "warn" }, RESOURCE)).toThrow(failure);
+    expect(() => sink.write({ ...RECORD, level: "warn" }, RESOURCE, CTX)).toThrow(failure);
   });
 });
 
@@ -212,7 +216,7 @@ describe("breadcrumb suppression", () => {
     };
     const console: ConsoleLike = { error: observe, warn: observe, info: observe, debug: observe };
 
-    createConsoleSink({ console, formatter: jsonLinesFormatter }).write(RECORD, RESOURCE);
+    createConsoleSink({ console, formatter: jsonLinesFormatter }).write(RECORD, RESOURCE, CTX);
 
     expect(seen).toEqual([true]);
     expect(breadcrumbsSuppressed()).toBe(false);

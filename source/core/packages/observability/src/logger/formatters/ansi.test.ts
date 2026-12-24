@@ -24,6 +24,7 @@ const RECORD: LogRecord = Object.freeze({
   category: "app.checkout",
   message: "order placed",
   attributes: Object.freeze({}),
+  execution_context: { id: "c1", chain: "c1", entry_point: "root" },
 });
 
 const ESC = "\u001b[";

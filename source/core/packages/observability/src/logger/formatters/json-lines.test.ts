@@ -24,6 +24,7 @@ const RECORD: LogRecord = Object.freeze({
   category: "app.checkout",
   message: "order placed",
   attributes: Object.freeze({ orderId: "o-1", items: 3, paid: true, tags: Object.freeze(["a", "b"]) }),
+  execution_context: { id: "c1", chain: "c1", entry_point: "root" },
 });
 
 // biome-ignore lint/security/noSecrets: the W3C Trace Context example ids, flagged only for their entropy
@@ -49,6 +50,7 @@ describe("jsonLinesFormatter", () => {
       category: RECORD.category,
       message: RECORD.message,
       attributes: RECORD.attributes,
+      execution_context: RECORD.execution_context,
       resource: RESOURCE,
     });
   });
@@ -62,29 +64,55 @@ describe("jsonLinesFormatter", () => {
     }
   });
 
-  test("keeps the key order time, level, category, message, attributes, error, resource", () => {
+  test("keeps the key order time, level, category, message, attributes, error, execution_context, resource", () => {
     const error: SerializedError = { type: "Error", message: "boom" };
     const { parsed } = formatted({ ...RECORD, error });
 
-    expect(Object.keys(parsed)).toEqual(["time", "level", "category", "message", "attributes", "error", "resource"]);
+    expect(Object.keys(parsed)).toEqual(["time", "level", "category", "message", "attributes", "error", "execution_context", "resource"]);
   });
 
   test("omits the error key when the record carries no error", () => {
     const { parsed } = formatted(RECORD);
 
-    expect(Object.keys(parsed)).toEqual(["time", "level", "category", "message", "attributes", "resource"]);
+    expect(Object.keys(parsed)).toEqual(["time", "level", "category", "message", "attributes", "execution_context", "resource"]);
   });
 
-  test("writes trace_id and span_id between error and resource when the record carries a trace", () => {
+  test("writes trace_id and span_id after error when the record carries a trace", () => {
     const error: SerializedError = { type: "Error", message: "boom" };
     const trace = { ...TRACE, flags: 1 };
     const { parsed } = formatted({ ...RECORD, error, trace });
 
-    expect(Object.keys(parsed)).toEqual(["time", "level", "category", "message", "attributes", "error", "trace_id", "span_id", "resource"]);
+    expect(Object.keys(parsed)).toEqual([
+      "time",
+      "level",
+      "category",
+      "message",
+      "attributes",
+      "error",
+      "trace_id",
+      "span_id",
+      "execution_context",
+      "resource",
+    ]);
     expect(parsed.trace_id).toBe(trace.traceId);
     expect(parsed.span_id).toBe(trace.spanId);
     expect(parsed).not.toHaveProperty("trace_flags");
     expect(parsed).not.toHaveProperty("trace");
+  });
+
+  test("writes every context field at the top level, before resource, leaving attributes of the same name under attributes", () => {
+    const fields = {
+      execution_context: { id: "c2", chain: "c1,c2", entry_point: "GET /" },
+      correlation_id: "op-1",
+      request_id: "r-1",
+      upstream_id: "u-1",
+      upstream_service: "gateway",
+      security_context: { id: "s1", principal_kind: "user", principal_id: "ada" },
+    } as const;
+    const { parsed } = formatted({ ...RECORD, ...fields, attributes: { correlation_id: "mine" } });
+
+    expect(parsed).toMatchObject({ ...fields, attributes: { correlation_id: "mine" } });
+    expect(Object.keys(parsed).slice(5)).toEqual([...Object.keys(fields), "resource"]);
   });
 
   test("omits trace_id and span_id when the record carries no trace", () => {
