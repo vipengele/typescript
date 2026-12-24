@@ -1,4 +1,6 @@
 import type { Scheduler } from "@vipengele/ts-core-common";
+import type { HttpContext, HttpFetch } from "../context";
+import { CORRELATION_HEADERS, type CorrelationHeaders } from "../correlation-filter";
 import { HttpConfigError, isOAuth2TokenError, isOAuth2TokenRefusedError, OAuth2TokenError } from "../errors/http-errors";
 import type { OAuth2Token, OAuth2TokenRequest, OAuth2TokenSource } from "./token";
 
@@ -132,6 +134,34 @@ export function validateTokenOptions(
   if (refreshTimeoutMs !== undefined && !(Number.isFinite(refreshTimeoutMs) && refreshTimeoutMs > 0)) {
     throw new HttpConfigError(`${owner} needs a finite refreshTimeoutMs above zero, got ${String(refreshTimeoutMs)}`);
   }
+}
+
+/**
+ * The fetch a token request made for `ctx`'s call goes through: the call's raw fetch, sending the
+ * headers the correlation filter recorded for that call in place of the request's own. Without a
+ * record it is the raw fetch itself.
+ *
+ * It belongs to the refresh this call starts, so it is built per call and never kept. The headers go
+ * on a copy of the `init` a source passes: a source may reuse one `init` or `Headers` for every
+ * refresh, and one written to would carry this call's IDs into a later call's refresh.
+ */
+export function tokenFetch(ctx: HttpContext): HttpFetch {
+  const { fetch } = ctx;
+  const recorded = ctx.attributes.get(CORRELATION_HEADERS) as CorrelationHeaders | undefined;
+  if (recorded === undefined) {
+    return fetch;
+  }
+  return (input, init) => {
+    const headers = new Headers(init.headers);
+    for (const [name, value] of recorded) {
+      if (value === null) {
+        headers.delete(name);
+      } else {
+        headers.set(name, value);
+      }
+    }
+    return fetch(input, { ...init, headers });
+  };
 }
 
 /** Reads `response`'s body as JSON; a body that is empty, unreadable or not JSON gives `undefined`. */

@@ -223,4 +223,15 @@ describe("encodeLogs", () => {
       { key: "security_context", value: toAnyValue({ id: "s1", principal_kind: "user", principal_id: "ada" }) },
     ]);
   });
+
+  test("writes downstream_request_id after the context fields, replacing an attribute of the same name", () => {
+    const entry = record({ downstream_request_id: "d-1", attributes: { downstream_request_id: "mine", user: "ada" } });
+    const body = encodeLogs([{ record: entry, resource: EMPTY_RESOURCE, observedMs: 1 }]);
+
+    expect(decode(body).resourceLogs[0]?.scopeLogs[0]?.logRecords[0]?.attributes).toEqual([
+      { key: "user", value: { stringValue: "ada" } },
+      { key: "execution_context", value: CONTEXT_VALUE },
+      { key: "downstream_request_id", value: { stringValue: "d-1" } },
+    ]);
+  });
 });

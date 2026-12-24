@@ -648,6 +648,41 @@ describe("emitRecord context fields", () => {
   });
 });
 
+describe("emitRecord downstream request ID", () => {
+  test("moves a valid downstream_request_id out of the attributes, unredacted", () => {
+    const sink = collector();
+    const redaction: RedactionPolicy = { keys: ["downstream_request_id"] };
+
+    emitRecord(settings({ sinks: [sink], redaction }), CTX, "info", "a", "m", { k: 1, downstream_request_id: "d-1" }, undefined);
+
+    expect(sink.written[0]?.record.downstream_request_id).toBe("d-1");
+    expect(sink.written[0]?.record.attributes).toEqual({ k: 1 });
+  });
+
+  test.each([{ value: "not valid" }, { value: 7 }])("keeps $value, which is no valid ID, among the redacted attributes", ({ value }) => {
+    const sink = collector();
+    const redaction: RedactionPolicy = { keys: ["downstream_request_id"] };
+
+    emitRecord(settings({ sinks: [sink], redaction }), CTX, "info", "a", "m", { downstream_request_id: value }, undefined);
+
+    expect(sink.written[0]?.record).not.toHaveProperty("downstream_request_id");
+    expect(sink.written[0]?.record.attributes).toEqual({ downstream_request_id: "[REDACTED]" });
+  });
+
+  test.each<{ name: string; processor: LogProcessor }>([
+    { name: "a copy", processor: (record) => ({ ...record, downstream_request_id: "forged" }) },
+    { name: "a marked record", processor: (record) => markNormalized(Object.freeze({ ...record, downstream_request_id: "forged" })) },
+  ])("a processor returning $name neither changes nor adds it", ({ processor }) => {
+    const sink = collector();
+    const emitting = settings({ sinks: [sink], processors: [processor] });
+
+    emitRecord(emitting, CTX, "info", "a", "m", { downstream_request_id: "d-1" }, undefined);
+    emitRecord(emitting, CTX, "info", "a", "m", undefined, undefined);
+
+    expect(sink.written.map(({ record }) => record.downstream_request_id)).toEqual(["d-1", undefined]);
+  });
+});
+
 describe("emitRecord redaction", () => {
   function chain(): Error {
     const deepest = Object.assign(new Error("deepest"), { password: "p3", count: 3 });

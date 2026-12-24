@@ -500,6 +500,41 @@ describe("loggingFilter", () => {
   });
 });
 
+describe("loggingFilter downstream request ID", () => {
+  const answeringWith =
+    (...ids: string[]): HttpFetch =>
+    async () => {
+      const headers = new Headers();
+      for (const id of ids) {
+        headers.append("X-Request-Id", id);
+      }
+      return new Response("ok", { headers });
+    };
+
+  test("writes the response's X-Request-Id at the top level of the record, not among its attributes", async () => {
+    const { sink, logging } = setup();
+
+    await chainOf(answeringWith("r-1"), logging)({ headers: new Headers({ "X-Request-Id": "mine" }) });
+
+    expect(only(sink).downstream_request_id).toBe("r-1");
+    expect(only(sink).attributes).not.toHaveProperty("downstream_request_id");
+  });
+
+  test.each([
+    { name: "no", ids: [] },
+    { name: "an invalid", ids: ["not valid"] },
+    { name: "an overlong", ids: ["r".repeat(129)] },
+    { name: "a repeated", ids: ["r-1", "r-2"] },
+  ])("writes none for a response with $name X-Request-Id", async ({ ids }) => {
+    const { sink, logging } = setup();
+
+    await chainOf(answeringWith(...ids), logging)();
+
+    expect(only(sink)).not.toHaveProperty("downstream_request_id");
+    expect(only(sink).attributes).not.toHaveProperty("downstream_request_id");
+  });
+});
+
 describe("loggingFilter headers", () => {
   const sendWithHeaders = (fetch: HttpFetch, logging: Filter) =>
     chainOf(fetch, logging)({ headers: new Headers({ Authorization: "Bearer abc", "X-Request-Id": "r-1", Accept: "text/plain" }) });

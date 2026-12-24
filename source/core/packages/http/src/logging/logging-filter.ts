@@ -1,4 +1,5 @@
 import { type AttributesInput, type Clock, systemClock } from "@vipengele/ts-core-common";
+import { isValidCorrelationId } from "@vipengele/ts-core-common/execution-context";
 import { type Logger, Logging } from "@vipengele/ts-core-observability/logger";
 import {
   composePolicies,
@@ -166,7 +167,8 @@ function describeThrown(error: unknown, rawUrls: readonly string[], redaction: R
  * `http.response.status_code` (absent when the call threw), `http.duration_ms` on `options.clock`,
  * `http.attempts` (the retry filter's count under `HttpResilienceAttributes.attempts`, else the
  * context's `attempt`) and `http.circuit_state` (the circuit breaker filter's state, absent without
- * one). A status below 400 logs at `info`, a 4xx at `warn`, a 5xx at `error`. A throw logs at `error`,
+ * one). A response with exactly one valid `X-Request-Id`, checked as a correlation ID is, gives
+ * `downstream_request_id`, which the Logger writes at the top level of the record. A status below 400 logs at `info`, a 4xx at `warn`, a 5xx at `error`. A throw logs at `error`,
  * or at `warn` when the caller's own signal, as the filter received it, has aborted, and the thrown
  * value is rethrown as it is.
  *
@@ -217,6 +219,7 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
         const attributes = (): AttributesInput => {
           const url = cut(redactUrlsInText(redactUrl(href, redaction), redaction));
           const attempts = ctx.attributes.get(HttpResilienceAttributes.attempts);
+          const requestId = response?.headers.get("x-request-id");
           const circuitState = ctx.attributes.get(HttpResilienceAttributes.circuitState);
           return {
             "http.request.method": request.method,
@@ -225,6 +228,7 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
             "http.duration_ms": duration,
             "http.attempts": typeof attempts === "number" ? attempts : ctx.attempt,
             ...(circuitState === undefined ? {} : { "http.circuit_state": circuitState }),
+            ...(isValidCorrelationId(requestId) ? { downstream_request_id: requestId } : {}),
             ...(withHeaders ? { "http.request.headers": headerRecord(request.headers, policy) } : {}),
             ...(withHeaders && response !== undefined ? { "http.response.headers": headerRecord(response.headers, policy) } : {}),
             ...(thrown ? describeThrown(error, [href, request.url.href], redaction) : {}),

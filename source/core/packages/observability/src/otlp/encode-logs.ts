@@ -56,15 +56,15 @@ function encodeRecord(record: LogRecord, observedMs: number): Record<string, unk
 
 /**
  * The record's attributes, then, when it carries an error, `exception.type`, `exception.message`
- * and `exception.stacktrace`, then its Execution Context fields. The encoder's keys win: a record
+ * and `exception.stacktrace`, then its Execution Context fields and `downstream_request_id`. The encoder's keys win: a record
  * attribute of the same name is left out, since OTLP attribute keys are unique.
  */
 function recordAttributes(record: LogRecord): KeyValue[] {
-  const context = contextFieldAttributes(record);
-  const written = new Set(context.map(({ key }) => key));
+  const fields = [...contextFieldAttributes(record), ...toKeyValues({ downstream_request_id: record.downstream_request_id })];
+  const written = new Set(fields.map(({ key }) => key));
   const attributes = toKeyValues(record.attributes).filter(({ key }) => !written.has(key));
   if (record.error === undefined) {
-    return [...attributes, ...context];
+    return [...attributes, ...fields];
   }
-  return [...attributes.filter(({ key }) => !EXCEPTION_KEYS.has(key)), ...exceptionAttributes(record.error), ...context];
+  return [...attributes.filter(({ key }) => !EXCEPTION_KEYS.has(key)), ...exceptionAttributes(record.error), ...fields];
 }

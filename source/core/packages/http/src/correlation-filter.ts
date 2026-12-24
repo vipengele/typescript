@@ -11,6 +11,15 @@ const UPSTREAM_SERVICE_HEADER = "x-upstream-service";
 const OWNED_HEADERS = [CORRELATION_ID_HEADER, UPSTREAM_ID_HEADER, UPSTREAM_SERVICE_HEADER, "x-service-name"] as const;
 
 /**
+ * The key in `HttpContext.attributes` the filter records what it did to the headers it owns under, for
+ * a request made for the call outside the chain, such as a token request, to carry the same.
+ */
+export const CORRELATION_HEADERS: unique symbol = Symbol.for("vipengele:http:correlation-headers");
+
+/** Each header the filter owns with the value it sent, or `null` when it sent none. */
+export type CorrelationHeaders = readonly (readonly [name: string, value: string | null])[];
+
+/**
  * The runtimes where a client sends the correlation headers unless told otherwise. Elsewhere a
  * custom header turns a simple cross-origin call into a preflighted one, so it takes an opt-in.
  */
@@ -28,7 +37,7 @@ export function sendsCorrelationHeaders(configured: boolean | undefined): boolea
  * or else the Resource's `service.name`, when that is a valid service name.
  *
  * It runs outside authentication and retry, so every replay and attempt is forked from a request
- * that already carries the headers.
+ * that already carries the headers. What it sent is recorded under {@link CORRELATION_HEADERS}.
  */
 export const correlationFilter = filter({
   name: "correlation",
@@ -47,6 +56,8 @@ export const correlationFilter = filter({
     if (isValidServiceName(service)) {
       headers.set(UPSTREAM_SERVICE_HEADER, service);
     }
+    const recorded: CorrelationHeaders = OWNED_HEADERS.map((name) => [name, headers.get(name)]);
+    ctx.attributes.set(CORRELATION_HEADERS, recorded);
     return next(ctx);
   },
 });

@@ -5,6 +5,7 @@ import { createRegistry, fixedBackoff } from "@vipengele/ts-core-resilience";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpClient, type HttpClientBuilder } from "./client";
 import type { HttpFetch } from "./context";
+import { CORRELATION_HEADERS } from "./correlation-filter";
 import { HttpConfigError } from "./errors/http-errors";
 import { filter, Order } from "./filter";
 
@@ -81,6 +82,31 @@ describe("correlation headers", () => {
     await request.send(root);
 
     expect(owned(sent[0])).toEqual({ "x-upstream-id": root.id });
+  });
+
+  it("records each owned header with the value it sent, or null, in the call's attributes", async () => {
+    const recorded: unknown[] = [];
+    const spy = filter({
+      name: "spy",
+      order: Order.AUTH,
+      handle: (ctx, next) => {
+        recorded.push(ctx.attributes.get(CORRELATION_HEADERS));
+        return next(ctx);
+      },
+    });
+    const { client } = recording((builder) => builder.filter(spy));
+    const root = ExecutionContext.root();
+
+    await client.get("https://h/").header("X-Service-Name", "stale").send(root);
+
+    expect(recorded).toEqual([
+      [
+        ["x-correlation-id", null],
+        ["x-upstream-id", root.id],
+        ["x-upstream-service", null],
+        ["x-service-name", null],
+      ],
+    ]);
   });
 
   it("falls back to the Resource's service name", async () => {

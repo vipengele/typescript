@@ -12,6 +12,7 @@ import {
   obtainToken,
   raceSignal,
   refreshAtOf,
+  tokenFetch,
   validateTokenOptions,
   withDeadline,
 } from "./token-support";
@@ -131,7 +132,8 @@ function setBearer(headers: Headers, token: OAuth2Token): void {
  * aborted and the refresh fails with an {@link OAuth2TokenError} without a cause. An error from the
  * source that passes `isOAuth2TokenError` or `isOAuth2TokenRefusedError` propagates as it is; any
  * other rejection is wrapped in an {@link OAuth2TokenError} with that cause, and a result without a
- * string `accessToken` fails without one. A waiter whose own request signal aborts rejects with that
+ * string `accessToken` fails without one. The token request carries the correlation headers the client
+ * sent with the request that started the refresh, whichever requests wait on it. A waiter whose own request signal aborts rejects with that
  * signal's reason and leaves the refresh running for the rest. A failure is not remembered: the next
  * request starts a new refresh.
  *
@@ -192,7 +194,7 @@ export function oauth2Filter(options: OAuth2FilterOptions): Filter {
 
   async function refresh(ctx: HttpContext, reason: OAuth2TokenRequest["reason"]): Promise<OAuth2Token> {
     const token = await withDeadline(scheduler, refreshTimeoutMs, "the token refresh timed out", (signal) =>
-      obtainToken(source, { fetch: ctx.fetch, signal, clock, reason }),
+      obtainToken(source, { fetch: tokenFetch(ctx), signal, clock, reason }),
     );
     assertBearer(token);
     store.set(token);
@@ -263,7 +265,7 @@ function coordinatedFilter(coordinator: TokenCoordinator, authorize: Authorize):
       if (ctx.request.headers.has("authorization") || !authorize(ctx.request)) {
         return next(ctx);
       }
-      const request = { fetch: ctx.fetch, signal: ctx.request.signal };
+      const request = { fetch: tokenFetch(ctx), signal: ctx.request.signal };
       // `refresh` answers a generation older than the held one with the held token, without a refresh.
       const sent = await (rejected === undefined ? coordinator.token(request) : coordinator.refresh(request, rejected));
       setBearer(ctx.request.headers, sent.token);

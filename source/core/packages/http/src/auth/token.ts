@@ -11,7 +11,10 @@ export type OAuth2Token = {
 
 /** What a {@link OAuth2TokenSource} is given to acquire a token. */
 export type OAuth2TokenRequest = {
-  /** The fetch the token request goes through. */
+  /**
+   * The fetch the token request goes through. It sends the correlation headers of the call that
+   * started this refresh, so a source must not keep it for another one.
+   */
   readonly fetch: HttpFetch;
   /** Aborted when the refresh deadline passes; the token request must honour it. */
   readonly signal: AbortSignal;
