@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compose } from "../chain";
@@ -11,6 +12,8 @@ import { indexedDbResponseStore } from "./indexed-db-store";
 import { memoryResponseStore } from "./memory-store";
 import { ResponseCacheMode, responseCacheFilter } from "./response-cache-filter";
 import type { ResponseKey, ResponseStore, ResponseStoreEvent } from "./store";
+
+const execution = ExecutionContext.root();
 
 const URL_A = "https://api.test/things";
 const START = Date.parse("2040-01-01T00:00:00Z");
@@ -101,7 +104,7 @@ function setup(options: Setup = {}) {
     dispatch,
   );
   const call = (init: Partial<HttpRequest> = {}, attributes?: Map<string | symbol, unknown>): Promise<Response> =>
-    run(createRootContext({ url: new URL(URL_A), method: "GET", headers: new Headers(), ...init }, fetch, attributes));
+    run(createRootContext({ url: new URL(URL_A), method: "GET", headers: new Headers(), ...init }, fetch, execution, attributes));
   const staleOk = (init: Partial<HttpRequest> = {}) => call(init, new Map([[ResponseCacheMode, "stale-ok"]]));
   /** Queues `answers` for the next calls to reach the origin. */
   const answer = (...queued: Answer[]) => {
@@ -534,9 +537,9 @@ describe("responseCacheFilter", () => {
       .fetch(fetch)
       .filter(responseCacheFilter({ store, partition: () => "alice" }))
       .build();
-    expect(await client.get(URL_A).text()).toBe("from-origin");
+    expect(await client.get(URL_A).text(execution)).toBe("from-origin");
     await storedUnder(store, keyOf("alice"));
-    const exchanged = await client.get(URL_A).attribute(ResponseCacheMode, "stale-ok").exchange();
+    const exchanged = await client.get(URL_A).attribute(ResponseCacheMode, "stale-ok").exchange(execution);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(exchanged.url).toBe(URL_A);
     expect(exchanged.headers.get("age")).toBe("0");

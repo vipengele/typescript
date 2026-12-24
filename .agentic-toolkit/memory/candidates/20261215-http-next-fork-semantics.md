@@ -11,8 +11,8 @@ saw:
 
 - chain.ts:50 `next = (next = ctx) => run(index+1, next)`: no argument passes the received ctx; may be
   called repeatedly, each call reruns everything downstream.
-- context.ts:74-90 `fork()`/`createAttemptContext`: new URL(url.href) and new Headers(headers) are
-  cloned; body, signal, attributes (same Map), fetch are shared; attempt = source.attempt+1
+- context.ts:85-101 `fork()`/`createAttemptContext`: new URL(url.href) and new Headers(headers) are
+  cloned; body, signal, attributes (same Map), execution (the ExecutionContext given to the terminal), fetch are shared; attempt = source.attempt+1
   (fork) or the retry policy's number. `request` itself is a fresh object, so mutating
   url/headers/method on a fork never reaches the parent; mutating attributes does.
 - retry-filter.ts:46 `next(createAttemptContext(base, attempt))` for every attempt incl. the first:

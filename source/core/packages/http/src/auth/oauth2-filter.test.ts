@@ -1,8 +1,10 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { serializeError } from "@vipengele/ts-core-common/serialization";
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
 import { createRetry, fixedBackoff } from "@vipengele/ts-core-resilience";
 import { afterEach, describe, expect, test } from "vitest";
 import { compose } from "../chain";
+import { HttpClient } from "../client";
 import { createRootContext, type HttpFetch, type HttpRequest } from "../context";
 import { dispatch } from "../dispatch";
 import {
@@ -28,6 +30,8 @@ import { resetCoordinatorRealm } from "./coordinator-realm";
 import * as barrel from "./index";
 import { type OAuth2FilterOptions, oauth2Filter } from "./oauth2-filter";
 import type { OAuth2Token, OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenStore } from "./token";
+
+const execution = ExecutionContext.root();
 
 const API_URL = "https://api.test/things";
 const TOKEN_URL = "https://auth.test/oauth/token";
@@ -90,7 +94,22 @@ function chainOf(fetch: HttpFetch, ...filters: Filter[]) {
     dispatch,
   );
   return (init: Partial<HttpRequest> = {}): Promise<Response> =>
-    run(createRootContext({ url: new URL(API_URL), method: "GET", headers: new Headers(), ...init }, fetch));
+    run(createRootContext({ url: new URL(API_URL), method: "GET", headers: new Headers(), ...init }, fetch, execution));
+}
+
+/** Sends one call for `given` through `auth` and gives the execution of each context dispatch-side filters see. */
+async function executionsSeen(fetch: HttpFetch, auth: Filter, given: ExecutionContext): Promise<ExecutionContext[]> {
+  const seen: ExecutionContext[] = [];
+  const inner = filter({
+    name: "inner",
+    order: Order.ATTEMPT,
+    handle: (ctx, next) => {
+      seen.push(ctx.execution);
+      return next();
+    },
+  });
+  await HttpClient.builder().fetch(fetch).filter(auth, inner).build().get(API_URL).send(given);
+  return seen;
 }
 
 /** The options of a filter that refreshes from its own source. */
@@ -289,6 +308,16 @@ describe("oauth2Filter tokens", () => {
 });
 
 describe("oauth2Filter 401", () => {
+  test("the replay carries the same execution as the first attempt", async () => {
+    const source = scriptedSource({ accessToken: "old" }, { accessToken: "new" });
+    const given = execution.child("replayed");
+
+    const seen = await executionsSeen(api(rejecting("old")).fetch, oauth2Filter({ source, authorize: () => true }), given);
+
+    expect(seen).toHaveLength(2);
+    expect(seen.every((each) => each === given)).toBe(true);
+  });
+
   test("cancels the 401 body, refreshes with reason rejected and replays once with the new header", async () => {
     const first = trackedUnauthorized();
     const { send, source, calls } = setup([{ accessToken: "old" }, { accessToken: "new" }], {}, (call) =>
@@ -557,7 +586,7 @@ describe("oauth2Filter composition", () => {
     const run = compose([oauth2Filter({ source, clock: time.clock, scheduler: time.scheduler, authorize: () => true }), retry], dispatch);
     const attributes = new Map<string | symbol, unknown>();
 
-    const pending = run(createRootContext({ url: new URL(API_URL), method: "GET", headers: new Headers() }, fetch, attributes));
+    const pending = run(createRootContext({ url: new URL(API_URL), method: "GET", headers: new Headers() }, fetch, execution, attributes));
     for (let wait = 0; wait < 2; wait++) {
       await until(() => retryTime.pendingSleeps === 1);
       await retryTime.advance(100);
@@ -807,6 +836,16 @@ describe("oauth2Filter with a coordinator", () => {
     expect(own.status).toBe(401);
     expect(authorizations(calls)).toEqual([null, "Basic abc"]);
     expect(source.requests).toHaveLength(0);
+  });
+
+  test("a coordinated replay carries the same execution as the first attempt", async () => {
+    const coordinator = inRealm(scriptedSource({ accessToken: "a" }, { accessToken: "b" }));
+    const given = execution.child("replayed");
+
+    const seen = await executionsSeen(api(rejecting("a")).fetch, oauth2Filter({ coordinator, authorize: () => true }), given);
+
+    expect(seen).toHaveLength(2);
+    expect(seen.every((each) => each === given)).toBe(true);
   });
 
   test("a 401 on the current generation cancels its body, refreshes and replays once; a 401 to the replay is returned and the next request refreshes", async () => {

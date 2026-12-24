@@ -11,7 +11,7 @@ chain of filters for cross-cutting behaviour, and typed errors.
 | `@vipengele/ts-core-http/response-cache` | `responseCacheFilter`, `ResponseCacheMode`, `ResponseStore`, `memoryResponseStore`, `indexedDbResponseStore`, `fallbackResponseStore` and the types |
 
 ```sh
-pnpm add @vipengele/ts-core-http
+pnpm add @vipengele/ts-core-http @vipengele/ts-core-common
 ```
 
 Runs in the browser and in Node 24+. ESM only, side-effect free. It sends through `fetch` and has
@@ -23,6 +23,7 @@ A walkthrough of building a client, writing filters and testing is in the
 ## Quick example
 
 ```ts
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { HttpClient, clientCredentials } from "@vipengele/ts-core-http";
 
 const client = HttpClient.builder()
@@ -37,10 +38,12 @@ const client = HttpClient.builder()
   })
   .build();
 
-const result = await client.get("/things").json<{ ok: boolean }>();
+const ctx = ExecutionContext.root().newUnitOfWork("list things");
+const result = await client.get("/things").json<{ ok: boolean }>(ctx);
+await client.post("/things").jsonBody({ name: "lamp" }).void(ctx);
 ```
 
-A request builder is immutable: `header`, `query`, `json(body)`, `body`, `signal` and `attribute`
+A request builder is immutable: `header`, `query`, `jsonBody(value)`, `body`, `signal` and `attribute`
 each return a new builder, and nothing is sent until a terminal is called. Each terminal call sends
 the request again. A header set on the request wins over a client header of the same name.
 
@@ -176,13 +179,17 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ 
 
 ## Terminals
 
+Every terminal takes the `ExecutionContext` the call runs for
+(`@vipengele/ts-core-common/execution-context`, also exported by `@vipengele/ts`). Filters read it as
+`ctx.execution`; the client itself sends and logs nothing from it.
+
 | Terminal | Resolves with | Status 400 and above |
 |----------|---------------|----------------------|
-| `send()` | the raw `Response` | `HttpStatusError` only when the client sets `throwOnError(true)`; off by default |
-| `exchange()` | an `HttpResponse` (`status`, `ok`, `headers`, `raw`, `json()`, `text()`, `discard()`) | never raises |
-| `json<T>()` | the parsed body | always `HttpStatusError` |
-| `text()` | the body as a string | always `HttpStatusError` |
-| `void()` | nothing; the body is cancelled unread | always `HttpStatusError` |
+| `send(ctx)` | the raw `Response` | `HttpStatusError` only when the client sets `throwOnError(true)`; off by default |
+| `exchange(ctx)` | an `HttpResponse` (`status`, `ok`, `headers`, `raw`, `json()`, `text()`, `discard()`) | never raises |
+| `json<T>(ctx)` | the parsed body | always `HttpStatusError` |
+| `text(ctx)` | the body as a string | always `HttpStatusError` |
+| `void(ctx)` | nothing; the body is cancelled unread | always `HttpStatusError` |
 
 `json()` and `HttpResponse#json()` resolve `undefined` for an empty body: status 204 or 205, a `HEAD`
 request or a zero-length body. The status conversion happens once, after the filter chain returns,
@@ -214,7 +221,8 @@ Adding a filter with the name of an existing one replaces it in place; `removeFi
 one. Two filters may share an order only when every filter at that order sets `allowsOrderTie`;
 `build()` throws an `HttpConfigError` naming both otherwise. `ctx.attempt` is 1 for the root context
 and one more for each `ctx.fork()`; under the retry filter each attempt's context carries the retry
-policy's attempt number instead.
+policy's attempt number instead. `ctx.execution` is the context given to the terminal, the same one
+on every fork and attempt.
 
 ## Resilience
 
@@ -354,7 +362,7 @@ and `isOneShotBody(body)` answers the same question. An async iterable is wrappe
 `ReadableStream` at dispatch, in both runtimes, and sent with `duplex: "half"`. The record of sent
 bodies is realm-wide, shared by every attempt, terminal call, request builder and client, so a second
 dispatch of the same object rejects with an `HttpConfigError` before `fetch` is called — whether it
-comes from a retry, a second `send()` on the same builder or a derived one. A filter that retries, or
+comes from a retry, a second `send(ctx)` on the same builder or a derived one. A filter that retries, or
 a caller that sends again, must supply a fresh body.
 
 Streaming request bodies are limited by the platform, and the package does not work around it:
@@ -379,7 +387,7 @@ a `TypeError` that quotes it, password included. Send credentials in a header, f
 import { isHttpStatusError } from "@vipengele/ts-core-http/errors";
 
 try {
-  await client.get("/orders/42").json();
+  await client.get("/orders/42").json(ctx);
 } catch (error) {
   if (isHttpStatusError(error)) {
     console.log(error.status, error.method, error.url);

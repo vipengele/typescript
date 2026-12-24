@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
 import { createRetry, createTimeout, fixedBackoff, isOperationTimeoutError } from "@vipengele/ts-core-resilience";
 import { describe, expect, test } from "vitest";
@@ -6,6 +7,8 @@ import { createRootContext, type HttpContext, type HttpFetch } from "../context"
 import { filter, Order } from "../filter";
 import { retryFilter } from "./retry-filter";
 import { timeoutFilter } from "./timeout-filter";
+
+const execution = ExecutionContext.root();
 
 const URL_A = "https://h.test/a";
 const DURATION_MS = 1000;
@@ -76,7 +79,7 @@ describe("timeoutFilter", () => {
     });
     const client = HttpClient.builder().fetch(fetch).filter(outer, timeoutFilter(policy)).build();
 
-    await expect(client.get(URL_A).signal(caller.signal).text()).resolves.toBe("ok");
+    await expect(client.get(URL_A).signal(caller.signal).text(execution)).resolves.toBe("ok");
 
     const sent = signals[0] as AbortSignal;
     expect(sent).toBeInstanceOf(AbortSignal);
@@ -99,7 +102,7 @@ describe("timeoutFilter", () => {
       .filter(timeoutFilter(policy))
       .build();
 
-    await client.get(URL_A).send();
+    await client.get(URL_A).send(execution);
 
     expect(signals[0]).toBeInstanceOf(AbortSignal);
     expect(signals[0]?.aborted).toBe(false);
@@ -110,7 +113,7 @@ describe("timeoutFilter", () => {
     const signals: AbortSignal[] = [];
     const client = HttpClient.builder().fetch(hangingFetch(signals)).filter(timeoutFilter(policy)).build();
 
-    const pending = client.get(URL_A).send();
+    const pending = client.get(URL_A).send(execution);
     pending.catch(() => {});
     await untilSleeping(time);
     await time.advance(DURATION_MS);
@@ -126,7 +129,7 @@ describe("timeoutFilter", () => {
     const held = heldFetch();
     const client = HttpClient.builder().fetch(held.fetch).filter(timeoutFilter(policy)).build();
 
-    const pending = client.get(URL_A).send();
+    const pending = client.get(URL_A).send(execution);
     pending.catch(() => {});
     await untilSleeping(time);
     await time.advance(DURATION_MS);
@@ -144,7 +147,7 @@ describe("timeoutFilter", () => {
     const held = heldFetch();
     const client = HttpClient.builder().fetch(held.fetch).filter(timeoutFilter(policy)).build();
 
-    const pending = client.get(URL_A).send();
+    const pending = client.get(URL_A).send(execution);
     pending.catch(() => {});
     await untilSleeping(time);
     await time.advance(DURATION_MS);
@@ -161,7 +164,7 @@ describe("timeoutFilter", () => {
   test("cancels the body of a response that arrives as the timeout fires", async () => {
     const { time, policy } = setup();
     const late = new Response("late");
-    const ctx = createRootContext({ url: new URL(URL_A), method: "GET", headers: new Headers() }, async () => late);
+    const ctx = createRootContext({ url: new URL(URL_A), method: "GET", headers: new Headers() }, async () => late, execution);
 
     const pending = timeoutFilter(policy).handle(
       ctx,
@@ -184,7 +187,7 @@ describe("timeoutFilter", () => {
     const held = heldFetch();
     const client = HttpClient.builder().fetch(held.fetch).filter(timeoutFilter(policy)).build();
 
-    const pending = client.get(URL_A).send();
+    const pending = client.get(URL_A).send(execution);
     await untilSleeping(time);
     await time.advance(DURATION_MS - 1);
     held.release(new Response("in time"));
@@ -212,7 +215,7 @@ describe("timeoutFilter", () => {
     };
     const client = HttpClient.builder().fetch(fetch).filter(retryFilter(retry), timeoutFilter(timeout)).build();
 
-    const pending = client.get(URL_A).text();
+    const pending = client.get(URL_A).text(execution);
     await untilSleeping(time);
     await time.advance(DURATION_MS);
     await untilSleeping(time);

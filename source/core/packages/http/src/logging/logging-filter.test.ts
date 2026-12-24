@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
 import { createTestSink, Logging, type LogRecord, type TestSink } from "@vipengele/ts-core-observability/logger";
 import { createCircuitBreaker, createRetry, fixedBackoff, isCircuitOpenError } from "@vipengele/ts-core-resilience";
@@ -10,6 +11,8 @@ import { circuitBreakerFilter } from "../resilience/circuit-breaker-filter";
 import { retryFilter } from "../resilience/retry-filter";
 import * as barrel from "./index";
 import { type LoggingFilterOptions, loggingFilter } from "./logging-filter";
+
+const execution = ExecutionContext.root();
 
 const API_URL = "https://api.test/things?page=2";
 // biome-ignore lint/security/noSecrets: a fake credential the tests assert never reaches a record
@@ -41,7 +44,7 @@ function chainOf(fetch: HttpFetch, ...filters: Filter[]) {
     dispatch,
   );
   return (init: Partial<HttpRequest> = {}, attributes?: Map<string | symbol, unknown>): Promise<Response> =>
-    run(createRootContext({ url: new URL(API_URL), method: "GET", headers: new Headers(), ...init }, fetch, attributes));
+    run(createRootContext({ url: new URL(API_URL), method: "GET", headers: new Headers(), ...init }, fetch, execution, attributes));
 }
 
 const answering =

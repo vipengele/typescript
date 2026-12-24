@@ -8,17 +8,20 @@ The umbrella `@vipengele/ts` re-exports the root of `@vipengele/ts-core-http`; `
 ## A client and its requests
 
 `HttpClient.builder()` configures a client; `build()` seals it. A request builder is immutable: each
-step (`header`, `query`, `json`, `body`, `signal`, `attribute`) returns a new builder, and a terminal
-sends it.
+step (`header`, `query`, `jsonBody`, `body`, `signal`, `attribute`) returns a new builder, and a terminal
+sends it for the `ExecutionContext` it is given.
 
 ```ts
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { HttpClient } from "@vipengele/ts-core-http";
 
 const client = HttpClient.builder().baseUrl("https://api.example.com").header("accept", "application/json").build();
+const ctx = ExecutionContext.root().newUnitOfWork("list things");
 
 const base = client.get("/things").query("limit", "20");
-const first = await base.json<{ items: string[] }>();
-const raw = await base.exchange();
+const first = await base.json<{ items: string[] }>(ctx);
+const raw = await base.exchange(ctx);
+await client.post("/things").jsonBody({ name: "lamp" }).void(ctx);
 ```
 
 Every terminal call sends the request again, so one builder can be sent many times. The terminals
@@ -26,9 +29,9 @@ differ in what they return and in whether a status of 400 or above throws:
 
 | Terminal | Resolves with | Status 400 and above |
 |----------|---------------|----------------------|
-| `send()` | the raw `Response` | throws only when the client sets `throwOnError(true)` |
-| `exchange()` | an `HttpResponse` | never throws |
-| `json<T>()`, `text()`, `void()` | the parsed body, a string, nothing | always `HttpStatusError` |
+| `send(ctx)` | the raw `Response` | throws only when the client sets `throwOnError(true)` |
+| `exchange(ctx)` | an `HttpResponse` | never throws |
+| `json<T>(ctx)`, `text(ctx)`, `void(ctx)` | the parsed body, a string, nothing | always `HttpStatusError` |
 
 The status conversion happens after the filter chain returns, so a filter sees every response.
 
@@ -56,7 +59,7 @@ Without a retry filter every band inside `AUTH` runs once per call.
 
 `filter({ name, order, handle })` builds one. `handle` receives the context and `next`, and returns the
 response. Calling `next()` passes the same context on; `next(ctx)` passes another; calling it again
-runs everything downstream again.
+runs everything downstream again. `ctx.execution` is the `ExecutionContext` given to the terminal.
 
 ```ts
 import { filter, HttpClient, Order } from "@vipengele/ts-core-http";
@@ -65,7 +68,10 @@ const correlation = filter({
   name: "correlation",
   order: Order.OBSERVABILITY + 1,
   async handle(ctx, next) {
-    ctx.request.headers.set("x-correlation-id", crypto.randomUUID());
+    const { correlationId } = ctx.execution;
+    if (correlationId !== undefined) {
+      ctx.request.headers.set("x-correlation-id", correlationId);
+    }
     return next();
   },
 });
@@ -96,7 +102,7 @@ Where a filter sits decides what it may rely on:
 |---|---|---|
 | Request `url`, `headers` | the same objects | cloned: a mutation on the copy does not reach the original |
 | Request `method` | the same | copied by value |
-| `body`, `signal`, `fetch` | shared | shared |
+| `body`, `signal`, `fetch`, `execution` | shared | shared |
 | `attributes` | shared | shared: one `Map` for the whole call |
 | `ctx.attempt` | unchanged | `fork()` is the receiver's attempt plus one; the retry filter sets the policy's attempt number |
 | One-shot body | marked sent on first dispatch | still marked: any second dispatch throws `HttpConfigError`, whichever context sends it |
@@ -210,6 +216,7 @@ network. A registry takes a `clock` and a `scheduler`, so `createManualTime` fro
 `@vipengele/ts-core-common/testing` drives retry backoff and timeouts without waiting.
 
 ```ts
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { HttpClient } from "@vipengele/ts-core-http";
 import { createRegistry } from "@vipengele/ts-core-resilience";
 import { createManualTime } from "@vipengele/ts-core-common/testing";
@@ -231,7 +238,7 @@ test("a 503 is retried after its backoff", async () => {
     .resilience(registry, "api")
     .build();
 
-  const pending = client.get("/things").exchange();
+  const pending = client.get("/things").exchange(ExecutionContext.root().newUnitOfWork("test"));
   await vi.waitFor(() => expect(time.pendingSleeps).toBe(1));
   await time.advance(60_000);
   const response = await pending;

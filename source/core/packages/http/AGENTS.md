@@ -27,13 +27,15 @@ ADR-0035 (`0035-response-cache-revalidates-every-read-and-never-substitutes-a-st
   error surfaces there.
 - `request-builder.ts` holds the immutable `RequestBuilder` and its terminals. The status conversion
   happens there, after the chain returns; `send` converts only under `throwOnError`, `json`, `text`
-  and `void` always, `exchange` never.
+  and `void` always, `exchange` never. Every terminal requires an `ExecutionContext`; `jsonBody(value)`
+  sets a JSON body.
 - `filter.ts` holds `Filter`, `filter()` (validates and freezes), `Next` and `Order` (`RESPONSE_CACHE` is 150, between `OBSERVABILITY` and `AUTH`). `chain.ts` holds
   `sortFilters` (ascending by `order`, registration order among ties, a tie needs `allowsOrderTie` on
   every filter at that order), `compose` and `compileChain`.
 - `context.ts` holds `HttpContext`. `attempt` is 1 for the root context and one more per `fork()`;
   under the retry filter it is the retry policy's attempt number. `fork()` copies the URL and headers
-  and shares the body, signal and attributes. The internal `createAttemptContext(source, attempt)` makes
+  and shares the body, signal, attributes and `execution`, the public `ExecutionContext` the terminal was
+  given. The internal `createAttemptContext(source, attempt)` makes
   the same copy for a given attempt number from `source`'s public fields only. `replayable` is read live from `request.body`. `markSent(body)`/`wasSent(body)`
   read the realm-wide record of dispatched one-shot bodies: one `WeakSet` on `globalThis` under
   `Symbol.for("vipengele:http:sent-one-shot-bodies")`, created on first access and shared by every

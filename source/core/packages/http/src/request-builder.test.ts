@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { describe, expect, test, vi } from "vitest";
 import { compileChain } from "./chain";
 import type { ClientConfig } from "./client-config";
@@ -6,6 +7,8 @@ import { dispatch, resolveFetch } from "./dispatch";
 import { isHttpConfigError, isHttpStatusError } from "./errors/http-errors";
 import { type Filter, filter } from "./filter";
 import { createRequestBuilder, type RequestBuilder } from "./request-builder";
+
+const execution = ExecutionContext.root();
 
 type Call = { input: string; init: RequestInit };
 
@@ -61,13 +64,13 @@ function capture(seen: HttpContext[]): Filter {
 describe("createRequestBuilder", () => {
   test("upper-cases the method", async () => {
     const { config, call } = setup();
-    await createRequestBuilder(config, "patch", "/x").send();
+    await createRequestBuilder(config, "patch", "/x").send(execution);
     expect(call().init.method).toBe("PATCH");
   });
 
   test("resolves a relative path against the base URL", async () => {
     const { get, call } = setup();
-    await get("users/1").send();
+    await get("users/1").send(execution);
     expect(call().input).toBe("https://h.test/api/users/1");
   });
 
@@ -86,14 +89,14 @@ describe("immutability", () => {
     const changed = [
       original.header("x-a", "1"),
       original.query("q", 1),
-      original.json({ a: 1 }),
+      original.jsonBody({ a: 1 }),
       original.body("raw"),
       original.signal(new AbortController().signal),
       original.attribute("k", "v"),
     ];
     expect(changed.every((builder) => builder !== original)).toBe(true);
 
-    await original.send();
+    await original.send(execution);
 
     const [{ input, init }] = calls as [Call];
     expect(input).toBe("https://h.test/api/x");
@@ -108,8 +111,8 @@ describe("immutability", () => {
     const { get } = setup({ filters: [capture(seen)] });
     const builder = get().attribute("k", 1).header("x-a", "1");
 
-    await builder.send();
-    await builder.send();
+    await builder.send(execution);
+    await builder.send(execution);
 
     const [first, second] = seen as [HttpContext, HttpContext];
     expect(first.attributes).not.toBe(second.attributes);
@@ -128,7 +131,7 @@ describe("immutability", () => {
 describe("headers", () => {
   test("request headers win over client headers, and client-only headers are sent", async () => {
     const { get, sentHeaders } = setup({ headers: { "x-shared": "client", "x-client": "c" } });
-    await get().header("x-shared", "request").header("x-request", "r").send();
+    await get().header("x-shared", "request").header("x-request", "r").send(execution);
 
     const headers = sentHeaders();
     expect(headers.get("x-shared")).toBe("request");
@@ -138,13 +141,13 @@ describe("headers", () => {
 
   test("header replaces an earlier value of the same name", async () => {
     const { get, sentHeaders } = setup();
-    await get().header("x-a", "1").header("X-A", "2").send();
+    await get().header("x-a", "1").header("X-A", "2").send(execution);
     expect(sentHeaders().get("x-a")).toBe("2");
   });
 
   test("leaves the client headers untouched", async () => {
     const { config, get } = setup({ headers: { "x-client": "c" } });
-    await get().header("x-client", "r").json({ a: 1 }).send();
+    await get().header("x-client", "r").jsonBody({ a: 1 }).send(execution);
     expect([...config.headers]).toEqual([["x-client", "c"]]);
   });
 });
@@ -152,7 +155,7 @@ describe("headers", () => {
 describe("query", () => {
   test("appends to a query the path already carries, stringifying the value", async () => {
     const { get, call } = setup();
-    await get("/x?a=1").query("a", 2).query("n", 3).query("b", true).send();
+    await get("/x?a=1").query("a", 2).query("n", 3).query("b", true).send(execution);
     const url = new URL(call().input);
     expect(url.pathname).toBe("/api/x");
     expect([...url.searchParams]).toEqual([
@@ -165,45 +168,45 @@ describe("query", () => {
 });
 
 describe("request body", () => {
-  test("json(body) sends the serialized body with content-type application/json", async () => {
+  test("jsonBody sends the serialized body with content-type application/json", async () => {
     const { get, call, sentHeaders } = setup();
     await get()
-      .json({ a: [1, "b"] })
-      .send();
+      .jsonBody({ a: [1, "b"] })
+      .send(execution);
     expect(call().init.body).toBe('{"a":[1,"b"]}');
     expect(sentHeaders().get("content-type")).toBe("application/json");
   });
 
-  test("json(null) sends null as JSON", async () => {
+  test("jsonBody(null) sends null as JSON", async () => {
     const { get, call } = setup();
-    await get().json(null).send();
+    await get().jsonBody(null).send(execution);
     expect(call().init.body).toBe("null");
   });
 
-  test("an explicit content-type is never overwritten by json(body)", async () => {
+  test("an explicit content-type is never overwritten by jsonBody", async () => {
     const { get, sentHeaders } = setup();
-    await get().header("content-type", "application/vnd.x+json").json({ a: 1 }).send();
-    await get().json({ a: 1 }).header("content-type", "text/plain").send();
+    await get().header("content-type", "application/vnd.x+json").jsonBody({ a: 1 }).send(execution);
+    await get().jsonBody({ a: 1 }).header("content-type", "text/plain").send(execution);
     expect(sentHeaders(0).get("content-type")).toBe("application/vnd.x+json");
     expect(sentHeaders(1).get("content-type")).toBe("text/plain");
   });
 
   test("a client content-type is kept over the JSON default", async () => {
     const { get, sentHeaders } = setup({ headers: { "content-type": "application/ld+json" } });
-    await get().json({ a: 1 }).send();
+    await get().jsonBody({ a: 1 }).send(execution);
     expect(sentHeaders().get("content-type")).toBe("application/ld+json");
   });
 
-  test("body() after json() sends the raw body with no automatic content-type", async () => {
+  test("body() after jsonBody() sends the raw body with no automatic content-type", async () => {
     const { get, call, sentHeaders } = setup();
-    await get().json({ a: 1 }).body("raw").send();
+    await get().jsonBody({ a: 1 }).body("raw").send(execution);
     expect(call().init.body).toBe("raw");
     expect(sentHeaders().has("content-type")).toBe(false);
   });
 
-  test("json() after body() sends the JSON body with content-type", async () => {
+  test("jsonBody() after body() sends the JSON body with content-type", async () => {
     const { get, call, sentHeaders } = setup();
-    await get().body("raw").json([1]).send();
+    await get().body("raw").jsonBody([1]).send(execution);
     expect(call().init.body).toBe("[1]");
     expect(sentHeaders().get("content-type")).toBe("application/json");
   });
@@ -234,10 +237,10 @@ describe("request body", () => {
     const { get, calls, call } = setup();
     const builder = get().body(make());
 
-    await builder.send();
+    await builder.send(execution);
     expect(new Uint8Array(await new Response(call().init.body).arrayBuffer())).toEqual(payload);
 
-    const error = await builder.send().catch((e: unknown) => e);
+    const error = await builder.send(execution).catch((e: unknown) => e);
     expect(isHttpConfigError(error)).toBe(true);
     expect(calls).toHaveLength(1);
   });
@@ -246,21 +249,21 @@ describe("request body", () => {
     const { get, calls } = setup();
     const builder = get().body(make());
 
-    await builder.send();
+    await builder.send(execution);
     const error = await builder
       .header("x-retry", "1")
-      .send()
+      .send(execution)
       .catch((e: unknown) => e);
 
     expect(isHttpConfigError(error)).toBe(true);
     expect(calls).toHaveLength(1);
   });
 
-  test("json(undefined) throws HttpConfigError synchronously", () => {
+  test("jsonBody(undefined) throws HttpConfigError synchronously", () => {
     const builder = setup().get();
     let thrown: unknown;
     try {
-      builder.json(undefined);
+      builder.jsonBody(undefined);
     } catch (error) {
       thrown = error;
     }
@@ -277,11 +280,11 @@ describe("request body", () => {
       },
     ],
     ["a BigInt", () => ({ n: 1n })],
-  ])("json(body) with %s throws HttpConfigError synchronously with the cause", (_, make) => {
+  ])("jsonBody with %s throws HttpConfigError synchronously with the cause", (_, make) => {
     const builder = setup().get();
     let thrown: unknown;
     try {
-      builder.json(make());
+      builder.jsonBody(make());
     } catch (error) {
       thrown = error;
     }
@@ -293,21 +296,21 @@ describe("request body", () => {
 describe("accept", () => {
   test("json<T>() sets accept application/json when absent", async () => {
     const { get, sentHeaders } = setup({ respond: () => new Response("{}") });
-    await get().json();
+    await get().json(execution);
     expect(sentHeaders().get("accept")).toBe("application/json");
   });
 
   test("json<T>() keeps an accept the request or the client sets", async () => {
     const { get, sentHeaders } = setup({ headers: { accept: "application/vnd.c+json" }, respond: () => new Response("{}") });
-    await get().json();
-    await get().header("accept", "application/vnd.r+json").json();
+    await get().json(execution);
+    await get().header("accept", "application/vnd.r+json").json(execution);
     expect(sentHeaders(0).get("accept")).toBe("application/vnd.c+json");
     expect(sentHeaders(1).get("accept")).toBe("application/vnd.r+json");
   });
 
   test.each(["send", "exchange", "text", "void"] as const)("%s() sets no accept", async (terminal) => {
     const { get, sentHeaders } = setup();
-    await get()[terminal]();
+    await get()[terminal](execution);
     expect(sentHeaders().has("accept")).toBe(false);
   });
 });
@@ -319,7 +322,7 @@ describe("attributes and signal", () => {
     const signal = new AbortController().signal;
     const key = Symbol("k");
 
-    await get().attribute("a", 1).attribute(key, "s").signal(signal).send();
+    await get().attribute("a", 1).attribute(key, "s").signal(signal).send(execution);
 
     const [ctx] = seen as [HttpContext];
     expect(ctx.attributes.get("a")).toBe(1);
@@ -333,7 +336,7 @@ describe("attributes and signal", () => {
     const controller = new AbortController();
     const reason = new Error("stop");
     controller.abort(reason);
-    await expect(get().signal(controller.signal)[terminal]()).rejects.toBe(reason);
+    await expect(get().signal(controller.signal)[terminal](execution)).rejects.toBe(reason);
   });
 
   test.each(["send", "exchange"] as const)("a network rejection rejects %s() with the same error", async (terminal) => {
@@ -343,7 +346,38 @@ describe("attributes and signal", () => {
         throw failure;
       },
     });
-    await expect(get()[terminal]()).rejects.toBe(failure);
+    await expect(get()[terminal](execution)).rejects.toBe(failure);
+  });
+});
+
+describe("execution context", () => {
+  test.each(["send", "exchange", "json", "text", "void"] as const)(
+    "%s(ctx) gives filters ctx as HttpContext.execution",
+    async (terminal) => {
+      const seen: HttpContext[] = [];
+      const { get } = setup({ filters: [capture(seen)], respond: () => new Response("1") });
+      const given = execution.child("terminal");
+
+      await get()[terminal](given);
+
+      expect(seen[0]?.execution).toBe(given);
+    },
+  );
+
+  test("no terminal compiles without a context", () => {
+    const rejected = (builder: RequestBuilder) => {
+      // @ts-expect-error send needs an ExecutionContext
+      builder.send();
+      // @ts-expect-error exchange needs an ExecutionContext
+      builder.exchange();
+      // @ts-expect-error json needs an ExecutionContext
+      builder.json();
+      // @ts-expect-error text needs an ExecutionContext
+      builder.text();
+      // @ts-expect-error void needs an ExecutionContext
+      builder.void();
+    };
+    expect(rejected).toBeTypeOf("function");
   });
 });
 
@@ -367,11 +401,11 @@ describe("terminal status matrix", () => {
       },
     });
     const run: Record<Terminal, (builder: RequestBuilder) => Promise<unknown>> = {
-      send: (builder) => builder.send(),
-      exchange: (builder) => builder.exchange(),
-      json: (builder) => builder.json(),
-      text: (builder) => builder.text(),
-      void: (builder) => builder.void(),
+      send: (builder) => builder.send(execution),
+      exchange: (builder) => builder.exchange(execution),
+      json: (builder) => builder.json(execution),
+      text: (builder) => builder.text(execution),
+      void: (builder) => builder.void(execution),
     };
     const outcome = run[terminal](get()).then(
       (value: unknown) => ({ value }),
@@ -411,7 +445,7 @@ describe("terminal status matrix", () => {
       },
     });
     const { get } = setup({ filters: [rewrite], respond: () => new Response(null, { status: 503 }) });
-    await expect(get().text()).rejects.toMatchObject({ url: "https://h.test/moved", method: "GET", status: 503 });
+    await expect(get().text(execution)).rejects.toMatchObject({ url: "https://h.test/moved", method: "GET", status: 503 });
   });
 
   test("the status error carries the URL and method of the forked request that produced the response", async () => {
@@ -428,11 +462,11 @@ describe("terminal status matrix", () => {
     const respond = () => new Response("missing", { status: 404 });
     const { get } = setup({ filters: [forkTo], respond });
     const reported = { url: "https://h.test/elsewhere", method: "PUT", status: 404 };
-    await expect(get().json()).rejects.toMatchObject(reported);
-    await expect(get().text()).rejects.toMatchObject(reported);
-    await expect(get().void()).rejects.toMatchObject(reported);
+    await expect(get().json(execution)).rejects.toMatchObject(reported);
+    await expect(get().text(execution)).rejects.toMatchObject(reported);
+    await expect(get().void(execution)).rejects.toMatchObject(reported);
     const throwing = setup({ filters: [forkTo], respond, throwOnError: true });
-    await expect(throwing.get().send()).rejects.toMatchObject(reported);
+    await expect(throwing.get().send(execution)).rejects.toMatchObject(reported);
   });
 
   test("the status error carries the root request when a filter answers without dispatching", async () => {
@@ -442,7 +476,7 @@ describe("terminal status matrix", () => {
       handle: () => Promise.resolve(new Response(null, { status: 410 })),
     });
     const { get, calls } = setup({ filters: [answer] });
-    await expect(get().text()).rejects.toMatchObject({ url: "https://h.test/api/x", method: "GET", status: 410 });
+    await expect(get().text(execution)).rejects.toMatchObject({ url: "https://h.test/api/x", method: "GET", status: 410 });
     expect(calls).toHaveLength(0);
   });
 });
@@ -455,7 +489,7 @@ describe("json<T>() decoding", () => {
     ["an empty 200", "GET", () => new Response("")],
   ])("resolves undefined for %s", async (_, method, respond) => {
     const { config } = setup({ respond });
-    await expect(createRequestBuilder(config, method, "/x").json()).resolves.toBeUndefined();
+    await expect(createRequestBuilder(config, method, "/x").json(execution)).resolves.toBeUndefined();
   });
 
   test("applies the HEAD rule to the method a forked request was dispatched with", async () => {
@@ -469,18 +503,18 @@ describe("json<T>() decoding", () => {
       },
     });
     const { get } = setup({ filters: [asHead], respond: () => new Response('{"a":1}') });
-    await expect(get().json()).resolves.toBeUndefined();
-    await expect((await get().exchange()).json()).resolves.toBeUndefined();
+    await expect(get().json(execution)).resolves.toBeUndefined();
+    await expect((await get().exchange(execution)).json()).resolves.toBeUndefined();
   });
 
   test("rejects invalid JSON with the parser's SyntaxError", async () => {
     const { get } = setup({ respond: () => new Response("{not json") });
-    await expect(get().json()).rejects.toBeInstanceOf(SyntaxError);
+    await expect(get().json(execution)).rejects.toBeInstanceOf(SyntaxError);
   });
 
   test("resolves the parsed body typed as T", async () => {
     const { get } = setup({ respond: () => new Response('{"id":7}') });
-    const value = await get().json<{ id: number }>();
+    const value = await get().json<{ id: number }>(execution);
     expect(value.id).toBe(7);
   });
 });
@@ -494,7 +528,7 @@ describe("exchange()", () => {
         return produced;
       },
     });
-    const response = await get().exchange();
+    const response = await get().exchange(execution);
     expect(response.status).toBe(404);
     expect(response.ok).toBe(false);
     expect(response.statusText).toBe("Not Found");
@@ -507,13 +541,13 @@ describe("exchange()", () => {
     const parsed = await (
       await setup({ respond: () => new Response('{"a":1}') })
         .get()
-        .exchange()
+        .exchange(execution)
     ).json();
     expect(parsed).toEqual({ a: 1 });
     const empty = await (
       await setup({ respond: () => new Response(null, { status: 204 }) })
         .get()
-        .exchange()
+        .exchange(execution)
     ).json();
     expect(empty).toBeUndefined();
   });
@@ -521,21 +555,21 @@ describe("exchange()", () => {
   test("text() reads the body", async () => {
     const response = await setup({ respond: () => new Response("hello") })
       .get()
-      .exchange();
+      .exchange(execution);
     expect(await response.text()).toBe("hello");
   });
 
   test("discard() cancels the body, and resolves when there is none", async () => {
     const withBody = await setup({ respond: () => new Response("x") })
       .get()
-      .exchange();
+      .exchange(execution);
     const cancel = vi.spyOn(withBody.raw.body as ReadableStream, "cancel");
     await withBody.discard();
     expect(cancel).toHaveBeenCalledOnce();
 
     const withoutBody = await setup({ respond: () => new Response(null, { status: 204 }) })
       .get()
-      .exchange();
+      .exchange(execution);
     await expect(withoutBody.discard()).resolves.toBeUndefined();
   });
 });
@@ -550,12 +584,12 @@ describe("void()", () => {
         return response;
       },
     });
-    await get().void();
+    await get().void(execution);
     expect(cancel).toHaveBeenCalledOnce();
   });
 
   test("resolves for a response without a body", async () => {
     const { get } = setup({ respond: () => new Response(null, { status: 204 }) });
-    await expect(get().void()).resolves.toBeUndefined();
+    await expect(get().void(execution)).resolves.toBeUndefined();
   });
 });

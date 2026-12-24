@@ -1,11 +1,18 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { describe, expect, test } from "vitest";
 import { compileChain, compose, sortFilters, type Terminal } from "./chain";
 import { createRootContext, type HttpContext } from "./context";
 import { isHttpConfigError } from "./errors/http-errors";
 import { type Filter, filter, type Next } from "./filter";
 
+const execution = ExecutionContext.root();
+
 const rootContext = () =>
-  createRootContext({ url: new URL("https://example.com/"), method: "GET", headers: new Headers() }, async () => new Response("unused"));
+  createRootContext(
+    { url: new URL("https://example.com/"), method: "GET", headers: new Headers() },
+    async () => new Response("unused"),
+    execution,
+  );
 
 /** A terminal that records every context it reaches and answers 200. */
 function recordingTerminal() {
