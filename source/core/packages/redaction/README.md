@@ -442,9 +442,10 @@ redactUrlsInText("request to https://example.com/p?token=abc failed", secretKeys
 - A URL runs to the next whitespace, `"`, `<` or `>`. Trailing sentence punctuation and an unpaired
   `)` or `'` stay outside it, and a URL nested in another is redacted too.
 - The result is cut to 8192 UTF-16 code units after redaction. No parameter is dropped.
-- A parameter value holding a percent-encoded URL (`?next=https%3A%2F%2Fu%3Apw%40example.com%2F`) is
-  decoded once, redacted and encoded again, so its markers read `%5BREDACTED%5D`. A value with nothing
-  to redact is kept as written; one that cannot be decoded becomes `[REDACTED]`.
+- A parameter value with a percent escape and a scheme's colon
+  (`?next=https%3A%2F%2Fu%3Apw%40example.com%2F`) is decoded once, read both as one whole URL and as
+  text, redacted and encoded again, so its markers read `%5BREDACTED%5D`. A value with nothing to
+  redact is kept as written; one that cannot be decoded becomes `[REDACTED]`.
 - A relative URL, and one percent-encoded more than once, are not found.
 - `redactUrl`'s over-redaction applies: in a stack frame such as
   `http://localhost:5173/node_modules/@scope/x.js:1:2`, the text between `//` and the `@` is replaced.

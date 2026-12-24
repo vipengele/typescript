@@ -55,6 +55,36 @@ describe("redactUrlsInText", () => {
       "https://a.test/?next=https%3A%2F%2Fu%3Apw%40b.test%2F\ud800&page=2",
       "https://a.test/?next=[REDACTED]&page=2",
     ],
+    [
+      "a nested URL with only its userinfo encoded",
+      "https://a.test/?next=https://u%3Apw%40b.test",
+      "https://a.test/?next=https%3A%2F%2F%5BREDACTED%5D%3A%5BREDACTED%5D%40b.test",
+    ],
+    [
+      "a nested URL with only its query encoded",
+      "https://a.test/?next=https://b.test/%3Ftoken%3Ds3cr3t",
+      "https://a.test/?next=https%3A%2F%2Fb.test%2F%3Ftoken%3D%5BREDACTED%5D",
+    ],
+    [
+      "an encoded nested URL with backslashes",
+      "https://a.test/?next=https%3A%5C%5Cu%3Apw%40b.test",
+      "https://a.test/?next=https%3A%5C%5C%5BREDACTED%5D%3A%5BREDACTED%5D%40b.test",
+    ],
+    [
+      "a secret parameter after a space in an encoded nested URL",
+      "https://a.test/?next=https%3A%2F%2Fb.test%2F%3Fq%3Da+b%26token%3Ds3cr3t",
+      "https://a.test/?next=https%3A%2F%2Fb.test%2F%3Fq%3Da%20b%26token%3D%5BREDACTED%5D",
+    ],
+    [
+      "a password holding a + beside encoded slashes",
+      "https://a.test/?next=https:%2F%2Fu:p+w@b.test",
+      "https://a.test/?next=https%3A%2F%2F%5BREDACTED%5D%3A%5BREDACTED%5D%40b.test",
+    ],
+    [
+      "a secret parameter after quotes in an encoded nested URL",
+      "https://a.test/?next=https%3A%2F%2Fb.test%2F%3Fq%3D%22x%22%26token%3Ds3cr3t",
+      "https://a.test/?next=https%3A%2F%2Fb.test%2F%3Fq%3D%22x%22%26token%3D%5BREDACTED%5D",
+    ],
     ["a password holding a = and an encoded separator", "https://u:p=x%3A%2F%2Fy@host/", "https://[REDACTED]:[REDACTED]@host/"],
     ["a balanced ) ending a parameter", "https://a.test/?token=a(s3cr3t)", "https://a.test/?token=[REDACTED]"],
     ["one ) more than the URL opens", "(see https://a.test/?token=a(s3cr3t))", "(see https://a.test/?token=[REDACTED])"],

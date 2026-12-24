@@ -15,8 +15,8 @@ const SENTENCE_PUNCTUATION = ".,;:!";
 /** A parameter's `=` and its value, up to the next parameter, the fragment or the end of the URL. */
 const PARAMETER_VALUE = /=([^&#\s"<>]*)/g;
 
-/** A `://` with at least one of its characters percent-encoded. */
-const ENCODED_SEPARATOR = /%3a(?:\/|%2f){2}|:%2f(?:\/|%2f)|:\/%2f/i;
+/** A scheme's last character and its `:`, the `:` written or percent-encoded. One character, so the test stays linear. */
+const SCHEME_COLON = /[a-z0-9+.-](?::|%3a)/i;
 
 /** A surrogate with no pair, which `encodeURIComponent` throws on. */
 const LONE_SURROGATE = /\p{Surrogate}/u;
@@ -87,17 +87,17 @@ function redactLiteralUrls(text: string, options: RedactStringOptions): string {
 }
 
 /**
- * `text` with the URLs in every parameter value that holds a percent-encoded `://` redacted. Such a
- * value is form-decoded once, redacted as text and percent-encoded again; one in which nothing is
- * redacted is kept byte-for-byte. A value that cannot be decoded, or encoded again, cannot be checked,
+ * `text` with the URLs in every parameter value that holds a percent escape and a scheme's colon
+ * redacted. Such a value is form-decoded once, read both as one whole URL and as text, redacted and
+ * percent-encoded again; one in which nothing is redacted is kept byte-for-byte. A value that cannot be decoded, or encoded again, cannot be checked,
  * so it is replaced whole.
  */
 function redactEncodedUrls(text: string, options: RedactStringOptions): string {
   return text.replace(PARAMETER_VALUE, (parameter: string, value: string) => {
-    if (!ENCODED_SEPARATOR.test(value)) return parameter;
+    if (!value.includes("%") || !SCHEME_COLON.test(value)) return parameter;
     const decoded = formDecode(value);
     if (decoded === undefined || LONE_SURROGATE.test(decoded)) return "=[REDACTED]";
-    const redacted = redactLiteralUrls(decoded, options);
+    const redacted = redactLiteralUrls(redactUrl(decoded, options), options);
     return redacted === decoded ? parameter : `=${encodeURIComponent(redacted)}`;
   });
 }
@@ -115,9 +115,9 @@ function redactEncodedUrls(text: string, options: RedactStringOptions): string {
  * own password holds an unencoded `://` can still leak, and text glued before a URL with no path can be
  * redacted with it.
  *
- * Last, a parameter value holding a percent-encoded `://` is decoded once, redacted as a text of its own
- * and, when that changes it, percent-encoded again, so its markers read `%5BREDACTED%5D`. One that cannot
- * be decoded becomes `[REDACTED]`. A URL encoded more than once is not found. Encoding a value turns an
+ * Last, a parameter value holding a percent escape and a scheme's colon is decoded once, read both as one
+ * whole URL and as a text of its own and, when that changes it, percent-encoded again, so its markers
+ * read `%5BREDACTED%5D`. One that cannot be decoded becomes `[REDACTED]`. A URL encoded more than once is not found. Encoding a value turns an
  * `@` in it into `%40`, so done any earlier this would hide the userinfo of a URL whose password holds a `=`.
  */
 export function redactUrlsInText(text: string, policy: RedactionPolicy): string {
