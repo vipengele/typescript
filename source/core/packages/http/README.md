@@ -8,6 +8,7 @@ chain of filters for cross-cutting behaviour, and typed errors.
 | `@vipengele/ts-core-http` | `HttpClient`, `filter`, `Order`, `oauth2Filter`, `clientCredentials`, `sameOriginRefreshTokenSource`, `createTokenCoordinator`, `isOneShotBody` and the types, plus the errors |
 | `@vipengele/ts-core-http/errors` | `HttpStatusError`, `HttpConfigError`, `OAuth2TokenRefusedError`, `OAuth2TokenError`, `OAuth2SignedOutError` and their guards |
 | `@vipengele/ts-core-http/logging` | `loggingFilter`, `logCircuitTransitions` and `LoggingFilterOptions`; needs the optional peer `@vipengele/ts-core-observability` |
+| `@vipengele/ts-core-http/otel` | `clientSpanFilter`; needs the optional peer `@opentelemetry/api` |
 | `@vipengele/ts-core-http/response-cache` | `responseCacheFilter`, `ResponseCacheMode`, `ResponseStore`, `memoryResponseStore`, `indexedDbResponseStore`, `fallbackResponseStore` and the types |
 
 ```sh
@@ -74,6 +75,9 @@ from a token the server rejects. The decisions are in
   a custom store `OAuth2TokenStore` (`get()` and `set(token)`), passed as `source` and `store`. The
   default store is in memory and belongs to one filter. The token request goes through the request's
   own `fetch`, so no filter sees it.
+- A token request carries the [correlation headers](#correlation-headers) of the call that started
+  the refresh, whichever calls wait on it, and no `traceparent`. The `fetch` a source is given adds
+  them, so a source uses it for that refresh alone and never keeps it.
 - A token turns stale `refreshSkewMs` before `expiresAt` (30 000 by default), at most half of the
   lifetime left when the filter first sees it, so a short-lived token is not refreshed on every
   request. One refresh runs at a time and every request that needs a token waits for it; a request
@@ -181,7 +185,7 @@ const client = HttpClient.builder().baseUrl("https://api.example.com").oauth2({ 
 
 Every terminal takes the `ExecutionContext` the call runs for
 (`@vipengele/ts-core-common/execution-context`, also exported by `@vipengele/ts`). Filters read it as
-`ctx.execution`; the client itself sends and logs nothing from it.
+`ctx.execution`, and the client sends its IDs as the [correlation headers](#correlation-headers).
 
 | Terminal | Resolves with | Status 400 and above |
 |----------|---------------|----------------------|
@@ -208,6 +212,8 @@ the same context, `next(ctx)` with another, and calling it again reruns everythi
 | `Order` | Value |
 |---------|-------|
 | `OBSERVABILITY` | 100 |
+| `TRACING` | 110 |
+| `CORRELATION` | 125 |
 | `RESPONSE_CACHE` | 150 |
 | `AUTH` | 200 |
 | `RETRY` | 1000 |
@@ -223,6 +229,74 @@ one. Two filters may share an order only when every filter at that order sets `a
 and one more for each `ctx.fork()`; under the retry filter each attempt's context carries the retry
 policy's attempt number instead. `ctx.execution` is the context given to the terminal, the same one
 on every fork and attempt.
+
+## Correlation headers
+
+A client sends three headers taken from the `ExecutionContext` of each call:
+
+| Header | Value |
+|--------|-------|
+| `X-Correlation-Id` | `correlationId`, when the context has one (the Root Context has none) |
+| `X-Upstream-Id` | the context's `id` |
+| `X-Upstream-Service` | the context's `serviceName`, or else the Resource's `service.name`, when it is a valid service name |
+
+They are on by default under Node, Deno, Bun and edge runtimes, and off in a browser, a web worker
+and an unrecognised runtime. `.correlationHeaders(boolean)` sets it either way, and `extend()` keeps
+the setting. A client that sends them sends them to **every host it calls, third parties included**,
+so a client for a host that must not learn these IDs or the service name turns them off:
+
+```ts
+const thirdParty = HttpClient.builder().baseUrl("https://api.example.net").correlationHeaders(false).build();
+```
+
+A browser application opts in:
+
+```ts
+const client = HttpClient.builder().baseUrl("https://api.example.com").correlationHeaders(true).build();
+```
+
+A custom header makes a cross-origin request preflighted, so before opting in, every cross-origin
+server the client calls answers the `OPTIONS` preflight and lists `X-Correlation-Id`,
+`X-Upstream-Id` and `X-Upstream-Service` in `Access-Control-Allow-Headers`. A server that does not
+makes the browser block the request.
+
+When the headers are sent, the filter named `"correlation"` at `Order.CORRELATION` owns them and
+`X-Service-Name`: it removes any value the request already carries under one of those names, from
+`header(...)` or from a filter further out. A filter inside it can still change them. The filter is
+not in the builder's list, so `correlationHeaders(false)` turns it off, not `removeFilter`. When the
+headers are off, the request's headers are left as they are.
+
+A server reads them with `continueFrom` (see the
+[execution context guide](https://github.com/vipengele/typescript/blob/main/docs/guides/execution-context.md)).
+
+## Tracing
+
+`clientSpanFilter()`, from `@vipengele/ts-core-http/otel`, is a filter named `"client-span"` at
+`Order.TRACING`. It opens one OpenTelemetry client span per logical call, a call the response cache
+answers included, and sends the span's `traceparent` and `tracestate`. `@opentelemetry/api` is an
+optional peer dependency, needed only for this entry point.
+
+```ts
+import { HttpClient } from "@vipengele/ts-core-http";
+import { clientSpanFilter } from "@vipengele/ts-core-http/otel";
+
+const client = HttpClient.builder().baseUrl("https://api.example.com").filter(clientSpanFilter()).build();
+```
+
+- The span is named by the request method and is a child of the span the call's `ExecutionContext`
+  holds; with none it starts a trace, since a span that is only active belongs to other work.
+- It carries `http.request.method`, `url.full` (through `redactUrl`) and `http.response.status_code`,
+  and ends when the response arrives, before the body is read. A status of 400 or more, or a throw,
+  marks it failed; a throw adds `error.type` and never the error's message.
+- The filter owns `traceparent` and `tracestate`: a value the request already carries is removed, and
+  the registered OpenTelemetry propagator writes the span's. With no propagator registered, neither
+  header is sent. Baggage is not propagated.
+- The client span is **not made OpenTelemetry's active span**. A `fetch` auto-instrumentation
+  therefore parents its own span elsewhere and can overwrite the `traceparent` header.
+- The span is not put on the call's `ExecutionContext` either, so a record logged inside the chain,
+  `loggingFilter`'s included, carries the trace and span IDs of the parent span.
+- In a browser, `traceparent` and `tracestate` need the same
+  `Access-Control-Allow-Headers` allowance on a cross-origin server as the correlation headers.
 
 ## Resilience
 
@@ -286,6 +360,10 @@ const client = HttpClient.builder().filter(loggingFilter()).build();
   `http.response.status_code` (absent when the call threw), `http.duration_ms`, `http.attempts` and
   `http.circuit_state` (absent without a circuit breaker). `headers: true` adds the request and
   response headers through `redactHeaders`; a body is never logged.
+- A response with exactly one valid `X-Request-Id` (checked as a correlation ID is) gives
+  `downstream_request_id`, the ID the called server gave the request, which the Logger writes at the
+  top level of the record. A browser reads that header from a cross-origin server only when the
+  server lists it in `Access-Control-Expose-Headers`.
 - A status below 400 logs at `info`, a 4xx at `warn`, a 5xx at `error`. A throw logs at `error`, or at
   `warn` when the caller's own signal aborted, and is rethrown as it is.
 - A thrown error is never passed to the Logger as an error value: the record carries `error.type`,
@@ -332,7 +410,9 @@ const client = HttpClient.builder()
   default: every read asks the server, no freshness lifetimes) or `"stale-ok"` (a matching entry
   answers without a request).
 - A response served from the store carries `Age`, in whole seconds since the entry was last
-  validated, and the request URL as `url`; a `304` answer carries `Age: 0`.
+  validated, and the request URL as `url`; a `304` answer carries `Age: 0`. Its `X-Request-Id` is
+  the `304`'s, and it has none when the `304` has none or no request was made: the stored one names
+  the request that fetched the entry.
 - A failed revalidation is returned as it is, never replaced by the stored response. A `404`, and a `200` that
   cannot be stored (`no-store`, `Vary: *`, no validator, a body over `maxBodyBytes`), delete the entry.
 - `maxBodyBytes` (5 MiB when omitted) bounds what is kept: a `200` whose `Content-Length` is above it

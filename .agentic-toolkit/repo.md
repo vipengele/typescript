@@ -60,8 +60,8 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `redactQueryString` and `redactHeaders` redact secrets in transit — they read a URL or query
     string as text and a header list by name, always replace URL userinfo, and replace a matched
     header's whole value (ADR-0037).
-  - `packages/observability` — `@vipengele/ts-core-observability`: the logger (`./logger`) and the
-    error reporter (`./errors`), two entry points of one package. `./logger`'s `Logging` facade
+  - `packages/observability` — `@vipengele/ts-core-observability`: the logger (`./logger`), the
+    error reporter (`./errors`) and tracing (`./otel`), three entry points of one package. `./logger`'s `Logging` facade
     configures the default `LoggerProvider` through a layered builder or a spec string
     (`parseSpec`; a bad entry in a spec string is skipped with a warning, a bad level given in code
     throws `LoggingConfigError`); a `VPG_LOG` spec read from `process.env` sits above overrides,
@@ -72,7 +72,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     resolves to `warn`. A `Logger`'s `trace`..`fatal` calls take an `ExecutionContext` first; those that pass the level check build a
     `LogRecord` (the context's properties beneath the bindings and the call's attributes, its identity
     fields such as `execution_context` and `correlation_id` beside them, attributes normalized, errors through `serializeError`, both redacted with
-    `secretKeys` unless the builder's `redaction` says otherwise; the span the context holds rides along as `trace`, which json-lines writes as `trace_id`/`span_id`, ADR-0045) and write it with the Resource and the context's breadcrumb trail (`Sink.write(record, resource, trail)`) to
+    `secretKeys` unless the builder's `redaction` says otherwise; the span the context holds rides along as `trace`, which json-lines writes as `trace_id`/`span_id`, ADR-0045; a valid `downstream_request_id` among the attributes is moved to the record's own top-level field, which no redaction or processor changes) and write it with the Resource and the context's breadcrumb trail (`Sink.write(record, resource, trail)`) to
     every `Sink` the builder's `addSink` added (`createConsoleSink` prints them; `createTestSink`
     records them with their Resource and offers `find` and `clear`; `createOtlpLogSink` exports
     them as OTLP/HTTP JSON, batched, retried over `@vipengele/ts-core-resilience` and drained by
@@ -109,6 +109,9 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     opt-in IndexedDB `offline` queue that persists undelivered bodies and replays them, ADR-0024; `createHttpTransport` also drains its queue on page hide as one `keepalive`
     fetch within the 64 KiB budget, through `src/delivery/unload.ts`, with a `lifecycle` option to
     turn it off and an `"unload-budget"` `DropReason` for what does not fit, ADR-0040) included — implements.
+    `./otel`'s `runInSpan(ctx, name, fn, options?)` runs `fn` in a child of the span the context holds,
+    with the context's primitive properties (redacted with `secretKeys`) and identity as span
+    attributes and a thrown error recorded redacted; `@opentelemetry/api` is an optional peer.
   - `packages/resilience` — `@vipengele/ts-core-resilience`: resilience policies, each a tree-shakeable
     sub-path (`./retry`, `./timeout`, `./circuit-breaker`, `./rate-limiter` with `createRateLimiter`,
     `./bulkhead` with `createBulkhead`) re-exported from the root. `./compose`'s `compose(...policies)` nests
@@ -130,7 +133,13 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `json`, `text` and `void`, each taking a required `ExecutionContext` that filters read as
     `HttpContext.execution` and `loggingFilter` writes its record under, and `jsonBody(value)` sets a JSON body; an ordered chain of filters (`filter`, the `Order` bands, lower is
     outermost, a tie only when every filter at that order sets `allowsOrderTie`) wraps dispatch,
-    which guards one-shot bodies. `HttpStatusError` and `HttpConfigError` come from `./errors`, each
+    which guards one-shot bodies. A client sends `X-Correlation-Id`, `X-Upstream-Id` and
+    `X-Upstream-Service` from the call's context to every host, through the `"correlation"` filter at
+    `Order.CORRELATION` (ADR-0043): by default under Node, Deno, Bun and edge runtimes, elsewhere only
+    with `.correlationHeaders(true)`; OAuth2 token requests carry them too. `./otel`'s
+    `clientSpanFilter()` (at `Order.TRACING`) opens one client span per call and owns `traceparent`
+    and `tracestate`, without making the span active or putting it on the context; `@opentelemetry/api`
+    is an optional peer needed only for `./otel`. `HttpStatusError` and `HttpConfigError` come from `./errors`, each
     with an `http.<kind>` `code` and a guard (ADR-0029). The resilience filters (`retryFilter`,
     `circuitBreakerFilter`, `rateLimiterFilter`, `timeoutFilter`, `bulkheadFilter`) wrap the policies of
     `@vipengele/ts-core-resilience` at the `Order` bands; `resilienceFilters` and
@@ -150,12 +159,12 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     restart the session, with waiters rejecting with `OAuth2SignedOutError` (ADR-0033). `./logging` holds `loggingFilter`
     (at `Order.OBSERVABILITY`, one `"http request"` record per call through the observability logger,
     the URL through `redactUrl`, a thrown error described by `error.type`/`error.code`/a redacted
-    `error.message`, headers only with `headers: true`) and `logCircuitTransitions(events, logger?)`;
+    `error.message`, a response's valid `X-Request-Id` as `downstream_request_id`, headers only with `headers: true`) and `logCircuitTransitions(events, logger?)`;
     `@vipengele/ts-core-observability` is an optional peer needed only for `./logging` (ADR-0032).
     `responseCacheFilter` (`./response-cache`, at `Order.RESPONSE_CACHE`, 150, outside `Order.AUTH`) keeps a GET or
     HEAD `200` in a `ResponseStore` (`memoryResponseStore`, `indexedDbResponseStore`, composed with
     `fallbackResponseStore`) under a required Partition and revalidates every read, serving a stored
-    response with an `Age` header and never in place of a failure (ADR-0035).
+    response with an `Age` header and the `304`'s `X-Request-Id` alone, never in place of a failure (ADR-0035).
   - `packages/auth` — `@vipengele/ts-core-auth`: verification of the identity tokens callers present
     to an application, one sub-path per provider. `./google`'s `createGoogleIdTokenVerifier` takes
     required, non-empty `audiences` and `allowedEmails` (strings or regular expressions matching the
@@ -183,8 +192,8 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
   `githubToken` and `stripeKey` (with `RedactionPolicy`, `KeyMatcher`, `Detector`, `RedactOptions`,
   `RedactStringOptions`, `MaskOptions`, `PseudonymizeOptions`, `Replacement`) from
   `@vipengele/ts-core-redaction`, and every name on the root of `@vipengele/ts-core-http` and of
-  `@vipengele/ts-core-resilience`, named individually and not aliased (ADR-0036); their `./logging` and
-  `./response-cache` sub-paths are not re-exported.
+  `@vipengele/ts-core-resilience`, named individually and not aliased (ADR-0036); their `./logging`,
+  `./otel` and `./response-cache` sub-paths are not re-exported.
 - A sub-path of `@vipengele/ts-core-common` needs both a `tsup.config.ts` entry and a
   `package.json` `exports` key; `src/package-exports.test.ts` fails when either is missing.
 - `.github/actions/changed-projects` — the projects a change affects; CI builds only those.

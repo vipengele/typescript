@@ -6,8 +6,9 @@ argument to the code that runs it. Nothing reads it from ambient state, so it is
 
 It is exported by `@vipengele/ts-core-common/execution-context` and by the umbrella `@vipengele/ts`.
 Every logger call and error capture of `@vipengele/ts-core-observability` takes one first, and the
-record or event carries its properties, identity, breadcrumb trail and span. The HTTP client sends no
-context headers: an application reads and writes those itself.
+record or event carries its properties, identity, breadcrumb trail and span. The HTTP client sends its
+correlation and upstream IDs as headers; a server reads them itself and passes them to
+[`continueFrom`](#continue-from-a-caller).
 
 ## Logging and reporting
 
@@ -154,7 +155,11 @@ ID and an upstream ID are 1 to 128 of `A-Z a-z 0-9 . _ -` (`isValidCorrelationId
 is a valid service name, and a missing or invalid correlation ID is replaced by a new one. These are
 labels a caller claims, never grounds for access.
 
-The headers for an outgoing call are the context's own values:
+The HTTP client of `@vipengele/ts-core-http` sends these headers from the context a call is given: by
+default under Node, Deno, Bun and edge runtimes, and in a browser only with
+`.correlationHeaders(true)`. It sends them to every host, third parties included (see the
+[HTTP guide](http.md#correlation-headers)). Over any other transport, the headers for an outgoing call
+are the context's own values:
 
 ```ts
 import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
@@ -235,6 +240,18 @@ either is seen by both.
 
 The span a context holds is the only source of a record's or an event's `trace`; a span that is only
 active in OpenTelemetry is not read.
+
+`runInSpan(context, name, fn)` from `@vipengele/ts-core-observability/otel` starts a span as a child of
+the one `context` holds and calls `fn` with a context holding the new one. It needs the optional peer
+`@opentelemetry/api`:
+
+```ts
+import { runInSpan } from "@vipengele/ts-core-observability/otel";
+
+await runInSpan(context, "load order", async (inner) => {
+  log.info(inner, "loading"); // the record carries the new span's IDs
+});
+```
 
 `addBreadcrumb` records into the trail of the context's Unit of Work, which keeps the newest 100. In a
 browser page or web worker every context shares one trail; elsewhere `newUnitOfWork` and

@@ -1,11 +1,12 @@
 # @vipengele/ts-core-observability
 
-Structured logging and error reporting for the browser and Node, as two entry points:
+Structured logging and error reporting for the browser and Node, as three entry points:
 
 | Entry point | What it is |
 |-------------|------------|
 | `@vipengele/ts-core-observability/logger` | Category-scoped loggers with configurable levels, sinks and redaction |
 | `@vipengele/ts-core-observability/errors` | An error reporter: capture, normalization, breadcrumbs, redaction and pluggable transports |
+| `@vipengele/ts-core-observability/otel` | `runInSpan`, which runs a function in an OpenTelemetry span; needs the optional peer `@opentelemetry/api` |
 
 An application that only logs imports only `/logger` and bundles none of the reporter.
 
@@ -151,6 +152,12 @@ Beside `attributes`, and never redacted, a record carries the context fields, ty
 (`{ id, principal_kind, principal_id }`) where the context has them. All are read when the record is
 built, so nothing is lost across an `await`. A first argument that is not an `ExecutionContext`,
 which only untyped code can pass, drops the record.
+
+A record also has a top-level `downstream_request_id`, the ID a called server gave the HTTP request
+the record describes. It comes from the attributes: a `downstream_request_id` among the merged
+attributes that is a valid ID (1 to 128 of `A-Z a-z 0-9 . _ -`) is moved out of them. Like the
+context fields it is never redacted, and no processor can change or remove it. Any other value stays
+an attribute, redacted like the rest.
 
 - **Cost** — the context is read on every record that passes the level check and has a sink. An
   attributes thunk, the clock and the emit settings likewise run once per record, after the level and
@@ -328,7 +335,7 @@ The three formatters:
   `message`, `attributes`, `error` (absent without one), `trace_id` and `span_id` (absent without a
   trace; see **Trace correlation**), the context fields (`execution_context`, `correlation_id`,
   `request_id`, `upstream_id`, `upstream_service`, `security_context`, each absent when the record
-  lacks it) and `resource`. `time` stays the record's
+  lacks it), `downstream_request_id` (absent without one) and `resource`. `time` stays the record's
   epoch milliseconds as a number, sub-millisecond fraction included.
 
   ```text
@@ -559,9 +566,9 @@ trace.getTracer("checkout").startActiveSpan("place order", (span) => {
 ```
 
 - **Source** — the span the context holds (`ctx.withSpan(span)`) is the only source (ADR-0045).
-  OpenTelemetry's registry is not read, so a span that is merely active is not seen. The package
-  never imports `@opentelemetry/api`; any object with `spanContext()` is a span, and the `^1.9`
-  optional peer documents the range tested against.
+  OpenTelemetry's registry is not read, so a span that is merely active is not seen. `./logger` and
+  `./errors` never import `@opentelemetry/api`; any object with `spanContext()` is a span. Only
+  [`./otel`](#otel) imports it, an optional peer at `^1.9`.
 - **Absent** — with no span, all-zero ids (the no-op tracer's) or a span that throws, the record has
   no `trace` field and is still written. Nothing reaches `onSinkError`.
 - **Not redacted** — `trace` holds identifiers of a fixed shape, not caller data, so the built-in
@@ -651,7 +658,7 @@ await otlp.close();
   refuse it, and a cross-origin beacon with an `application/json` body is blocked by the browser.
   A `keepalive` fetch carries headers and the same budget.
 - **Mapping** — a record becomes an OTLP log record by the mapping of ADR-0007: severity (the
-  `severityText` is the upper-case level name, such as `"ERROR"`), the attributes, the error chain, the context fields as attributes under their own names, and `trace` as the trace and span ids. Records group by Resource, then
+  `severityText` is the upper-case level name, such as `"ERROR"`), the attributes, the error chain, the context fields and `downstream_request_id` as attributes under their own names, and `trace` as the trace and span ids. Records group by Resource, then
   by category, which becomes the instrumentation scope.
 
 ### Batching
@@ -1330,7 +1337,8 @@ Logging.logger("app.checkout").error(ctx, "charge failed", new Error("card decli
   and `logger.message`, the record's serialized error chain (frames and `cause`/`errors` links
   included) and the mechanism `{ handled: true, source: "logger" }`. Its `time` comes from the
   reporter's clock, not the record's. The attributes, context fields and `trace` come from the record
-  alone, and the breadcrumb trail from the context the record was written under.
+  alone, and the breadcrumb trail from the context the record was written under. The event does not
+  carry the record's `downstream_request_id`.
 - **Pipeline** — every stage applies: sampling, `ignoreErrors`, processors, `beforeSend`, and, since
   the event is handled, deduplication and the rate limit. The record's attributes are already
   redacted by the logger; the reporter redacts them again, which changes nothing. The error was
@@ -1494,3 +1502,31 @@ the global since, in which case the wrapper stays beneath it and records nothing
 started under (`send` for `xhr`). The
 package's own `fetch` and `console` calls (transports, the OTLP and HTTP delivery, the console sink)
 are never recorded.
+
+## `./otel`
+
+`runInSpan(ctx, name, fn, options?)` runs `fn` in a new span named `name`, a child of the span `ctx`
+holds. With no span on `ctx` the new span starts a trace: a span that is only active belongs to other
+work. It returns what `fn` returns. `@opentelemetry/api` is an optional peer dependency (`^1.9`),
+needed only for this entry point; spans are recorded by the tracer provider the application registers.
+
+```ts
+import { runInSpan } from "@vipengele/ts-core-observability/otel";
+
+await runInSpan(ctx, "place order", async (inner) => {
+  log.info(inner, "order placed"); // the record carries the new span's IDs
+});
+```
+
+- `fn` receives `ctx` holding the new span, so pass that context on: what is logged or captured under
+  `ctx` itself carries the outer span. The new span is also OpenTelemetry's active one while `fn`
+  runs, given a registered context manager.
+- The span's attributes are `ctx`'s string, number and boolean properties, redacted with
+  `secretKeys`, then `options.attributes` as given (they are not redacted), then
+  `execution_context.id`, `execution_context.chain`, `execution_context.entry_point` and
+  `correlation_id`, a later one winning a shared key.
+- The span ends when `fn` returns or, when it returns a promise, when that settles.
+- What `fn` throws or rejects with is recorded on the span as an exception, redacted with
+  `secretKeys` as a record's error is, marks the span failed, and reaches the caller unchanged.
+
+To open a span for each outgoing HTTP call, see `clientSpanFilter` in `@vipengele/ts-core-http/otel`.
