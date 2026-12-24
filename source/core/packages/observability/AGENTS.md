@@ -1,6 +1,7 @@
 # @vipengele/ts-core-observability
 
-The logger (`./logger`) and the error reporter (`./errors`), two entry points of one package.
+The logger (`./logger`), the error reporter (`./errors`) and tracing (`./otel`), three entry points of
+one package.
 Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`,
 `pnpm format:check`).
 `logger/workerd.node.test.ts` bundles this package's `dist/` into `workerd`, so its test needs the
@@ -89,6 +90,20 @@ package built first (`turbo.json` here, and the `setup` step in `.lydite/compone
   scanned. The finished record is deeply frozen and shared by all sinks.
 - `configure` replaces the sinks rather than appending; a `createProvider` provider shares none
   with the default one. Level table and default provider live in `globalThis` slots (ADR-0005).
+
+- A valid `downstream_request_id` among the merged attributes moves to the record's own field before
+  redaction (`emit.ts`). Processors cannot change it, json-lines and the OTLP encoder write it, and the
+  logger sink leaves it out of the reported event.
+
+## Tracing (`src/otel`)
+
+- `runInSpan` (`run-in-span.ts`) parents on the span `ctx` holds, never the ambient one (ADR-0045), and
+  hands `fn` a context holding the new span. Its `redaction` option defaults to `secretKeys`; the
+  logger's and reporter's policies are not picked up.
+- A thrown error is serialized with no string limit, redacted, and its `message` and `stack` passed
+  through `redactUrlsInText`, which truncates after redacting.
+- `@opentelemetry/api` is imported at runtime only here; `isolation.node.test.ts` bundles the built
+  `dist/` to prove `./logger` and `./errors` load without it.
 
 ## Console sink and formatters (`src/logger`)
 
