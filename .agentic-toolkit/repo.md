@@ -176,7 +176,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
   `LocalDateTime`, `Instant`, `ZoneId` and `ZonedDateTime` (with their errors, guards,
   `ZoneResolutionError` and `DateSegment`, `DateSegmentType`, `DateTimeSegment`, `DateTimeSegmentType`, `TimeSegment`, `TimeSegmentType`, `DateTimeTryParseResult`,
   `Disambiguation`, `IsoDayOfWeek`, `ZonedDateTimeOptions`) from its `./types/date-time` sub-path, the types `Breadcrumb` and
-  `BreadcrumbInput` and every public name of its `./execution-context`
+  `BreadcrumbInput`, `Scope` from its `./scope` sub-path, and every public name of its `./execution-context`
   sub-path (all but the framework-internal `contextProperties` and `contextBreadcrumbs`), and `redact`,
   `secretKeys`, `composePolicies`, `redactUrl`, `redactQueryString`, `redactHeaders`, `maskKeepLast` and `pseudonymize`, the value
   detectors `valueDetectors`, `jwt`, `bearerToken`, `creditCard`, `email`, `awsAccessKey`,
@@ -211,8 +211,8 @@ Every package runs unchanged in the browser and in Node 24+. `vitest.shared.ts` 
 `*.test.ts` in both a `node` and a `chromium` Vitest project; a suite that only makes sense in one
 runtime is named `*.node.test.ts` or `*.browser.test.ts`. Coverage is the union of both runs.
 Runtime-specific code is chosen by feature detection or conditional `exports`, never by assuming
-`window` or `process` exists. workerd is exercised for `ts-core-auth` alone: a `*.node.test.ts` smoke
-test that runs the built package in the `workerd` binary is its only coverage there.
+`window` or `process` exists. workerd is exercised for `ts-core-auth` and `ts-core-observability`
+alone, each by a `*.node.test.ts` test that runs the built package in the `workerd` binary.
 `@vipengele/ts-core-common/runtime` (`detectRuntime`,
 `detectCapability`) is where that detection lives.
 

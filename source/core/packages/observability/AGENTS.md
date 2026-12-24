@@ -3,6 +3,8 @@
 The logger (`./logger`) and the error reporter (`./errors`), two entry points of one package.
 Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`,
 `pnpm format:check`).
+`logger/workerd.node.test.ts` bundles this package's `dist/` into `workerd`, so its test needs the
+package built first (`turbo.json` here, and the `setup` step in `.lydite/components.yml`).
 
 ## Logger emit path (`src/logger`)
 
