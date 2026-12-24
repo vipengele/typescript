@@ -1522,11 +1522,23 @@ await runInSpan(ctx, "place order", async (inner) => {
   `ctx` itself carries the outer span. The new span is also OpenTelemetry's active one while `fn`
   runs, given a registered context manager.
 - The span's attributes are `ctx`'s string, number and boolean properties, redacted with
-  `secretKeys`, then `options.attributes` as given (they are not redacted), then
+  `options.redaction`, then `options.attributes` as given (they are not redacted), then
   `execution_context.id`, `execution_context.chain`, `execution_context.entry_point` and
   `correlation_id`, a later one winning a shared key.
 - The span ends when `fn` returns or, when it returns a promise, when that settles.
 - What `fn` throws or rejects with is recorded on the span as an exception, redacted with
-  `secretKeys` as a record's error is, marks the span failed, and reaches the caller unchanged.
+  `options.redaction` as a record's error is, marks the span failed, and reaches the caller unchanged.
+- `options.redaction` is a `RedactionPolicy` that replaces the `secretKeys` preset, or `null` to
+  disable redaction; the other options are OpenTelemetry's `SpanOptions`. A policy given to the
+  logger or the reporter is not picked up by `runInSpan`: pass it here too, or what only it matches
+  is exported to the tracing backend in clear.
+
+```ts
+import { composePolicies, secretKeys } from "@vipengele/ts-core-redaction";
+
+const redaction = composePolicies(secretKeys, { keys: ["email", "sessionRef"] });
+
+runInSpan(ctx, "place order", placeOrder, { redaction });
+```
 
 To open a span for each outgoing HTTP call, see `clientSpanFilter` in `@vipengele/ts-core-http/otel`.

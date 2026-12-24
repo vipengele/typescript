@@ -1,6 +1,7 @@
 import { context, createContextKey, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 import { StackContextManager } from "@opentelemetry/sdk-trace-web";
 import { contextKey, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { composePolicies, secretKeys } from "@vipengele/ts-core-redaction";
 import { beforeEach, describe, expect, test } from "vitest";
 import { createTestSink, Logging } from "../logger";
 import { runInSpan } from "./index";
@@ -10,6 +11,7 @@ const exporter = registerTracing(new StackContextManager());
 
 const unit = () => ExecutionContext.root().newUnitOfWork("save document");
 const ended = () => exporter.getFinishedSpans();
+const redaction = composePolicies(secretKeys, { keys: ["email"] });
 
 beforeEach(() => {
   exporter.reset();
@@ -130,6 +132,50 @@ describe("runInSpan", () => {
     expect(caught).toBe(thrown);
     expect(ended()[0]?.status.message).toContain("[REDACTED]");
     expect(JSON.stringify(ended()[0]?.events)).not.toContain("hunter2");
+  });
+
+  test("redacts a context property with the given policy", () => {
+    const ctx = unit();
+    ctx.set(contextKey("email"), "a@example.com");
+
+    runInSpan(ctx, "save", () => null, { redaction });
+
+    expect(ended()[0]?.attributes.email).toBe("[REDACTED]");
+  });
+
+  test("redacts a thrown value's field with the given policy", () => {
+    expect(() =>
+      runInSpan(
+        unit(),
+        "save",
+        () => {
+          throw { email: "a@example.com" };
+        },
+        { redaction },
+      ),
+    ).toThrow();
+
+    expect(ended()[0]?.status.message).toContain("[REDACTED]");
+    expect(JSON.stringify(ended()[0]?.events)).not.toContain("a@example.com");
+  });
+
+  test("leaves properties and a thrown value as given when redaction is null", () => {
+    const ctx = unit();
+    ctx.set(contextKey("password"), "hunter2");
+
+    expect(() =>
+      runInSpan(
+        ctx,
+        "save",
+        () => {
+          throw { password: "swordfish" };
+        },
+        { redaction: null },
+      ),
+    ).toThrow();
+
+    expect(ended()[0]?.attributes.password).toBe("hunter2");
+    expect(ended()[0]?.status.message).toContain("swordfish");
   });
 
   test("ends the span when the promise fn returns resolves", async () => {

@@ -1,1 +1,1 @@
-export { runInSpan } from "./run-in-span";
+export { type RunInSpanOptions, runInSpan } from "./run-in-span";

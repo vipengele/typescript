@@ -1,15 +1,24 @@
 import { type Attributes as SpanAttributes, context, type Span, type SpanOptions, SpanStatusCode, trace } from "@opentelemetry/api";
 import { serializeError } from "@vipengele/ts-core-common";
 import { contextProperties, type ExecutionContext } from "@vipengele/ts-core-common/execution-context";
-import { secretKeys } from "@vipengele/ts-core-redaction";
-import { redactAttributes, redactError } from "../redaction";
+import { type RedactionPolicy, secretKeys } from "@vipengele/ts-core-redaction";
+import { type RedactionSetting, redactAttributes, redactError } from "../redaction";
 
 const TRACER_NAME = "@vipengele/ts-core-observability";
 
-/** The context's properties that are strings, numbers or booleans, redacted with `secretKeys`. */
-function propertyAttributes(ctx: ExecutionContext): SpanAttributes {
+export interface RunInSpanOptions extends SpanOptions {
+  /**
+   * The policy the context's properties and a thrown error are redacted with: `secretKeys` when
+   * absent, nothing when `null`. The logger's and reporter's policies are not picked up.
+   */
+  readonly redaction?: RedactionSetting;
+}
+
+/** The context's properties that are strings, numbers or booleans, redacted with `policy`. */
+function propertyAttributes(ctx: ExecutionContext, policy: RedactionSetting): SpanAttributes {
   const attributes: SpanAttributes = {};
-  for (const [name, value] of Object.entries(redactAttributes(contextProperties(ctx), secretKeys))) {
+  const properties = contextProperties(ctx);
+  for (const [name, value] of Object.entries(policy === null ? properties : redactAttributes(properties, policy))) {
     if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
       attributes[name] = value;
     }
@@ -18,8 +27,9 @@ function propertyAttributes(ctx: ExecutionContext): SpanAttributes {
 }
 
 /** Records `thrown` on `span` as an exception, redacted as a record's error is, and marks the span failed. */
-function recordFailure(span: Span, thrown: unknown): void {
-  const { type, message, stack, code } = redactError(serializeError(thrown), secretKeys);
+function recordFailure(span: Span, thrown: unknown, policy: RedactionPolicy | null): void {
+  const serialized = serializeError(thrown);
+  const { type, message, stack, code } = policy === null ? serialized : redactError(serialized, policy);
   span.recordException({
     name: type,
     message,
@@ -41,13 +51,19 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
  * span's IDs, and the span is OpenTelemetry's active one while `fn` runs.
  *
  * The span's attributes are `ctx`'s string, number and boolean properties redacted with
- * `secretKeys`, then `options.attributes`, then `execution_context.id`, `execution_context.chain`,
+ * `options.redaction`, then `options.attributes` as given, then `execution_context.id`, `execution_context.chain`,
  * `execution_context.entry_point` and `correlation_id`, a later one winning a shared key.
  *
  * The span ends when `fn` returns, or, when it returns a promise, when that settles. What `fn` throws
- * or rejects with is recorded on the span and reaches the caller unchanged.
+ * or rejects with is recorded on the span, redacted with `options.redaction`, and reaches the caller
+ * unchanged.
+ *
+ * `options.redaction` defaults to `secretKeys`, and `null` disables redaction. A policy given to the
+ * logger or the reporter is not picked up: pass it here too, or what only it matches is exported in
+ * clear.
  */
-export function runInSpan<T>(ctx: ExecutionContext, name: string, fn: (ctx: ExecutionContext) => T, options?: SpanOptions): T {
+export function runInSpan<T>(ctx: ExecutionContext, name: string, fn: (ctx: ExecutionContext) => T, options?: RunInSpanOptions): T {
+  const { redaction = secretKeys, ...spanOptions } = options ?? {};
   // `ctx.span` is read only through `spanContext()`, all a parent needs.
   const held = ctx.span as Span | undefined;
   const parent = held === undefined ? trace.deleteSpan(context.active()) : trace.setSpan(context.active(), held);
@@ -55,10 +71,10 @@ export function runInSpan<T>(ctx: ExecutionContext, name: string, fn: (ctx: Exec
   const span = trace.getTracer(TRACER_NAME).startSpan(
     name,
     {
-      ...options,
+      ...spanOptions,
       attributes: {
-        ...propertyAttributes(ctx),
-        ...options?.attributes,
+        ...propertyAttributes(ctx, redaction),
+        ...spanOptions.attributes,
         "execution_context.id": id,
         "execution_context.chain": chain.join(","),
         "execution_context.entry_point": entryPoint,
@@ -69,7 +85,7 @@ export function runInSpan<T>(ctx: ExecutionContext, name: string, fn: (ctx: Exec
   );
 
   const fail = (thrown: unknown): never => {
-    recordFailure(span, thrown);
+    recordFailure(span, thrown, redaction);
     span.end();
     throw thrown;
   };
