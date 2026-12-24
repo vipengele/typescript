@@ -56,8 +56,19 @@ describe("redactUrlsInText", () => {
       "https://a.test/?next=[REDACTED]&page=2",
     ],
     ["a password holding a = and an encoded separator", "https://u:p=x%3A%2F%2Fy@host/", "https://[REDACTED]:[REDACTED]@host/"],
+    ["a balanced ) ending a parameter", "https://a.test/?token=a(s3cr3t)", "https://a.test/?token=[REDACTED]"],
+    ["one ) more than the URL opens", "(see https://a.test/?token=a(s3cr3t))", "(see https://a.test/?token=[REDACTED])"],
+    ["a quoted URL holding a pair of quotes", "'https://a.test/?token='s3cr3t''", "'https://a.test/?token=[REDACTED]'"],
+    ["a one-letter scheme after a space", "to h://a.test/?token=s3cr3t", "to h://a.test/?token=[REDACTED]"],
   ])("redacts a text with %s", (_label, text, expected) => {
     expect(redactUrlsInText(text, secretKeys)).toBe(expected);
+  });
+
+  test.each([
+    ["before userinfo", "://u@a.test"],
+    ["between quotes", 'no "://" here'],
+  ])("keeps a separator with no scheme %s as written", (_label, text) => {
+    expect(redactUrlsInText(text, secretKeys)).toBe(text);
   });
 
   test("keeps an encoded nested URL with nothing to redact as written", () => {
