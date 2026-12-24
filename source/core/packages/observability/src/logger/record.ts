@@ -1,15 +1,19 @@
 import type { Attributes, Clock, Level, SerializedError } from "@vipengele/ts-core-common";
+import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { Resource } from "@vipengele/ts-core-common/scope";
+import type { ContextFields } from "../context-fields";
 import type { RedactionSetting } from "../redaction";
 import type { LogPolicy } from "./policy";
 import type { LogTrace } from "../trace";
 
 /**
  * One emitted log entry, the shape every {@link Sink} receives (ADR-0007). Its attributes merge
- * from least to most specific (ADR-0006): the current Scope's attributes, then the bindings of the
- * Logger that emitted it, then the attributes of the call, so a key the call passes always wins.
+ * from least to most specific: the properties of the Execution Context the call was given, then the
+ * bindings of the Logger that emitted it, then the attributes of the call, so a key the call passes
+ * always wins. Its {@link ContextFields} and `trace` name that context and its span; a processor can
+ * neither remove nor change them.
  */
-export interface LogRecord {
+export interface LogRecord extends ContextFields {
   /** Epoch milliseconds with a sub-millisecond fraction, read from the {@link Clock} in force. */
   readonly time: number;
   readonly level: Level;
@@ -17,32 +21,36 @@ export interface LogRecord {
   readonly category: string;
   readonly message: string;
   /**
-   * The call's attributes over the Logger's bindings over the current Scope's attributes,
+   * The call's attributes over the Logger's bindings over the Execution Context's properties,
    * redacted when a {@link RedactionSetting} policy is in force.
    */
   readonly attributes: Attributes;
   /** The thrown value passed to the call, with its whole `cause`/`errors` chain, when there is one. */
   readonly error?: SerializedError;
   /**
-   * The OpenTelemetry span active when the record was built, when one is (ADR-0021). It is absent
-   * when OpenTelemetry is not registered or no valid span is active, and it is never redacted.
+   * The span the Execution Context holds, when it holds a valid one (ADR-0045). A span that is
+   * only active in OpenTelemetry is not read. It is never redacted.
    */
   readonly trace?: LogTrace;
 }
+
+/** The breadcrumb trail of the Unit of Work a record was written in, for a {@link Sink} to record into. */
+export type BreadcrumbTrail = Pick<ExecutionContext, "addBreadcrumb">;
 
 /**
  * A destination for {@link LogRecord}s. It is an object so that it can grow lifecycle methods
  * without changing what a sink is.
  *
- * `write` receives the record and the {@link Resource} in force when it was emitted; that
- * `(record, resource)` arity is part of the `vipengele.logger.provider.v1` protocol (ADR-0005).
+ * `write` receives the record, the {@link Resource} in force when it was emitted and the trail of
+ * the Execution Context it was emitted under; that `(record, resource, trail)` arity is part of the
+ * `vipengele.logger.provider.v2` protocol (ADR-0005).
  * Whatever `write` returns is ignored: a returned promise is not awaited, and a rejection is not
  * observed. A synchronous throw is caught per sink and reported through
  * {@link EmitSettings.onSinkError}; it never reaches the caller of the Logger and never stops
  * another sink from receiving the record.
  */
 export interface Sink {
-  write(record: LogRecord, resource: Resource): void;
+  write(record: LogRecord, resource: Resource, trail: BreadcrumbTrail): void;
 }
 
 /**

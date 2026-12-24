@@ -1,5 +1,5 @@
 import { type Clock, type Level, systemClock } from "@vipengele/ts-core-common";
-import { Scope } from "@vipengele/ts-core-common/scope";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { breadcrumbsSuppressed } from "../../../breadcrumb-suppression";
 import { install, patchProperties } from "./registry";
 
@@ -133,7 +133,7 @@ function record(options: () => ConsoleInstrumentationOptions | undefined, method
       return;
     }
     const clock = typeof active.clock === "function" ? active.clock : systemClock;
-    Scope.addBreadcrumb({ category: "console", level: LEVELS[method], message: messageOf(args), time: clock() });
+    ExecutionContext.root().addBreadcrumb({ category: "console", level: LEVELS[method], message: messageOf(args), time: clock() });
   } catch {
     // The call goes ahead without a breadcrumb.
   }
@@ -144,7 +144,7 @@ function record(options: () => ConsoleInstrumentationOptions | undefined, method
  * it. While the patch is current, each of {@link CONSOLE_METHODS} on `target` records a breadcrumb
  * in category `"console"` before calling the original with the same `this` and arguments, and
  * returns or throws what the original does. The message is stored as rendered, not redacted: like a
- * crumb given to `Scope.addBreadcrumb`, it is redacted when an event attaches the trail, by the
+ * crumb given to `addBreadcrumb`, it is redacted when an event attaches the trail, by the
  * Reporter's redaction stage. A method that is missing or cannot be assigned is left
  * as it is while the others are patched; a `target` that is not an object installs nothing.
  */

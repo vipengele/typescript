@@ -1,6 +1,7 @@
 // biome-ignore-all lint/security/noSecrets: every fixture is a URL or a CSS selector, flagged only for its entropy
-import { breadcrumbs, Scope } from "@vipengele/ts-core-common/scope";
-import { createManualTime } from "@vipengele/ts-core-common/testing";
+import { contextBreadcrumbs, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import type { Runtime } from "@vipengele/ts-core-common/runtime";
+import { createManualTime, resetRootContext } from "@vipengele/ts-core-common/testing";
 import { type RedactionPolicy, secretKeys } from "@vipengele/ts-core-redaction";
 import { afterEach, describe, expect, test } from "vitest";
 import type { IntegrationHost } from "../../integration";
@@ -96,8 +97,8 @@ function fakeTargets() {
 const UNTOUCHED = { log: true, fetch: true, open: true, send: true, pushState: true, replaceState: true, popstate: 0, click: 0 };
 const INSTRUMENTED = { log: false, fetch: false, open: false, send: false, pushState: false, replaceState: false, popstate: 1, click: 1 };
 
-function setUp(options: AutoBreadcrumbsOptions | undefined, targets: AutoBreadcrumbsTargets): () => void {
-  const teardown = createAutoBreadcrumbs(options, () => targets).setup(host) as () => void;
+function setUp(options: AutoBreadcrumbsOptions | undefined, targets: AutoBreadcrumbsTargets, runtime: Runtime = "browser"): () => void {
+  const teardown = createAutoBreadcrumbs(options, () => targets, runtime).setup(host) as () => void;
   teardowns.push(teardown);
   return teardown;
 }
@@ -106,12 +107,11 @@ function element(tagName: string, attributes: Record<string, string> = {}) {
   return { tagName, parentElement: null, getAttribute: (name: string) => attributes[name] ?? null };
 }
 
-/** Runs `fn` in a fresh Unit of Work, synchronously, and returns the trail it left. */
+/** Runs `fn` under a fresh Root Context and returns the trail it left there. */
 function trailOf(fn: () => void) {
-  return Scope.isolated("test", {}, () => {
-    fn();
-    return breadcrumbs(Scope.current());
-  });
+  resetRootContext();
+  fn();
+  return contextBreadcrumbs(ExecutionContext.root());
 }
 
 function configError(fn: () => unknown): unknown {
@@ -126,10 +126,10 @@ function configError(fn: () => unknown): unknown {
 describe("autoBreadcrumbs", () => {
   test("is an integration named autoBreadcrumbs", () => {
     expect(autoBreadcrumbs().name).toBe("autoBreadcrumbs");
-    expect(createAutoBreadcrumbs(undefined, () => fakeTargets().targets).name).toBe("autoBreadcrumbs");
+    expect(createAutoBreadcrumbs(undefined, () => fakeTargets().targets, "browser").name).toBe("autoBreadcrumbs");
   });
 
-  test("installs every type by default and records through each with the clock", () => {
+  test("installs every type by default in a browser and records through each with the clock", () => {
     const time = createManualTime(9_000);
     const fake = fakeTargets();
     setUp({ clock: time.clock }, fake.targets);
@@ -153,6 +153,32 @@ describe("autoBreadcrumbs", () => {
       },
       { time: 9_000, category: "ui.click", level: "info", message: "button#save" },
     ]);
+  });
+
+  test("installs every type by default in a worker", () => {
+    const fake = fakeTargets();
+    setUp(undefined, fake.targets, "worker");
+
+    expect(fake.state()).toEqual(INSTRUMENTED);
+  });
+
+  describe.each<Runtime>(["node", "deno", "bun", "edge", "unknown"])("in the %s runtime", (runtime) => {
+    test("installs only navigation and clicks by default", () => {
+      const fake = fakeTargets();
+      setUp({ console: undefined }, fake.targets, runtime);
+
+      expect(TYPES.filter((type) => activeOptions(type) !== undefined)).toEqual(["navigation", "clicks"]);
+    });
+
+    test.each<[string, AutoBreadcrumbsOptions]>([
+      ["true", { console: true, fetch: true, xhr: true }],
+      ["an options object", { console: {}, fetch: {}, xhr: {} }],
+    ])("%s turns console, fetch and xhr on", (_label, options) => {
+      const fake = fakeTargets();
+      setUp(options, fake.targets, runtime);
+
+      expect(fake.state()).toEqual(INSTRUMENTED);
+    });
   });
 
   test("redacts URLs with secretKeys by default", () => {
@@ -227,7 +253,7 @@ describe("autoBreadcrumbs", () => {
   test("renders clicks with the configured selector attributes, copied when the integration is created", () => {
     const fake = fakeTargets();
     const selectorAttributes = ["title"];
-    const integration = createAutoBreadcrumbs({ clicks: { selectorAttributes } }, () => fake.targets);
+    const integration = createAutoBreadcrumbs({ clicks: { selectorAttributes } }, () => fake.targets, "browser");
     selectorAttributes.push("role");
     teardowns.push(integration.setup(host) as () => void);
 
@@ -265,7 +291,7 @@ describe("autoBreadcrumbs", () => {
     const first = fakeTargets();
     const second = fakeTargets();
     let current = first.targets;
-    const integration = createAutoBreadcrumbs(undefined, () => current);
+    const integration = createAutoBreadcrumbs(undefined, () => current, "browser");
 
     const teardownFirst = integration.setup(host) as () => void;
     teardownFirst();
@@ -281,7 +307,7 @@ describe("autoBreadcrumbs", () => {
     ["second", [1, 0]],
   ] as const)("two reporters keep one wrapper while either lives, closing the %s first", async (_label, order) => {
     const fake = fakeTargets();
-    const reporters = [0, 1].map(() => createReporter((b) => b.add(createAutoBreadcrumbs(undefined, () => fake.targets))));
+    const reporters = [0, 1].map(() => createReporter((b) => b.add(createAutoBreadcrumbs(undefined, () => fake.targets, "browser"))));
     const wrapped = fake.consoleTarget.log;
 
     expect(fake.state()).toEqual(INSTRUMENTED);

@@ -1,12 +1,23 @@
 import { type SerializedError, type SerializeErrorOptions, serializeError } from "@vipengele/ts-core-common";
-import { type Breadcrumb, breadcrumbs, type Resource, Scope } from "@vipengele/ts-core-common/scope";
+import {
+  type Breadcrumb,
+  contextBreadcrumbs,
+  ExecutionContext,
+  requestIdKey,
+  userPrincipal,
+} from "@vipengele/ts-core-common/execution-context";
+import { type Resource, Scope } from "@vipengele/ts-core-common/scope";
 import { secretKeys } from "@vipengele/ts-core-redaction";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readContextFields } from "../context-fields";
+import { aContext, clearResource, SPAN, SPAN_ID, setAll, TRACE, TRACE_ID } from "./context.test-support";
 import type { ErrorEvent } from "./event";
 import type { IntegrationHost } from "./integration";
 import { type CaptureInput, createCapture, type Pipeline } from "./pipeline";
 import { createReporter } from "./reporter";
 import { createTestTransport } from "./transports/test-transport";
+
+const CTX = ExecutionContext.root();
 
 // biome-ignore lint/security/noSecrets: a fixed marker string, flagged only for its entropy
 const CUT = "…[truncated]";
@@ -27,21 +38,6 @@ const RESOURCE_KEYS = [
 
 const EVENT_ID = /^[0-9a-f]{32}$/;
 
-// The realm's root is the default scope's parent. Its attribute bag is put back after every test,
-// so a Resource a test sets never reaches the next one.
-const ATTRIBUTES = Symbol.for("vipengele:scope:attributes");
-const realmRoot = (Scope.current() as unknown as Record<symbol, unknown>)[Symbol.for("vipengele:scope:parent")] as Record<symbol, unknown>;
-const originalAttributes = realmRoot[ATTRIBUTES];
-
-/** Gives the realm's root a Resource with every key unset. */
-function clearResource(): void {
-  const bag = Object.create(null) as Record<string, unknown>;
-  for (const key of RESOURCE_KEYS) {
-    bag[key] = undefined;
-  }
-  realmRoot[ATTRIBUTES] = Object.freeze(bag);
-}
-
 function onlyEvent(events: readonly ErrorEvent[]): ErrorEvent {
   expect(events).toHaveLength(1);
   return events[0] as ErrorEvent;
@@ -52,57 +48,39 @@ function aReporter() {
   return { transport, reporter: createReporter((b) => b.transport(transport)) };
 }
 
-const REGISTRY_SLOT = Symbol.for("opentelemetry.js.api.1");
-const SPAN_KEY = Symbol.for("OpenTelemetry Context Key SPAN");
-// biome-ignore lint/security/noSecrets: the W3C Trace Context example trace id, flagged only for its entropy
-const TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
-const SPAN_ID = "00f067aa0ba902b7";
-const otelRegistry = globalThis as unknown as Record<symbol, unknown>;
-
-/** Registers a fake OpenTelemetry API whose active context holds a span with these ids. */
-function activateSpan(): void {
-  const span = { spanContext: () => ({ traceId: TRACE_ID, spanId: SPAN_ID, traceFlags: 1 }) };
-  otelRegistry[REGISTRY_SLOT] = {
-    context: { active: () => ({ getValue: (key: symbol) => (key === SPAN_KEY ? span : undefined) }) },
-  };
-}
-
 afterEach(() => {
-  delete otelRegistry[REGISTRY_SLOT];
-  realmRoot[ATTRIBUTES] = originalAttributes;
+  clearResource();
   vi.restoreAllMocks();
 });
 
-describe("scope attributes in an event", () => {
-  it("lays the scope's attributes beneath the call's, the call's value winning a shared key", () => {
+describe("context properties in an event", () => {
+  it("lays the context's properties beneath the call's attributes, the call's value winning a shared key", () => {
     const { transport, reporter } = aReporter();
 
-    Scope.isolated("request", { shared: "scope", scopeOnly: 1 }, () => {
-      reporter.captureException(new Error("hello"), { attributes: { shared: "call", callOnly: 2 } });
-    });
+    const context = aContext({ shared: "context", contextOnly: 1 });
+    reporter.captureException(context, new Error("hello"), { attributes: { shared: "call", callOnly: 2 } });
 
-    expect(onlyEvent(transport.events).attributes).toEqual({ shared: "call", scopeOnly: 1, callOnly: 2 });
+    expect(onlyEvent(transport.events).attributes).toEqual({ shared: "call", contextOnly: 1, callOnly: 2 });
   });
 
-  it("takes the scope's attributes from every enclosing scope up to the root, the innermost winning", () => {
+  it("takes the properties of every ancestor up to the root, the nearest winning", () => {
     const { transport, reporter } = aReporter();
+    const context = aContext({ outer: "outer", both: "outer" });
+    setAll(ExecutionContext.root(), { process: "p", both: "root" });
+    const step = context.child("step");
+    setAll(step, { inner: "inner", both: "inner" });
 
-    Scope.isolated("request", { outer: "outer", both: "outer" }, () => {
-      Scope.inherit("step", { inner: "inner", both: "inner" }, () => {
-        reporter.captureMessage("hello");
-      });
-    });
+    reporter.captureMessage(step, "hello");
 
-    expect(onlyEvent(transport.events).attributes).toEqual({ outer: "outer", inner: "inner", both: "inner" });
+    expect(onlyEvent(transport.events).attributes).toEqual({ process: "p", outer: "outer", inner: "inner", both: "inner" });
   });
 
-  it("keeps the call's own attributes intact when the scope holds more attributes than the breadth bound", () => {
+  it("keeps the call's own attributes intact when the context holds more properties than the breadth bound", () => {
     const { transport, reporter } = aReporter();
     const many = Object.fromEntries(Array.from({ length: 150 }, (_, index) => [`key${index}`, index]));
 
-    Scope.isolated("request", many, () => {
-      reporter.captureException(new Error("hello"), { attributes: { callOnly: "kept", key0: "call" } });
-    });
+    const context = aContext(many);
+    reporter.captureException(context, new Error("hello"), { attributes: { callOnly: "kept", key0: "call" } });
 
     const attributes = onlyEvent(transport.events).attributes;
     expect(attributes.callOnly).toBe("kept");
@@ -110,13 +88,12 @@ describe("scope attributes in an event", () => {
     expect(Object.keys(attributes).length).toBeGreaterThan(100);
   });
 
-  it("keeps the scope's truncation marker under a free key when the call's attributes are truncated too", () => {
+  it("keeps the context's truncation marker under a free key when the call's attributes are truncated too", () => {
     const { transport, reporter } = aReporter();
     const many = (prefix: string) => Object.fromEntries(Array.from({ length: 150 }, (_, index) => [`${prefix}${index}`, index]));
 
-    Scope.isolated("request", many("scope"), () => {
-      reporter.captureException(new Error("hello"), { attributes: { "…#1": "taken", ...many("call") } });
-    });
+    const context = aContext(many("property"));
+    reporter.captureException(context, new Error("hello"), { attributes: { "…#1": "taken", ...many("call") } });
 
     const attributes = onlyEvent(transport.events).attributes;
     expect(attributes["…"]).toMatch(/^\[Truncated: \d+ more\]$/);
@@ -124,95 +101,71 @@ describe("scope attributes in an event", () => {
     expect(attributes["…#2"]).toBe("[Truncated: 50 more]");
   });
 
-  it("leaves the scope's truncation marker under its own key when the call's attributes are not truncated", () => {
+  it("leaves the context's truncation marker under its own key when the call's attributes are not truncated", () => {
     const { transport, reporter } = aReporter();
-    const many = Object.fromEntries(Array.from({ length: 150 }, (_, index) => [`scope${index}`, index]));
+    const many = Object.fromEntries(Array.from({ length: 150 }, (_, index) => [`property${index}`, index]));
 
-    Scope.isolated("request", many, () => {
-      reporter.captureException(new Error("hello"), { attributes: { callOnly: 1 } });
-    });
+    const context = aContext(many);
+    reporter.captureException(context, new Error("hello"), { attributes: { callOnly: 1 } });
 
     expect(onlyEvent(transport.events).attributes["…"]).toBe("[Truncated: 50 more]");
   });
 
-  it("separates the attributes of two isolated scopes entered one after the other", () => {
+  it("separates the properties of two contexts whose captures interleave", () => {
     const { transport, reporter } = aReporter();
+    const first = aContext({ request: "a" });
+    const second = ExecutionContext.root().newUnitOfWork("request");
+    setAll(second, { other: "b" });
 
-    Scope.isolated("first", { request: "a" }, () => {
-      reporter.captureMessage("first");
-    });
-    Scope.isolated("second", { other: "b" }, () => {
-      reporter.captureMessage("second");
-    });
+    reporter.captureMessage(first, "one");
+    reporter.captureMessage(second, "two");
+    reporter.captureMessage(first, "three");
 
-    expect(transport.events.map((event) => event.attributes)).toEqual([{ request: "a" }, { other: "b" }]);
+    expect(transport.events.map((event) => event.attributes)).toEqual([{ request: "a" }, { other: "b" }, { request: "a" }]);
   });
 
-  it("separates the attributes of an isolated scope nested inside another", () => {
-    const { transport, reporter } = aReporter();
-
-    Scope.isolated("outer", { outer: true }, () => {
-      Scope.isolated("inner", { inner: true }, () => {
-        reporter.captureMessage("hello");
-      });
-    });
-
-    expect(onlyEvent(transport.events).attributes).toEqual({ inner: true });
-  });
-
-  it("never carries the Resource's keys, even though the root holds them", () => {
-    const { transport, reporter } = aReporter();
-
-    Scope.isolated("request", { request: "a" }, () => {
-      reporter.captureException(new Error("boom"), { attributes: { call: 1 } });
-    });
-
-    const attributes = onlyEvent(transport.events).attributes;
-    for (const key of RESOURCE_KEYS) {
-      expect(attributes).not.toHaveProperty(key);
-    }
-    expect(attributes).toEqual({ request: "a", call: 1 });
-  });
-
-  it("merges a null-prototype call attributes record with a null-prototype scope snapshot", () => {
+  it("merges a null-prototype call attributes record with the context's properties", () => {
     const { transport, reporter } = aReporter();
     const call = Object.create(null) as Record<string, unknown>;
     call.shared = "call";
     call.callOnly = true;
 
-    Scope.isolated("request", { shared: "scope", scopeOnly: true }, () => {
-      reporter.captureException(new Error("hello"), { attributes: call });
-    });
+    const context = aContext({ shared: "context", contextOnly: true });
+    reporter.captureException(context, new Error("hello"), { attributes: call });
 
-    expect(onlyEvent(transport.events).attributes).toEqual({ shared: "call", scopeOnly: true, callOnly: true });
+    expect(onlyEvent(transport.events).attributes).toEqual({ shared: "call", contextOnly: true, callOnly: true });
   });
 
   it("keeps a __proto__ attribute a plain key instead of replacing the prototype of the merged record", () => {
     const { transport, reporter } = aReporter();
     const call = JSON.parse('{"__proto__": {"polluted": true}, "plain": 1}') as Record<string, unknown>;
 
-    Scope.isolated("request", { scopeOnly: 1 }, () => {
-      reporter.captureException(new Error("hello"), { attributes: call });
-    });
+    const context = aContext({ contextOnly: 1 });
+    reporter.captureException(context, new Error("hello"), { attributes: call });
 
     const attributes = onlyEvent(transport.events).attributes;
     expect(Object.getPrototypeOf(attributes)).toBe(Object.prototype);
     expect(attributes).not.toHaveProperty("polluted");
-    expect(Object.keys(attributes)).toEqual(expect.arrayContaining(["scopeOnly", "plain"]));
+    expect(Object.keys(attributes)).toEqual(expect.arrayContaining(["contextOnly", "plain"]));
   });
 
-  it("still delivers the event with only the call's attributes when reading the scope throws", () => {
+  it("keeps the framework's own properties out of the attributes", () => {
     const { transport, reporter } = aReporter();
-    vi.spyOn(Scope, "current").mockImplementation(() => {
-      throw new Error("scope unreadable");
-    });
+    aContext();
+    const context = ExecutionContext.root().continueFrom({ upstreamId: "up-1", upstreamService: "cart" }, "request");
+    context.set(requestIdKey, "req-1");
 
-    const id = reporter.captureException(new Error("hello"), { attributes: { callOnly: 1 } });
+    reporter.captureMessage(context, "hello");
 
-    const event = onlyEvent(transport.events);
-    expect(event.id).toBe(id);
-    expect(event.attributes).toEqual({ callOnly: 1 });
-    expect("breadcrumbs" in event).toBe(false);
+    expect(onlyEvent(transport.events).attributes).toEqual({});
+  });
+
+  it("drops a capture whose context is not one, and still returns an id", () => {
+    const { transport, reporter } = aReporter();
+
+    expect(reporter.captureException(undefined as unknown as ExecutionContext, new Error("boom"))).toMatch(EVENT_ID);
+
+    expect(transport.events).toEqual([]);
   });
 });
 
@@ -229,7 +182,7 @@ describe("the Resource an event is sent with", () => {
       }),
     );
 
-    const id = reporter.captureMessage("hello");
+    const id = reporter.captureMessage(CTX, "hello");
 
     expect(sent).toHaveLength(1);
     expect(sent[0]?.[0].id).toBe(id);
@@ -238,25 +191,15 @@ describe("the Resource an event is sent with", () => {
   });
 
   it("carries a Resource set through Scope.setResource on the next event after the Reporter exists", () => {
-    // The realm's root is the default scope's parent; its attribute bag is put back afterwards so
-    // the Resource set here never reaches another test.
-    const defaultScope = Scope.current() as unknown as Record<symbol, unknown>;
-    const root = defaultScope[Symbol.for("vipengele:scope:parent")] as Record<symbol, unknown>;
-    const attributes = Symbol.for("vipengele:scope:attributes");
-    const original = root[attributes];
     const { transport, reporter } = aReporter();
 
-    try {
-      reporter.captureMessage("before");
-      Scope.setResource({ "service.name": "checkout", "service.version": "1.2.3" });
-      reporter.captureMessage("after");
-      expect(transport.resources[1]).toEqual(Scope.resource());
-    } finally {
-      root[attributes] = original;
-    }
+    reporter.captureMessage(CTX, "before");
+    Scope.setResource({ "service.name": "checkout", "service.version": "1.2.3" });
+    reporter.captureMessage(CTX, "after");
 
     expect(transport.resources).toHaveLength(2);
-    expect(transport.resources[0]?.["service.name"]).not.toBe("checkout");
+    expect(transport.resources[1]).toEqual(Scope.resource());
+    expect(transport.resources[0]?.["service.name"]).toBeUndefined();
     expect(transport.resources[1]?.["service.name"]).toBe("checkout");
     expect(transport.resources[1]?.["service.version"]).toBe("1.2.3");
   });
@@ -267,7 +210,7 @@ describe("the Resource an event is sent with", () => {
       throw new Error("resource unreadable");
     });
 
-    const id = reporter.captureException(new Error("hello"), { attributes: { callOnly: 1 } });
+    const id = reporter.captureException(CTX, new Error("hello"), { attributes: { callOnly: 1 } });
 
     expect(onlyEvent(transport.events).id).toBe(id);
     expect(transport.resources).toHaveLength(1);
@@ -305,7 +248,7 @@ describe("the enabled environments gate", () => {
     Scope.setResource({ "deployment.environment.name": "production" });
     const { transport, reporter } = aGatedReporter(["staging", "production"]);
 
-    const id = reporter.captureException(new Error("boom"));
+    const id = reporter.captureException(CTX, new Error("boom"));
 
     expect(onlyEvent(transport.events).id).toBe(id);
     expect(transport.resources[0]?.["deployment.environment.name"]).toBe("production");
@@ -317,8 +260,8 @@ describe("the enabled environments gate", () => {
     const { transport, reporter } = aGatedReporter(["production"], clock);
     const { error, read } = aWatchedError();
 
-    const exceptionId = reporter.captureException(error, { attributes: { call: 1 } });
-    const messageId = reporter.captureMessage("hello");
+    const exceptionId = reporter.captureException(CTX, error, { attributes: { call: 1 } });
+    const messageId = reporter.captureMessage(CTX, "hello");
 
     expect(exceptionId).toMatch(EVENT_ID);
     expect(messageId).toMatch(EVENT_ID);
@@ -333,7 +276,7 @@ describe("the enabled environments gate", () => {
     clearResource();
     const { transport, reporter } = aGatedReporter(["production"]);
 
-    reporter.captureMessage("hello");
+    reporter.captureMessage(CTX, "hello");
 
     expect(onlyEvent(transport.events).message).toBe("hello");
     expect(transport.resources[0]?.["deployment.environment.name"]).toBeUndefined();
@@ -344,8 +287,8 @@ describe("the enabled environments gate", () => {
     const dropped = aGatedReporter(["production"]);
     const kept = aGatedReporter(["", "production"]);
 
-    dropped.reporter.captureMessage("hello");
-    kept.reporter.captureMessage("hello");
+    dropped.reporter.captureMessage(CTX, "hello");
+    kept.reporter.captureMessage(CTX, "hello");
 
     expect(dropped.transport.events).toEqual([]);
     expect(onlyEvent(kept.transport.events).message).toBe("hello");
@@ -356,7 +299,7 @@ describe("the enabled environments gate", () => {
     Scope.setResource({ "deployment.environment.name": "anywhere" });
     const { transport, reporter } = aReporter();
 
-    reporter.captureMessage("hello");
+    reporter.captureMessage(CTX, "hello");
 
     expect(onlyEvent(transport.events).message).toBe("hello");
   });
@@ -368,7 +311,7 @@ describe("the enabled environments gate", () => {
       throw new Error("resource unreadable");
     });
 
-    const id = reporter.captureMessage("hello");
+    const id = reporter.captureMessage(CTX, "hello");
 
     expect(onlyEvent(transport.events).id).toBe(id);
     expect(transport.resources[0]?.["deployment.environment.name"]).toBeUndefined();
@@ -378,11 +321,11 @@ describe("the enabled environments gate", () => {
     Scope.setResource({ "deployment.environment.name": "development" });
     const { transport, reporter } = aGatedReporter(["production"]);
 
-    reporter.captureMessage("first");
+    reporter.captureMessage(CTX, "first");
     Scope.setResource({ "deployment.environment.name": "production" });
-    reporter.captureMessage("second");
+    reporter.captureMessage(CTX, "second");
     Scope.setResource({ "deployment.environment.name": "development" });
-    reporter.captureMessage("third");
+    reporter.captureMessage(CTX, "third");
 
     expect(onlyEvent(transport.events).message).toBe("second");
   });
@@ -397,7 +340,7 @@ describe("the enabled environments gate", () => {
     const { transport, reporter } = aGatedReporter(["staging"], clock);
     const resource = vi.spyOn(Scope, "resource");
 
-    reporter.captureMessage("first");
+    reporter.captureMessage(CTX, "first");
 
     expect(resource).toHaveBeenCalledOnce();
     expect(clock).toHaveBeenCalledOnce();
@@ -405,7 +348,7 @@ describe("the enabled environments gate", () => {
     expect(transport.resources[0]?.["deployment.environment.name"]).toBe("staging");
     expect(transport.resources[0]).toBe(resource.mock.results[0]?.value);
 
-    reporter.captureMessage("second");
+    reporter.captureMessage(CTX, "second");
 
     expect(resource).toHaveBeenCalledTimes(2);
     expect(clock).toHaveBeenCalledOnce();
@@ -429,7 +372,7 @@ describe("the limits an event is cut to", () => {
   it("cuts a message longer than maxStringLength and appends the truncation suffix", () => {
     const { transport, reporter } = aLimitedReporter({ maxStringLength: 5 });
 
-    reporter.captureMessage("abcdefgh");
+    reporter.captureMessage(CTX, "abcdefgh");
 
     expect(onlyEvent(transport.events).message).toBe(`abcde${CUT}`);
   });
@@ -437,7 +380,7 @@ describe("the limits an event is cut to", () => {
   it("keeps a message exactly maxStringLength long as it is", () => {
     const { transport, reporter } = aLimitedReporter({ maxStringLength: 5 });
 
-    reporter.captureMessage("abcde");
+    reporter.captureMessage(CTX, "abcde");
 
     expect(onlyEvent(transport.events).message).toBe("abcde");
   });
@@ -445,8 +388,8 @@ describe("the limits an event is cut to", () => {
   it("keeps a message of 8192 code units and cuts one of 8193 when no maxStringLength is set", () => {
     const { transport, reporter } = aReporter();
 
-    reporter.captureMessage("a".repeat(8192));
-    reporter.captureMessage("a".repeat(8193));
+    reporter.captureMessage(CTX, "a".repeat(8192));
+    reporter.captureMessage(CTX, "a".repeat(8193));
 
     expect(transport.events[0]?.message).toBe("a".repeat(8192));
     expect(transport.events[1]?.message).toBe(`${"a".repeat(8192)}${CUT}`);
@@ -455,7 +398,7 @@ describe("the limits an event is cut to", () => {
   it("keeps the first maxBreadth frames, the throw site first, with no marker for the rest", () => {
     const { transport, reporter } = aLimitedReporter({ maxBreadth: 2 });
 
-    reporter.captureException(anErrorWithFrames(5));
+    reporter.captureException(CTX, anErrorWithFrames(5));
 
     expect(onlyEvent(transport.events).exception?.frames.map((frame) => frame.function)).toEqual(["fn0", "fn1"]);
   });
@@ -463,7 +406,7 @@ describe("the limits an event is cut to", () => {
   it("keeps every frame when there are no more than maxBreadth", () => {
     const { transport, reporter } = aLimitedReporter({ maxBreadth: 3 });
 
-    reporter.captureException(anErrorWithFrames(3));
+    reporter.captureException(CTX, anErrorWithFrames(3));
 
     expect(onlyEvent(transport.events).exception?.frames.map((frame) => frame.function)).toEqual(["fn0", "fn1", "fn2"]);
   });
@@ -473,7 +416,7 @@ describe("the limits an event is cut to", () => {
     const outer = anErrorWithFrames(4, "outer");
     outer.cause = anErrorWithFrames(4, "inner");
 
-    reporter.captureException(outer);
+    reporter.captureException(CTX, outer);
 
     const exception = onlyEvent(transport.events).exception;
     expect(exception?.frames).toHaveLength(1);
@@ -483,7 +426,7 @@ describe("the limits an event is cut to", () => {
   it("keeps 100 frames and drops the rest when no maxBreadth is set", () => {
     const { transport, reporter } = aReporter();
 
-    reporter.captureException(anErrorWithFrames(150));
+    reporter.captureException(CTX, anErrorWithFrames(150));
 
     const frames = onlyEvent(transport.events).exception?.frames ?? [];
     expect(frames).toHaveLength(100);
@@ -493,7 +436,7 @@ describe("the limits an event is cut to", () => {
   it("caps frames at the same default breadth that attributes are cut to", () => {
     const { transport, reporter } = aReporter();
 
-    reporter.captureException(anErrorWithFrames(150), { attributes: { entries: Array.from({ length: 150 }, (_, index) => index) } });
+    reporter.captureException(CTX, anErrorWithFrames(150), { attributes: { entries: Array.from({ length: 150 }, (_, index) => index) } });
 
     const event = onlyEvent(transport.events);
     const kept = (event.attributes.entries as unknown[]).length - 1;
@@ -501,13 +444,12 @@ describe("the limits an event is cut to", () => {
     expect(event.exception?.frames).toHaveLength(kept);
   });
 
-  it("bounds the call's and the scope's attributes by the configured limits", () => {
+  it("bounds the call's attributes and the context's properties by the configured limits", () => {
     const { transport, reporter } = aLimitedReporter({ maxStringLength: 3 });
 
-    Scope.isolated("request", { scoped: "abcdef" }, () => {
-      reporter.captureMessage("m");
-    });
-    reporter.captureException(new Error("e"), { attributes: { called: "abcdef" } });
+    const context = aContext({ scoped: "abcdef" });
+    reporter.captureMessage(context, "m");
+    reporter.captureException(CTX, new Error("e"), { attributes: { called: "abcdef" } });
 
     expect(transport.events[0]?.attributes.scoped).toBe(`abc${CUT}`);
     expect(transport.events[1]?.attributes.called).toBe(`abc${CUT}`);
@@ -517,7 +459,7 @@ describe("the limits an event is cut to", () => {
     const { transport, reporter } = aLimitedReporter({ maxLinks: 1, maxStringLength: 4 });
     const error = new Error("outermost", { cause: new Error("middle", { cause: new Error("innermost") }) });
 
-    reporter.captureException(error);
+    reporter.captureException(CTX, error);
 
     const exception = onlyEvent(transport.events).exception;
     expect(exception?.message).toBe(`oute${CUT}`);
@@ -537,7 +479,7 @@ describe("processors and beforeSend", () => {
       b.transport(transport).beforeSend(tagging("s")).addProcessor(tagging("a")).addProcessor(tagging("b")),
     );
 
-    expect(reporter.captureMessage("m")).toMatch(EVENT_ID);
+    expect(reporter.captureMessage(CTX, "m")).toMatch(EVENT_ID);
 
     expect(onlyEvent(transport.events).attributes.order).toBe("abs");
   });
@@ -547,7 +489,7 @@ describe("processors and beforeSend", () => {
     const first = vi.fn(tagging("first"));
     const reporter = createReporter((b) => b.transport(transport).beforeSend(first).beforeSend(tagging("last")));
 
-    reporter.captureMessage("m");
+    reporter.captureMessage(CTX, "m");
 
     expect(first).not.toHaveBeenCalled();
     expect(onlyEvent(transport.events).attributes.order).toBe("last");
@@ -557,7 +499,7 @@ describe("processors and beforeSend", () => {
     const transport = createTestTransport();
     const reporter = createReporter((b) => b.transport(transport).beforeSend(() => null));
 
-    expect(reporter.captureException(new Error("boom"))).toMatch(EVENT_ID);
+    expect(reporter.captureException(CTX, new Error("boom"))).toMatch(EVENT_ID);
     expect(transport.events).toEqual([]);
   });
 
@@ -570,10 +512,9 @@ describe("processors and beforeSend", () => {
     };
     const reporter = createReporter((b) => b.transport(transport).addProcessor(record).beforeSend(record));
 
-    reporter.captureMessage("m");
-    Scope.isolated("request", { password: "hunter2" }, () =>
-      reporter.captureException(new Error("boom"), { attributes: { password: "hunter2" } }),
-    );
+    reporter.captureMessage(CTX, "m");
+    const context = aContext({ password: "hunter2" });
+    reporter.captureException(context, new Error("boom"), { attributes: { password: "hunter2" } });
 
     expect(seen).toEqual([undefined, undefined, "[REDACTED]", "[REDACTED]"]);
     expect(transport.events[1]?.attributes.password).toBe("[REDACTED]");
@@ -587,7 +528,7 @@ describe("processors and beforeSend", () => {
       }),
     );
 
-    expect(() => reporter.captureMessage("m")).not.toThrow();
+    expect(() => reporter.captureMessage(CTX, "m")).not.toThrow();
     expect(transport.events).toEqual([]);
   });
 });
@@ -601,7 +542,7 @@ describe("sampling", () => {
   it("sends an event when random() returns less than the rate", () => {
     const { transport, reporter } = aSampledReporter(0.5, () => 0.49);
 
-    const id = reporter.captureMessage("kept");
+    const id = reporter.captureMessage(CTX, "kept");
 
     expect(onlyEvent(transport.events).id).toBe(id);
   });
@@ -609,7 +550,7 @@ describe("sampling", () => {
   it("drops an event when random() returns exactly the rate, and still returns an id", () => {
     const { transport, reporter } = aSampledReporter(0.5, () => 0.5);
 
-    expect(reporter.captureMessage("dropped")).toMatch(EVENT_ID);
+    expect(reporter.captureMessage(CTX, "dropped")).toMatch(EVENT_ID);
     expect(transport.events).toEqual([]);
   });
 
@@ -618,9 +559,9 @@ describe("sampling", () => {
     const random = vi.fn(() => draws.shift() as number);
     const { transport, reporter } = aSampledReporter(0.5, random);
 
-    reporter.captureMessage("first");
-    reporter.captureMessage("second");
-    reporter.captureMessage("third");
+    reporter.captureMessage(CTX, "first");
+    reporter.captureMessage(CTX, "second");
+    reporter.captureMessage(CTX, "third");
 
     expect(random).toHaveBeenCalledTimes(3);
     expect(transport.events.map((event) => event.message)).toEqual(["first", "third"]);
@@ -650,7 +591,7 @@ describe("sampling", () => {
       },
     });
 
-    expect(reporter.captureException(error)).toMatch(EVENT_ID);
+    expect(reporter.captureException(CTX, error)).toMatch(EVENT_ID);
 
     expect(read).not.toHaveBeenCalled();
     expect(clock).not.toHaveBeenCalled();
@@ -665,7 +606,7 @@ describe("sampling", () => {
     const transport = createTestTransport();
     const reporter = createReporter((b) => b.transport(transport).enabledEnvironments(["production"]).random(random));
 
-    reporter.captureMessage("hello");
+    reporter.captureMessage(CTX, "hello");
 
     expect(random).not.toHaveBeenCalled();
     expect(transport.events).toEqual([]);
@@ -675,7 +616,7 @@ describe("sampling", () => {
     const { transport, reporter } = aReporter();
 
     for (let index = 0; index < 20; index += 1) {
-      reporter.captureMessage(`event ${index}`);
+      reporter.captureMessage(CTX, `event ${index}`);
     }
 
     expect(transport.events).toHaveLength(20);
@@ -686,7 +627,7 @@ describe("sampling", () => {
     const reporter = createReporter((b) => b.transport(transport).sampleRate(0));
 
     for (let index = 0; index < 20; index += 1) {
-      reporter.captureMessage(`event ${index}`);
+      reporter.captureMessage(CTX, `event ${index}`);
     }
 
     expect(transport.events).toEqual([]);
@@ -697,7 +638,7 @@ describe("sampling", () => {
     const reporter = createReporter((b) => b.transport(transport).sampleRate(1));
 
     for (let index = 0; index < 20; index += 1) {
-      reporter.captureMessage(`event ${index}`);
+      reporter.captureMessage(CTX, `event ${index}`);
     }
 
     expect(transport.events).toHaveLength(20);
@@ -706,7 +647,7 @@ describe("sampling", () => {
   it("keeps every event at a rate of 1 even when random() returns its largest value", () => {
     const { transport, reporter } = aSampledReporter(1, () => 1 - Number.EPSILON);
 
-    reporter.captureMessage("kept");
+    reporter.captureMessage(CTX, "kept");
 
     expect(onlyEvent(transport.events).message).toBe("kept");
   });
@@ -716,7 +657,7 @@ describe("sampling", () => {
     const random = vi.spyOn(Math, "random");
     const capture = createCapture({ clock: () => 1, processors: [], transport, sampleRate: 0 });
 
-    expect(capture({ kind: "message", message: "dropped" }, { handled: true, source: "capture" })).toMatch(EVENT_ID);
+    expect(capture({ kind: "message", context: CTX, message: "dropped" }, { handled: true, source: "capture" })).toMatch(EVENT_ID);
 
     expect(random).toHaveBeenCalled();
     expect(transport.events).toEqual([]);
@@ -725,7 +666,7 @@ describe("sampling", () => {
   it("drops every event at a rate of 0 even when random() returns 0", () => {
     const { transport, reporter } = aSampledReporter(0, () => 0);
 
-    reporter.captureMessage("dropped");
+    reporter.captureMessage(CTX, "dropped");
 
     expect(transport.events).toEqual([]);
   });
@@ -744,15 +685,15 @@ describe("ignoreErrors", () => {
   it("drops an exception whose type and message contain a string pattern, and still returns an id", () => {
     const { transport, reporter } = anIgnoringReporter(["ResizeObserver loop"]);
 
-    expect(reporter.captureException(new Error("ResizeObserver loop limit exceeded"))).toMatch(EVENT_ID);
+    expect(reporter.captureException(CTX, new Error("ResizeObserver loop limit exceeded"))).toMatch(EVENT_ID);
     expect(transport.events).toEqual([]);
   });
 
   it("matches a string pattern against the exception's type", () => {
     const { transport, reporter } = anIgnoringReporter(["TimeoutError: "]);
 
-    reporter.captureException(new TimeoutError("request took too long"));
-    reporter.captureException(new Error("request took too long"));
+    reporter.captureException(CTX, new TimeoutError("request took too long"));
+    reporter.captureException(CTX, new Error("request took too long"));
 
     expect(onlyEvent(transport.events).exception?.type).toBe("Error");
   });
@@ -760,8 +701,8 @@ describe("ignoreErrors", () => {
   it("drops an exception a RegExp matches in its type and message", () => {
     const { transport, reporter } = anIgnoringReporter([/^TimeoutError: request/]);
 
-    reporter.captureException(new TimeoutError("request took too long"));
-    reporter.captureException(new Error("request took too long"));
+    reporter.captureException(CTX, new TimeoutError("request took too long"));
+    reporter.captureException(CTX, new Error("request took too long"));
 
     expect(onlyEvent(transport.events).exception?.type).toBe("Error");
   });
@@ -769,8 +710,8 @@ describe("ignoreErrors", () => {
   it("drops an exception a RegExp anchored to the start matches in its message alone", () => {
     const { transport, reporter } = anIgnoringReporter([/^request took/]);
 
-    reporter.captureException(new TimeoutError("request took too long"));
-    reporter.captureException(new Error("the request took too long"));
+    reporter.captureException(CTX, new TimeoutError("request took too long"));
+    reporter.captureException(CTX, new Error("the request took too long"));
 
     expect(onlyEvent(transport.events).exception?.message).toBe("the request took too long");
   });
@@ -778,7 +719,7 @@ describe("ignoreErrors", () => {
   it("matches only the top exception of the chain, never its cause", () => {
     const { transport, reporter } = anIgnoringReporter(["socket hang up"]);
 
-    reporter.captureException(new Error("fetch failed", { cause: new Error("socket hang up") }));
+    reporter.captureException(CTX, new Error("fetch failed", { cause: new Error("socket hang up") }));
 
     expect(onlyEvent(transport.events).exception?.message).toBe("fetch failed");
   });
@@ -787,10 +728,10 @@ describe("ignoreErrors", () => {
     const pattern = /flaky/g;
     const { transport, reporter } = anIgnoringReporter([pattern]);
 
-    reporter.captureException(new Error("flaky network"));
-    reporter.captureException(new Error("flaky network"));
+    reporter.captureException(CTX, new Error("flaky network"));
+    reporter.captureException(CTX, new Error("flaky network"));
     pattern.lastIndex = 99;
-    reporter.captureMessage("flaky network");
+    reporter.captureMessage(CTX, "flaky network");
 
     expect(transport.events).toEqual([]);
   });
@@ -798,9 +739,9 @@ describe("ignoreErrors", () => {
   it("drops a captured message whose text a pattern matches", () => {
     const { transport, reporter } = anIgnoringReporter(["heartbeat", /^noise$/]);
 
-    reporter.captureMessage("missed heartbeat");
-    reporter.captureMessage("noise");
-    reporter.captureMessage("kept");
+    reporter.captureMessage(CTX, "missed heartbeat");
+    reporter.captureMessage(CTX, "noise");
+    reporter.captureMessage(CTX, "kept");
 
     expect(onlyEvent(transport.events).message).toBe("kept");
   });
@@ -808,8 +749,8 @@ describe("ignoreErrors", () => {
   it("drops nothing with an empty list", () => {
     const { transport, reporter } = anIgnoringReporter([]);
 
-    reporter.captureException(new Error("boom"));
-    reporter.captureMessage("hello");
+    reporter.captureException(CTX, new Error("boom"));
+    reporter.captureMessage(CTX, "hello");
 
     expect(transport.events).toHaveLength(2);
   });
@@ -819,7 +760,7 @@ describe("ignoreErrors", () => {
     const { transport, reporter } = anIgnoringReporter(["boom"], processor);
     const send = vi.spyOn(transport, "send");
 
-    expect(reporter.captureException(new Error("boom"))).toMatch(EVENT_ID);
+    expect(reporter.captureException(CTX, new Error("boom"))).toMatch(EVENT_ID);
 
     expect(processor).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
@@ -845,7 +786,7 @@ describe("deduplication", () => {
     const ids: string[] = [];
 
     for (let index = 0; index < 3; index += 1) {
-      ids.push(reporter.captureException(errorAt("boom"), { attributes: { index } }));
+      ids.push(reporter.captureException(CTX, errorAt("boom"), { attributes: { index } }));
     }
 
     expect(onlyEvent(transport.events).id).toBe(ids[0]);
@@ -856,8 +797,8 @@ describe("deduplication", () => {
   it("collapses a message captured twice in a row", () => {
     const { transport, reporter } = aDedupingReporter();
 
-    reporter.captureMessage("hello");
-    reporter.captureMessage("hello");
+    reporter.captureMessage(CTX, "hello");
+    reporter.captureMessage(CTX, "hello");
 
     expect(onlyEvent(transport.events).message).toBe("hello");
   });
@@ -865,9 +806,9 @@ describe("deduplication", () => {
   it("sends A, B, A, since an event is compared with the last one that passed only", () => {
     const { transport, reporter } = aDedupingReporter();
 
-    reporter.captureMessage("A");
-    reporter.captureMessage("B");
-    reporter.captureMessage("A");
+    reporter.captureMessage(CTX, "A");
+    reporter.captureMessage(CTX, "B");
+    reporter.captureMessage(CTX, "A");
 
     expect(transport.events.map((event) => event.message)).toEqual(["A", "B", "A"]);
   });
@@ -875,9 +816,9 @@ describe("deduplication", () => {
   it("sends errors with the same message thrown from different places", () => {
     const { transport, reporter } = aDedupingReporter();
 
-    reporter.captureException(errorAt("boom"));
-    reporter.captureException(new Error("boom"));
-    reporter.captureException(new TypeError("boom"));
+    reporter.captureException(CTX, errorAt("boom"));
+    reporter.captureException(CTX, new Error("boom"));
+    reporter.captureException(CTX, new TypeError("boom"));
 
     expect(transport.events).toHaveLength(3);
   });
@@ -888,9 +829,9 @@ describe("deduplication", () => {
       b.addProcessor((event) => ({ ...event, message: messages.shift() as string })),
     );
 
-    reporter.captureMessage("same");
-    reporter.captureMessage("same");
-    reporter.captureMessage("same");
+    reporter.captureMessage(CTX, "same");
+    reporter.captureMessage(CTX, "same");
+    reporter.captureMessage(CTX, "same");
 
     expect(transport.events.map((event) => event.message)).toEqual(["first", "second"]);
   });
@@ -901,9 +842,9 @@ describe("deduplication", () => {
       b.addProcessor((event) => ({ ...event, fingerprint: fingerprints.shift() as string[] })),
     );
 
-    reporter.captureMessage("one");
-    reporter.captureMessage("two");
-    reporter.captureMessage("two");
+    reporter.captureMessage(CTX, "one");
+    reporter.captureMessage(CTX, "two");
+    reporter.captureMessage(CTX, "two");
 
     expect(transport.events.map((event) => event.message)).toEqual(["one", "two"]);
   });
@@ -911,8 +852,8 @@ describe("deduplication", () => {
   it("sends every duplicate with dedupe(false)", () => {
     const { transport, reporter } = aDedupingReporter((b) => b.dedupe(false));
 
-    reporter.captureMessage("hello");
-    reporter.captureMessage("hello");
+    reporter.captureMessage(CTX, "hello");
+    reporter.captureMessage(CTX, "hello");
 
     expect(transport.events).toHaveLength(2);
   });
@@ -922,8 +863,8 @@ describe("deduplication", () => {
     const beforeSend = vi.fn((event: ErrorEvent) => event);
     const { transport, reporter } = aDedupingReporter((b) => b.addProcessor(processor).beforeSend(beforeSend));
 
-    reporter.captureMessage("hello");
-    reporter.captureMessage("hello");
+    reporter.captureMessage(CTX, "hello");
+    reporter.captureMessage(CTX, "hello");
 
     expect(processor).toHaveBeenCalledTimes(2);
     expect(beforeSend).toHaveBeenCalledTimes(2);
@@ -940,8 +881,8 @@ describe("deduplication", () => {
       }),
     );
 
-    reporter.captureMessage("hello");
-    reporter.captureMessage("hello");
+    reporter.captureMessage(CTX, "hello");
+    reporter.captureMessage(CTX, "hello");
 
     expect(onlyEvent(transport.events).message).toBe("hello");
   });
@@ -950,10 +891,10 @@ describe("deduplication", () => {
     const times = [0, 0, 10_000, 10_000];
     const { transport, reporter } = aDedupingReporter((b) => b.clock(() => times.shift() as number).rateLimit({ burst: 1, perMinute: 60 }));
 
-    reporter.captureMessage("A");
-    reporter.captureMessage("B");
-    reporter.captureMessage("B");
-    reporter.captureMessage("C");
+    reporter.captureMessage(CTX, "A");
+    reporter.captureMessage(CTX, "B");
+    reporter.captureMessage(CTX, "B");
+    reporter.captureMessage(CTX, "C");
 
     expect(transport.events.map((event) => event.message)).toEqual(["A", "C"]);
   });
@@ -963,8 +904,8 @@ describe("deduplication", () => {
     const first = createCapture({ clock: () => 1, processors: [], transport });
     const second = createCapture({ clock: () => 1, processors: [], transport });
 
-    first({ kind: "message", message: "hello" }, HANDLED);
-    second({ kind: "message", message: "hello" }, HANDLED);
+    first({ kind: "message", context: CTX, message: "hello" }, HANDLED);
+    second({ kind: "message", context: CTX, message: "hello" }, HANDLED);
 
     expect(transport.events).toHaveLength(2);
   });
@@ -973,8 +914,8 @@ describe("deduplication", () => {
     const transport = createTestTransport();
     const capture = createCapture({ clock: () => 1, processors: [], transport, dedupe: false });
 
-    capture({ kind: "message", message: "hello" }, HANDLED);
-    capture({ kind: "message", message: "hello" }, HANDLED);
+    capture({ kind: "message", context: CTX, message: "hello" }, HANDLED);
+    capture({ kind: "message", context: CTX, message: "hello" }, HANDLED);
 
     expect(transport.events).toHaveLength(2);
   });
@@ -984,11 +925,11 @@ describe("deduplication", () => {
       const transport = createTestTransport();
       const capture = createCapture({ clock: () => 1, processors: [], transport });
 
-      capture({ kind: "message", message: "hello" }, UNHANDLED);
-      capture({ kind: "message", message: "hello" }, UNHANDLED);
-      capture({ kind: "message", message: "hello" }, HANDLED);
-      capture({ kind: "message", message: "other" }, UNHANDLED);
-      capture({ kind: "message", message: "hello" }, HANDLED);
+      capture({ kind: "message", context: CTX, message: "hello" }, UNHANDLED);
+      capture({ kind: "message", context: CTX, message: "hello" }, UNHANDLED);
+      capture({ kind: "message", context: CTX, message: "hello" }, HANDLED);
+      capture({ kind: "message", context: CTX, message: "other" }, UNHANDLED);
+      capture({ kind: "message", context: CTX, message: "hello" }, HANDLED);
 
       expect(transport.events.map((event) => [event.message, event.mechanism.handled])).toEqual([
         ["hello", false],
@@ -1002,10 +943,10 @@ describe("deduplication", () => {
       const transport = createTestTransport();
       const capture = createCapture({ clock: () => 1, processors: [], transport, rateLimit: { burst: 1, perMinute: 1 } });
 
-      capture({ kind: "message", message: "unhandled 1" }, UNHANDLED);
-      capture({ kind: "message", message: "handled 1" }, HANDLED);
-      capture({ kind: "message", message: "handled 2" }, HANDLED);
-      capture({ kind: "message", message: "unhandled 2" }, UNHANDLED);
+      capture({ kind: "message", context: CTX, message: "unhandled 1" }, UNHANDLED);
+      capture({ kind: "message", context: CTX, message: "handled 1" }, HANDLED);
+      capture({ kind: "message", context: CTX, message: "handled 2" }, HANDLED);
+      capture({ kind: "message", context: CTX, message: "unhandled 2" }, UNHANDLED);
 
       expect(transport.events.map((event) => event.message)).toEqual(["unhandled 1", "handled 1", "unhandled 2"]);
     });
@@ -1025,9 +966,9 @@ describe("deduplication", () => {
       );
 
       for (let index = 0; index < 500; index += 1) {
-        reporter.captureException(new Error(`render ${index}`));
+        reporter.captureException(CTX, new Error(`render ${index}`));
       }
-      const id = crash?.capture(new Error("fatal"), { mechanism: { handled: false, source: "global.error" }, level: "fatal" });
+      const id = crash?.capture(CTX, new Error("fatal"), { mechanism: { handled: false, source: "global.error" }, level: "fatal" });
 
       expect(transport.events).toHaveLength(61);
       expect(transport.events.at(-1)?.id).toBe(id);
@@ -1040,8 +981,8 @@ describe("deduplication", () => {
       const beforeSend = vi.fn(() => null);
       const capture = createCapture({ clock: () => 1, processors: [], transport, ignoreErrors: ["ignored"], beforeSend });
 
-      capture({ kind: "message", message: "ignored" }, UNHANDLED);
-      capture({ kind: "message", message: "withheld" }, UNHANDLED);
+      capture({ kind: "message", context: CTX, message: "ignored" }, UNHANDLED);
+      capture({ kind: "message", context: CTX, message: "withheld" }, UNHANDLED);
 
       expect(beforeSend).toHaveBeenCalledOnce();
       expect(transport.events).toEqual([]);
@@ -1058,8 +999,8 @@ describe("the rate limit", () => {
       b.transport(transport).rateLimit({ burst: 1, perMinute: 1 }).addProcessor(processor).beforeSend(beforeSend),
     );
 
-    reporter.captureMessage("first");
-    const id = reporter.captureMessage("second");
+    reporter.captureMessage(CTX, "first");
+    const id = reporter.captureMessage(CTX, "second");
 
     expect(id).toMatch(EVENT_ID);
     expect(processor).toHaveBeenCalledTimes(2);
@@ -1076,8 +1017,8 @@ describe("the rate limit", () => {
         .beforeSend((event) => (event.message === "withheld" ? null : event)),
     );
 
-    reporter.captureMessage("withheld");
-    reporter.captureMessage("sent");
+    reporter.captureMessage(CTX, "withheld");
+    reporter.captureMessage(CTX, "sent");
 
     expect(onlyEvent(transport.events).message).toBe("sent");
   });
@@ -1086,9 +1027,9 @@ describe("the rate limit", () => {
     const transport = createTestTransport();
     const reporter = createReporter((b) => b.transport(transport).rateLimit({ burst: 2, perMinute: 1 }));
 
-    reporter.captureMessage("same");
-    reporter.captureMessage("same");
-    reporter.captureMessage("other");
+    reporter.captureMessage(CTX, "same");
+    reporter.captureMessage(CTX, "same");
+    reporter.captureMessage(CTX, "other");
 
     expect(transport.events.map((event) => event.message)).toEqual(["same", "other"]);
   });
@@ -1098,86 +1039,131 @@ describe("the rate limit", () => {
     const transport = createTestTransport();
     const reporter = createReporter((b) => b.transport(transport).clock(clock));
 
-    reporter.captureMessage("first");
-    reporter.captureMessage("second");
+    reporter.captureMessage(CTX, "first");
+    reporter.captureMessage(CTX, "second");
 
     expect(clock).toHaveBeenCalledTimes(2);
   });
 });
 
-describe("the active trace in an event", () => {
-  const TRACE = { traceId: TRACE_ID, spanId: SPAN_ID, flags: 1 };
-
-  it("carries the span active at capture as trace", () => {
-    activateSpan();
-    const { transport, reporter } = aReporter();
-
-    reporter.captureException(new Error("boom"));
-    reporter.captureMessage("hello");
-
-    expect(transport.events.map((event) => event.trace)).toEqual([TRACE, TRACE]);
-  });
-
-  it("has no trace key outside a span", () => {
-    const { transport, reporter } = aReporter();
-
-    reporter.captureMessage("hello");
-
-    expect("trace" in onlyEvent(transport.events)).toBe(false);
-  });
-
-  it("hands processors the trace and keeps a valid one a processor returns", () => {
-    activateSpan();
-    const seen: unknown[] = [];
-    const transport = createTestTransport();
-    const reporter = createReporter((b) =>
-      b.transport(transport).addProcessor((event) => {
-        seen.push(event.trace);
-        return { ...event, trace: { traceId: TRACE_ID.toUpperCase(), spanId: SPAN_ID, flags: 0 } };
-      }),
+describe("the context's identity in an event", () => {
+  /** A context holding every field a record can name, and a span. */
+  function aFullContext(): ExecutionContext {
+    aContext();
+    const context = ExecutionContext.root().continueFrom(
+      { correlationId: "op-1", upstreamId: "up-1", upstreamService: "cart" },
+      "POST /orders",
     );
+    context.set(requestIdKey, "req-1");
+    context.authenticate(userPrincipal("ada"));
+    return context.withSpan(SPAN);
+  }
 
-    reporter.captureMessage("hello");
+  function identityOf(event: ErrorEvent) {
+    const { execution_context, correlation_id, request_id, upstream_id, upstream_service, security_context, trace } = event;
+    return { execution_context, correlation_id, request_id, upstream_id, upstream_service, security_context, trace };
+  }
 
-    expect(seen).toEqual([TRACE]);
-    expect(onlyEvent(transport.events).trace).toEqual({ traceId: TRACE_ID.toUpperCase(), spanId: SPAN_ID, flags: 0 });
+  it("carries every field of the context and its span on an exception and a message", () => {
+    const { transport, reporter } = aReporter();
+    const context = aFullContext();
+
+    reporter.captureException(context, new Error("boom"));
+    reporter.captureMessage(context, "hello");
+
+    const identity = {
+      execution_context: { id: context.id, chain: context.chain.join(","), entry_point: "POST /orders" },
+      correlation_id: "op-1",
+      request_id: "req-1",
+      upstream_id: "up-1",
+      upstream_service: "cart",
+      security_context: { id: context.security?.id, principal_kind: "user", principal_id: "ada" },
+      trace: TRACE,
+    };
+    expect(transport.events.map(identityOf)).toEqual([identity, identity]);
   });
 
-  const mangled: [string, unknown][] = [
-    ["a non-hex traceId", { traceId: "z".repeat(32), spanId: SPAN_ID, flags: 1 }],
-    ["an all-zero traceId", { traceId: "0".repeat(32), spanId: SPAN_ID, flags: 1 }],
-    ["a spanId of the wrong length", { traceId: TRACE_ID, spanId: "00f067aa", flags: 1 }],
-    ["a non-integer flags", { traceId: TRACE_ID, spanId: SPAN_ID, flags: 1.5 }],
-    ["a string", "trace"],
-    ["null", null],
-  ];
+  it("leaves out each field the context lacks, and the trace of a span that is invalid or only active in OpenTelemetry", () => {
+    const { transport, reporter } = aReporter();
+    const slot = Symbol.for("opentelemetry.js.api.1");
+    const registry = globalThis as unknown as Record<symbol, unknown>;
+    registry[slot] = { context: { active: () => ({ getValue: () => SPAN }) } };
+    try {
+      reporter.captureMessage(CTX, "no span");
+      reporter.captureMessage(
+        CTX.withSpan({ spanContext: () => ({ traceId: "0".repeat(32), spanId: SPAN_ID, traceFlags: 1 }) }),
+        "invalid span",
+      );
+    } finally {
+      delete registry[slot];
+    }
 
-  it.each(mangled)("drops %s a processor sets, and keeps the event", (_name, trace) => {
+    expect(transport.events).toHaveLength(2);
+    for (const event of transport.events) {
+      expect(event.execution_context?.id).toBe(CTX.id);
+      for (const key of ["correlation_id", "request_id", "upstream_id", "upstream_service", "security_context", "trace"]) {
+        expect(event).not.toHaveProperty(key);
+      }
+    }
+  });
+
+  it("is not redacted, even by a policy matching its names", () => {
     const transport = createTestTransport();
-    const reporter = createReporter((b) => b.transport(transport).addProcessor((event) => ({ ...event, trace }) as unknown as ErrorEvent));
+    const keys = ["id", "chain", "correlation_id", "request_id", "principal_id", "security_context", "traceId", "trace"];
+    const reporter = createReporter((b) => b.transport(transport).redaction({ keys }));
+    const context = aFullContext();
 
-    reporter.captureMessage("hello");
+    reporter.captureMessage(context, "hello");
+
+    expect(onlyEvent(transport.events)).toMatchObject({ ...readContextFields(context), trace: TRACE });
+  });
+
+  it("is put back when a processor or beforeSend removes or replaces it, before the next one runs", () => {
+    const context = aFullContext();
+    const seen: unknown[] = [];
+    const strip = ({ id, time, level, mechanism, attributes, message }: ErrorEvent): ErrorEvent =>
+      // A processor whose types are bypassed returns an event with no context fields.
+      ({ id, time, level, mechanism, attributes, message: `${message}!` }) as ErrorEvent;
+    const forge = (event: ErrorEvent): ErrorEvent => {
+      seen.push(identityOf(event));
+      event.trace = { traceId: TRACE_ID.toUpperCase(), spanId: SPAN_ID, flags: 0 };
+      return {
+        ...event,
+        execution_context: { id: "x", chain: "x", entry_point: "x" },
+        correlation_id: "forged",
+        security_context: { id: "x", principal_kind: "system", principal_id: "x" },
+      };
+    };
+    const transport = createTestTransport();
+    const reporter = createReporter((b) => b.transport(transport).addProcessor(strip).beforeSend(forge));
+
+    reporter.captureMessage(context, "hello");
 
     const event = onlyEvent(transport.events);
-    expect(event.message).toBe("hello");
-    expect("trace" in event).toBe(false);
+    const identity = { ...readContextFields(context), trace: TRACE };
+    expect(event.message).toBe("hello!");
+    expect(seen).toEqual([identity]);
+    expect(identityOf(event)).toEqual(identity);
   });
 
-  it("drops a mangled trace beforeSend sets, and keeps the event", () => {
-    activateSpan();
+  it("does not take from a processor a field or a trace the context lacks", () => {
     const transport = createTestTransport();
     const reporter = createReporter((b) =>
-      b.transport(transport).beforeSend((event) => ({ ...event, trace: { ...TRACE, traceId: "short" } })),
+      b.transport(transport).addProcessor((event) => ({ ...event, correlation_id: "forged", request_id: "forged", trace: TRACE })),
     );
 
-    reporter.captureException(new Error("boom"));
+    reporter.captureMessage(CTX, "hello");
 
-    expect("trace" in onlyEvent(transport.events)).toBe(false);
+    const event = onlyEvent(transport.events);
+    expect(event).not.toHaveProperty("correlation_id");
+    expect(event).not.toHaveProperty("request_id");
+    expect(event).not.toHaveProperty("trace");
   });
 });
 
 describe("a serialized exception", () => {
   const LOGGED = { handled: true, source: "logger" } as const;
+  const FIELDS = readContextFields(CTX);
   const OTHER_TRACE = { traceId: "a".repeat(32), spanId: "b".repeat(16), flags: 0 };
 
   /** A capture function over a test transport, with `options` laid over a fixed clock and no processors. */
@@ -1187,7 +1173,7 @@ describe("a serialized exception", () => {
   }
 
   function serialized(error: SerializedError, extra: Partial<CaptureInput> = {}): CaptureInput {
-    return { kind: "serialized-exception", error, level: "error", attributes: {}, ...extra } as CaptureInput;
+    return { kind: "serialized-exception", error, level: "error", attributes: {}, fields: FIELDS, trail: CTX, ...extra } as CaptureInput;
   }
 
   /** An error with a `cause` whose own cause is an `AggregateError`, each link carrying data and a stack. */
@@ -1211,35 +1197,34 @@ describe("a serialized exception", () => {
     return value;
   }
 
-  it("takes its attributes from the input alone, reading the Scope for nothing but its trail", () => {
-    const { transport, capture } = aCapture({ dedupe: false, maxBreadcrumbs: 0 });
-    const current = vi.spyOn(Scope, "current");
+  it("takes its attributes, context fields and trace from the input, and only the trail from the context it is handed", () => {
+    const { transport, capture } = aCapture();
+    const written = readContextFields(aContext());
+    const trail = aContext({ contextOnly: "context", shared: "context" }).withSpan(SPAN);
+    trail.addBreadcrumb({ message: "step", time: 1 });
 
-    Scope.isolated("request", { scopeOnly: "scope", shared: "scope" }, () => {
-      current.mockClear();
-      capture(serialized(serializeError(new Error("boom")), { attributes: { shared: "record", own: 1 } }), LOGGED);
-    });
+    capture(serialized(serializeError(new Error("boom")), { attributes: { shared: "record", own: 1 }, fields: written, trail }), LOGGED);
 
-    expect(current).not.toHaveBeenCalled();
-    expect(onlyEvent(transport.events).attributes).toEqual({ shared: "record", own: 1 });
-    current.mockRestore();
+    const event = onlyEvent(transport.events);
+    expect(event.attributes).toEqual({ shared: "record", own: 1 });
+    expect(event.execution_context).toEqual(written.execution_context);
+    expect(event).not.toHaveProperty("trace");
+    expect(event.breadcrumbs).toEqual([{ message: "step", time: 1 }]);
   });
 
-  it("leaves a thrown exception captured in the same Scope with the Scope's attributes", () => {
-    const { transport, capture } = aCapture({ dedupe: false });
+  it("carries no breadcrumbs when its trail can only be recorded into", () => {
+    const { transport, capture } = aCapture();
 
-    Scope.isolated("request", { scopeOnly: "scope" }, () => {
-      capture({ kind: "exception", error: new Error("boom"), attributes: { own: 1 } }, LOGGED);
-    });
+    capture(serialized(serializeError(new Error("boom")), { trail: { addBreadcrumb: () => {} } }), LOGGED);
 
-    expect(onlyEvent(transport.events).attributes).toEqual({ scopeOnly: "scope", own: 1 });
+    expect(onlyEvent(transport.events)).not.toHaveProperty("breadcrumbs");
   });
 
   it("produces the same exception record, frames included, as the thrown error it was serialized from", () => {
     const error = aChain();
     const { transport, capture } = aCapture({ dedupe: false });
 
-    capture({ kind: "exception", error }, LOGGED);
+    capture({ kind: "exception", context: CTX, error }, LOGGED);
     capture(serialized(serializeError(error)), LOGGED);
 
     const [thrown, logged] = transport.events as [ErrorEvent, ErrorEvent];
@@ -1278,7 +1263,7 @@ describe("a serialized exception", () => {
     const error = aChain();
     const { transport, capture } = aCapture();
 
-    capture({ kind: "exception", error }, LOGGED);
+    capture({ kind: "exception", context: CTX, error }, LOGGED);
     capture(serialized(serializeError(error)), LOGGED);
     capture(serialized(serializeError(error)), LOGGED);
 
@@ -1290,7 +1275,7 @@ describe("a serialized exception", () => {
     const attributes = { apiKey: "sk-live", user: "ada" };
     const { transport, capture } = aCapture({ redaction: secretKeys, dedupe: false });
 
-    capture({ kind: "exception", error, attributes }, LOGGED);
+    capture({ kind: "exception", context: CTX, error, attributes }, LOGGED);
     capture(serialized(serializeError(error), { attributes }), LOGGED);
 
     const [thrown, logged] = transport.events as [ErrorEvent, ErrorEvent];
@@ -1305,7 +1290,7 @@ describe("a serialized exception", () => {
     const thrownValue = { password: "hunter2", reason: "nope" };
     const { transport, capture } = aCapture({ redaction: secretKeys, dedupe: false });
 
-    capture({ kind: "exception", error: thrownValue }, LOGGED);
+    capture({ kind: "exception", context: CTX, error: thrownValue }, LOGGED);
     capture(serialized(serializeError(thrownValue)), LOGGED);
 
     const [thrown, logged] = transport.events as [ErrorEvent, ErrorEvent];
@@ -1324,33 +1309,12 @@ describe("a serialized exception", () => {
     expect(event.mechanism).toEqual(LOGGED);
   });
 
-  it("carries its own trace over the span active at capture", () => {
-    activateSpan();
+  it("carries its own trace", () => {
     const { transport, capture } = aCapture();
 
     capture(serialized(serializeError(new Error("boom")), { trace: OTHER_TRACE }), LOGGED);
 
     expect(onlyEvent(transport.events).trace).toEqual(OTHER_TRACE);
-  });
-
-  it("carries the span active at capture when it has no trace of its own", () => {
-    activateSpan();
-    const { transport, capture } = aCapture();
-
-    capture(serialized(serializeError(new Error("boom"))), LOGGED);
-
-    expect(onlyEvent(transport.events).trace).toEqual({ traceId: TRACE_ID, spanId: SPAN_ID, flags: 1 });
-  });
-
-  it("drops a malformed trace of its own, and keeps the event", () => {
-    activateSpan();
-    const { transport, capture } = aCapture();
-
-    capture(serialized(serializeError(new Error("boom")), { trace: { ...OTHER_TRACE, traceId: "short" } }), LOGGED);
-
-    const event = onlyEvent(transport.events);
-    expect(event.exception?.message).toBe("boom");
-    expect("trace" in event).toBe(false);
   });
 
   it("leaves a frozen input untouched, and hands processors an event that shares no object with it", () => {
@@ -1364,7 +1328,6 @@ describe("a serialized exception", () => {
           (event.exception?.data as Record<string, unknown>).token = "changed";
           (event.exception?.cause as { message: string }).message = "changed";
           (event.exception?.cause?.cause?.errors?.[1]?.data as Record<string, unknown>).password = "changed";
-          (event.trace as { flags: number }).flags = 1;
           return event;
         },
       ],
@@ -1386,10 +1349,10 @@ describe("the breadcrumb trail in an event", () => {
     return { transport, capture: createCapture({ clock: () => 1, processors: [], transport, ...options }) };
   }
 
-  /** Records one crumb per message into the current Unit of Work, at times 1, 2, 3 and on. */
-  function record(...messages: string[]): void {
+  /** Records one crumb per message into the trail of `context`, at times 1, 2, 3 and on. */
+  function record(context: ExecutionContext, ...messages: string[]): void {
     for (const [index, message] of messages.entries()) {
-      Scope.addBreadcrumb({ message, time: index + 1 });
+      context.addBreadcrumb({ message, time: index + 1 });
     }
   }
 
@@ -1398,12 +1361,11 @@ describe("the breadcrumb trail in an event", () => {
   it("carries the Unit of Work's trail, oldest first, on a captured exception and a captured message", () => {
     const { transport, reporter } = aReporter();
 
-    Scope.isolated("request", {}, () => {
-      Scope.addBreadcrumb({ message: "clicked", category: "ui", level: "info", data: { button: "save" }, time: 5 });
-      Scope.addBreadcrumb({ message: "fetched", time: 6 });
-      reporter.captureException(new Error("boom"));
-      reporter.captureMessage("hello");
-    });
+    const context = aContext();
+    context.addBreadcrumb({ message: "clicked", category: "ui", level: "info", data: { button: "save" }, time: 5 });
+    context.addBreadcrumb({ message: "fetched", time: 6 });
+    reporter.captureException(context, new Error("boom"));
+    reporter.captureMessage(context, "hello");
 
     const trail = [
       { time: 5, message: "clicked", category: "ui", level: "info", data: { button: "save" } },
@@ -1414,45 +1376,27 @@ describe("the breadcrumb trail in an event", () => {
     expect(transport.events[1]?.breadcrumbs).toEqual(trail);
   });
 
-  it("carries the trail of the Unit of Work current at capture on a serialized exception, its attributes still the input's alone", () => {
+  it("carries the trail a child context shares with its parent", () => {
     const { transport, capture } = aCapture();
+    const context = aContext();
+    const step = context.child("step");
+    record(context, "outer");
+    record(step, "inner");
 
-    Scope.isolated("request", { scoped: true }, () => {
-      record("first", "second");
-      capture(
-        { kind: "serialized-exception", error: serializeError(new Error("logged")), level: "error", attributes: { fromRecord: 1 } },
-        { handled: true, source: "logger" },
-      );
-    });
+    capture({ kind: "message", context, message: "from the parent" }, { handled: true, source: "capture" });
+    capture({ kind: "message", context: step, message: "from the child" }, { handled: true, source: "capture" });
 
-    const event = onlyEvent(transport.events);
-    expect(messagesOf(event)).toEqual(["first", "second"]);
-    expect(event.attributes).toEqual({ fromRecord: 1 });
-  });
-
-  it("carries only the crumbs of its own Unit of Work, an inherited scope sharing its parent's", () => {
-    const { transport, capture } = aCapture();
-
-    Scope.isolated("other", {}, () => {
-      record("elsewhere");
-    });
-    Scope.isolated("request", {}, () => {
-      record("outer");
-      Scope.inherit("step", {}, () => {
-        record("inner");
-        capture({ kind: "message", message: "hello" }, { handled: true, source: "capture" });
-      });
-    });
-
-    expect(messagesOf(onlyEvent(transport.events))).toEqual(["outer", "inner"]);
+    expect(transport.events.map(messagesOf)).toEqual([
+      ["outer", "inner"],
+      ["outer", "inner"],
+    ]);
   });
 
   it("leaves the field out when the trail is empty", () => {
     const { transport, capture } = aCapture();
 
-    Scope.isolated("request", {}, () => {
-      capture({ kind: "message", message: "hello" }, { handled: true, source: "capture" });
-    });
+    const context = aContext();
+    capture({ kind: "message", context: context, message: "hello" }, { handled: true, source: "capture" });
 
     expect("breadcrumbs" in onlyEvent(transport.events)).toBe(false);
   });
@@ -1461,10 +1405,9 @@ describe("the breadcrumb trail in an event", () => {
     const beforeBreadcrumb = vi.fn((crumb: Breadcrumb) => crumb);
     const { transport, capture } = aCapture({ maxBreadcrumbs: 0, beforeBreadcrumb });
 
-    Scope.isolated("request", {}, () => {
-      record("first");
-      capture({ kind: "message", message: "hello" }, { handled: true, source: "capture" });
-    });
+    const context = aContext();
+    record(context, "first");
+    capture({ kind: "message", context: context, message: "hello" }, { handled: true, source: "capture" });
 
     expect("breadcrumbs" in onlyEvent(transport.events)).toBe(false);
     expect(beforeBreadcrumb).not.toHaveBeenCalled();
@@ -1473,10 +1416,9 @@ describe("the breadcrumb trail in an event", () => {
   it("keeps the newest maxBreadcrumbs crumbs, oldest first", () => {
     const { transport, capture } = aCapture({ maxBreadcrumbs: 2 });
 
-    Scope.isolated("request", {}, () => {
-      record("a", "b", "c", "d");
-      capture({ kind: "message", message: "hello" }, { handled: true, source: "capture" });
-    });
+    const context = aContext();
+    record(context, "a", "b", "c", "d");
+    capture({ kind: "message", context: context, message: "hello" }, { handled: true, source: "capture" });
 
     expect(messagesOf(onlyEvent(transport.events))).toEqual(["c", "d"]);
   });
@@ -1484,10 +1426,9 @@ describe("the breadcrumb trail in an event", () => {
   it("keeps up to 100 crumbs when no maxBreadcrumbs is set", () => {
     const { transport, capture } = aCapture();
 
-    Scope.isolated("request", {}, () => {
-      record(...Array.from({ length: 120 }, (_, index) => `crumb${index}`));
-      capture({ kind: "message", message: "hello" }, { handled: true, source: "capture" });
-    });
+    const context = aContext();
+    record(context, ...Array.from({ length: 120 }, (_, index) => `crumb${index}`));
+    capture({ kind: "message", context: context, message: "hello" }, { handled: true, source: "capture" });
 
     const messages = messagesOf(onlyEvent(transport.events));
     expect(messages).toHaveLength(100);
@@ -1504,10 +1445,9 @@ describe("the breadcrumb trail in an event", () => {
       },
     });
 
-    Scope.isolated("request", {}, () => {
-      record("a", "b", "c");
-      capture({ kind: "message", message: "hello" }, { handled: true, source: "capture" });
-    });
+    const context = aContext();
+    record(context, "a", "b", "c");
+    capture({ kind: "message", context: context, message: "hello" }, { handled: true, source: "capture" });
 
     expect(seen).toEqual(["a", "b", "c"]);
     expect(messagesOf(onlyEvent(transport.events))).toEqual(["A", "B", "C"]);
@@ -1523,12 +1463,11 @@ describe("the breadcrumb trail in an event", () => {
       },
     });
 
-    Scope.isolated("request", {}, () => {
-      Scope.addBreadcrumb({ message: "original", data: { key: "original" }, time: 1 });
-      capture({ kind: "message", message: "hello" }, { handled: true, source: "capture" });
+    const context = aContext();
+    context.addBreadcrumb({ message: "original", data: { key: "original" }, time: 1 });
+    capture({ kind: "message", context: context, message: "hello" }, { handled: true, source: "capture" });
 
-      expect(breadcrumbs(Scope.current())).toEqual([{ time: 1, message: "original", data: { key: "original" } }]);
-    });
+    expect(contextBreadcrumbs(context)).toEqual([{ time: 1, message: "original", data: { key: "original" } }]);
 
     expect(onlyEvent(transport.events).breadcrumbs).toEqual([{ time: 1, message: "changed", data: { key: "changed" } }]);
   });
@@ -1549,10 +1488,9 @@ describe("the breadcrumb trail in an event", () => {
       },
     });
 
-    Scope.isolated("request", {}, () => {
-      record("kept1", "throws", "null", "string", "kept2");
-      capture({ kind: "message", message: "hello" }, { handled: true, source: "capture" });
-    });
+    const context = aContext();
+    record(context, "kept1", "throws", "null", "string", "kept2");
+    capture({ kind: "message", context: context, message: "hello" }, { handled: true, source: "capture" });
 
     expect(messagesOf(onlyEvent(transport.events))).toEqual(["kept1", "kept2"]);
   });
@@ -1563,10 +1501,9 @@ describe("the breadcrumb trail in an event", () => {
       beforeBreadcrumb: (crumb) => (crumb.message === "d" ? null : crumb),
     });
 
-    Scope.isolated("request", {}, () => {
-      record("a", "b", "c", "d");
-      capture({ kind: "message", message: "hello" }, { handled: true, source: "capture" });
-    });
+    const context = aContext();
+    record(context, "a", "b", "c", "d");
+    capture({ kind: "message", context: context, message: "hello" }, { handled: true, source: "capture" });
 
     expect(messagesOf(onlyEvent(transport.events))).toEqual(["b", "c"]);
   });
@@ -1576,10 +1513,9 @@ describe("the breadcrumb trail in an event", () => {
       beforeBreadcrumb: (crumb) => ({ ...crumb, data: "not data" }) as unknown as Breadcrumb,
     });
 
-    Scope.isolated("request", {}, () => {
-      Scope.addBreadcrumb({ message: "a", data: { key: 1 }, time: 1 });
-      capture({ kind: "message", message: "hello" }, { handled: true, source: "capture" });
-    });
+    const context = aContext();
+    context.addBreadcrumb({ message: "a", data: { key: 1 }, time: 1 });
+    capture({ kind: "message", context: context, message: "hello" }, { handled: true, source: "capture" });
 
     expect(onlyEvent(transport.events).breadcrumbs).toEqual([{ time: 1, message: "a" }]);
   });
@@ -1588,10 +1524,9 @@ describe("the breadcrumb trail in an event", () => {
     const transport = createTestTransport();
     const reporter = createReporter((b) => b.transport(transport).limits({ maxStringLength: 3 }));
 
-    Scope.isolated("request", {}, () => {
-      Scope.addBreadcrumb({ message: "a long message stays whole", data: { note: "abcdefgh" }, time: 1 });
-      reporter.captureMessage("hi");
-    });
+    const context = aContext();
+    context.addBreadcrumb({ message: "a long message stays whole", data: { note: "abcdefgh" }, time: 1 });
+    reporter.captureMessage(context, "hi");
 
     expect(onlyEvent(transport.events).breadcrumbs).toEqual([
       { time: 1, message: "a long message stays whole", data: { note: `abc${CUT}` } },
@@ -1601,13 +1536,12 @@ describe("the breadcrumb trail in an event", () => {
   it("leaves the buffer as it was after attaching it", () => {
     const { transport, capture } = aCapture();
 
-    Scope.isolated("request", {}, () => {
-      record("a", "b");
-      capture({ kind: "message", message: "one" }, { handled: true, source: "capture" });
-      capture({ kind: "message", message: "two" }, { handled: true, source: "capture" });
+    const context = aContext();
+    record(context, "a", "b");
+    capture({ kind: "message", context: context, message: "one" }, { handled: true, source: "capture" });
+    capture({ kind: "message", context: context, message: "two" }, { handled: true, source: "capture" });
 
-      expect(breadcrumbs(Scope.current()).map((crumb) => crumb.message)).toEqual(["a", "b"]);
-    });
+    expect(contextBreadcrumbs(context).map((crumb) => crumb.message)).toEqual(["a", "b"]);
 
     expect(transport.events.map(messagesOf)).toEqual([
       ["a", "b"],
@@ -1631,10 +1565,9 @@ describe("the breadcrumb trail in an event", () => {
         }),
     );
 
-    Scope.isolated("request", {}, () => {
-      record("a");
-      reporter.captureMessage("hello");
-    });
+    const context = aContext();
+    record(context, "a");
+    reporter.captureMessage(context, "hello");
 
     expect(seen).toEqual([["a"], ["a", "added"]]);
     expect(messagesOf(onlyEvent(transport.events))).toEqual(["a", "added"]);
@@ -1644,12 +1577,11 @@ describe("the breadcrumb trail in an event", () => {
     const { transport, capture } = aCapture();
     const sameSite = () => new Error("same");
 
-    Scope.isolated("request", {}, () => {
-      for (const message of ["first", "second"]) {
-        Scope.addBreadcrumb({ message, time: 1 });
-        capture({ kind: "exception", error: sameSite() }, { handled: true, source: "capture" });
-      }
-    });
+    const context = aContext();
+    for (const message of ["first", "second"]) {
+      context.addBreadcrumb({ message, time: 1 });
+      capture({ kind: "exception", context: context, error: sameSite() }, { handled: true, source: "capture" });
+    }
 
     expect(messagesOf(onlyEvent(transport.events))).toEqual(["first"]);
   });

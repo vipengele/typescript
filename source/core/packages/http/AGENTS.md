@@ -97,11 +97,12 @@ ADR-0035 (`0035-response-cache-revalidates-every-read-and-never-substitutes-a-st
   - The builder's default `authorize` is the `baseUrl` origin, never every request; a built client
     holds the bound filter, so `extend()` shares that instance and its origin.
 - `src/logging/` holds `./logging` (ADR-0032), never re-exported from the root: `logging-filter.ts`
-  (`loggingFilter`, `"logging"` at `Order.OBSERVABILITY`, one `"http request"` record per call; the
+  (`loggingFilter`, `"logging"` at `Order.OBSERVABILITY`, one `"http request"` record per call under
+  `ctx.execution`; the
   attributes are a thunk, `url.full` is redacted like a URL in a message, and a thrown value is described by
   `error.type`/`error.code`/a message with every URL in it redacted, never passed to the Logger as an
-  error) and `circuit-transitions.ts` (`logCircuitTransitions`, a `warn` per `circuit-state-changed`
-  event, subscribed only when called).
+  error) and `circuit-transitions.ts` (`logCircuitTransitions`, a `warn` under `ExecutionContext.root()`
+  per `circuit-state-changed` event, subscribed only when called).
 - `src/response-cache/` holds `./response-cache` (ADR-0035), never re-exported from the root:
   `response-cache-filter.ts` (`responseCacheFilter`, `"response-cache"` at `Order.RESPONSE_CACHE`,
   `ResponseCacheMode`), `store.ts` (the `ResponseStore` contract), `memory-store.ts`,

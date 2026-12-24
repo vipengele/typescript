@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { describe, expect, it, vi } from "vitest";
 import type { DeliveryRequest, DeliveryResponse } from "../delivery/delivery";
@@ -5,6 +6,8 @@ import { failingIndexedDb, memoryIndexedDb } from "../delivery/offline/fake-inde
 import { isLoggingConfigError } from "./config-error";
 import { Logging } from "./logging";
 import { createOtlpLogSink, type OtlpDropReason, type OtlpLogSinkOptions } from "./otlp-sink";
+
+const CTX = ExecutionContext.root();
 
 const URL_OK = "https://collector.example/v1/logs";
 
@@ -25,7 +28,7 @@ describe("createOtlpLogSink", () => {
   it("exports a logged record as an OTLP JSON POST", async () => {
     const { sink, provider, calls } = setup();
 
-    provider.logger("app.db").warn("slow query", { rows: 3 });
+    provider.logger("app.db").warn(CTX, "slow query", { rows: 3 });
     expect(await sink.flush()).toBe(true);
 
     expect(calls).toHaveLength(1);
@@ -41,12 +44,12 @@ describe("createOtlpLogSink", () => {
 
   it("passes static and thunk headers through", async () => {
     const fixed = setup({ headers: { authorization: "Bearer a" } });
-    fixed.provider.logger("x").info("m");
+    fixed.provider.logger("x").info(CTX, "m");
     await fixed.sink.flush();
     expect(fixed.calls[0]?.init.headers).toMatchObject({ authorization: "Bearer a", "content-type": "application/json" });
 
     const thunk = setup({ headers: () => ({ "x-key": "k" }) });
-    thunk.provider.logger("x").info("m");
+    thunk.provider.logger("x").info(CTX, "m");
     await thunk.sink.flush();
     expect(thunk.calls[0]?.init.headers).toMatchObject({ "x-key": "k" });
   });
@@ -55,7 +58,7 @@ describe("createOtlpLogSink", () => {
     const drops: [OtlpDropReason, number][] = [];
     const { sink, provider } = setup({ onDrop: (reason, count) => drops.push([reason, count]) }, 400);
 
-    provider.logger("x").info("m");
+    provider.logger("x").info(CTX, "m");
     await sink.flush();
 
     expect(drops).toEqual([["rejected", 1]]);
@@ -64,8 +67,8 @@ describe("createOtlpLogSink", () => {
   it("applies the given limits", async () => {
     const { sink, provider, calls } = setup({ limits: { maxBatchSize: 1 } });
 
-    provider.logger("x").info("a");
-    provider.logger("x").info("b");
+    provider.logger("x").info(CTX, "a");
+    provider.logger("x").info(CTX, "b");
     await sink.flush();
 
     expect(calls).toHaveLength(2);
@@ -75,7 +78,7 @@ describe("createOtlpLogSink", () => {
     const { sink, provider, calls } = setup();
 
     expect(await sink.close()).toBe(true);
-    provider.logger("x").info("late");
+    provider.logger("x").info(CTX, "late");
     await sink.flush();
 
     expect(calls).toHaveLength(0);
@@ -146,7 +149,7 @@ function heldIndexedDb() {
 
 function fixture(overrides: Partial<OtlpLogSinkOptions> = {}, status = 200) {
   const t = setup(overrides, status);
-  return { ...t, emit: () => t.provider.logger("x").info("m") };
+  return { ...t, emit: () => t.provider.logger("x").info(CTX, "m") };
 }
 
 function thrownBy(create: () => unknown): unknown {

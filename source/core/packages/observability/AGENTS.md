@@ -3,6 +3,8 @@
 The logger (`./logger`) and the error reporter (`./errors`), two entry points of one package.
 Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`,
 `pnpm format:check`).
+`logger/workerd.node.test.ts` bundles this package's `dist/` into `workerd`, so its test needs the
+package built first (`turbo.json` here, and the `setup` step in `.lydite/components.yml`).
 
 ## Logger emit path (`src/logger`)
 
@@ -13,7 +15,7 @@ Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `
   `onSinkError` are provider options wired from `logging.ts` (`logger.ts` cannot import it).
 - With no sink, `emitRecord` reads nothing (not the clock, attributes, thunk or error). A disabled
   call stops at the level check: the Logger allocates nothing and runs nothing. A call dropped by
-  sampling or the rate limit runs no thunk and reads no Scope, bindings or redaction; only a call a
+  sampling or the rate limit runs no thunk and reads no context, bindings or redaction; only a call a
   rate-limit rule covers reads the clock (once, in `admit`), and that time becomes the record's
   `time`. A throwing clock or `random` drops the call silently.
 - Policy state (`LogPolicy`: one token bucket and dropped counter per rate-limit rule, shared by every
@@ -54,12 +56,14 @@ Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `
   static layer after an already-evaluated thunk) merge into one fixed layer at `with()` time; a
   static layer after an unevaluated thunk stays its own layer. A child shares the parent's level
   resolver and `emit` settings getter, so live level changes reach it.
-- Record building (clock, Scope read, `normalizeAttributes`, `serializeError`, redaction,
-  `resource()`) runs in one guard: a throw drops the record silently. The Scope read
-  (`normalizeAttributes(snapshot(Scope.current()))`) has its own inner guard yielding `{}`, so a
-  throwing Scope never drops the record. Attributes merge through `mergeAttributes`
-  (`src/merge-attributes.ts`, shared with the reporter) as Scope < bindings < call, then are
-  redacted as one record. Each `Sink.write` has its own guard that reports to
+- Every emit method takes an `ExecutionContext` first (ADR-0043). `context-fields.ts` holds
+  `readContextFields` (`execution_context`, `correlation_id`, `request_id`, `upstream_id`,
+  `upstream_service`, `security_context`; never redacted) and `contextAttributes` (the context's
+  properties without the framework's three keys), shared with the reporter.
+- Record building (clock, context read, `normalizeAttributes`, `serializeError`, redaction,
+  `resource()`) runs in one guard: a throw, a non-context argument included, drops the record
+  silently. Attributes merge through `mergeAttributes` (`src/merge-attributes.ts`, shared with the
+  reporter) as context properties < bindings < call, then are redacted as one record. Each `Sink.write` has its own guard that reports to
   `onSinkError(error, source)`; every sink is tried and the caller never sees a throw.
 - Processors (`LogProcessor`: record in, record or `null` out): `builder.addProcessor` runs ahead of
   every sink, `addSink(sink, { processors })` after the global chain, ahead of that sink. A throw, a
@@ -67,18 +71,18 @@ Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `
   sinks, a per-sink one for that sink. Returned attributes are re-normalized and the result frozen.
   `build()` throws `LoggingConfigError` for invalid processors or options. `redactionProcessor(policy)`
   (`redaction-processor.ts`) is the opt-in per-sink extra (ADR-0017).
-- `trace` (`trace.ts`): after the sink check, `readActiveTrace` reads the active span from the
-  `opentelemetry.js.api.1` registry on `globalThis`, with no import of `@opentelemetry/api`
-  (optional peer `^1.9`, ADR-0021). No registry, no active span, malformed or all-zero ids, or a
-  throw gives no `trace` key. A processor may add, replace or strip `trace`; a returned one that is
-  not `{ traceId, spanId, flags }` with valid hex ids and integer flags fails closed like any
-  malformed return. The registry and context keys are OpenTelemetry internals, pinned by
-  `trace.contract.test.ts`, which runs against the real API. The json-lines formatter writes
-  `trace_id`/`span_id`.
+- `trace` (`trace.ts`): `readSpanTrace(context.span)` reads the span the context holds (ADR-0045);
+  OpenTelemetry's registry is never read, and `@opentelemetry/api` is not imported (optional peer
+  `^1.9`). No span, malformed or all-zero ids, or a throw gives no `trace` key. A processor's output
+  takes `trace` and the context fields from the record it was handed, so none can set or strip them.
+  `trace.contract.test.ts` runs against the real API. The json-lines formatter writes
+  `trace_id`/`span_id` and the context fields.
+- `Sink.write(record, resource, trail)`: `trail` is the context, typed `BreadcrumbTrail`; a
+  `BatchEntry` carries it. That arity is the `vipengele.logger.provider.v2` protocol.
 - The default warn path (`sinkErrorsOncePerSource: true`) warns once per sink or processor per
   configuration (identity `WeakSet`; `configure` and `reset` clear it, `override` does not); a
   host-supplied `onSinkError` receives every failure. A copy that finds another
-  `vipengele.logger.provider.<non-v1>` slot warns once, when its default provider is first resolved.
+  `vipengele.logger.provider.<non-v2>` slot warns once, when its default provider is first resolved.
 - Redaction is the fixed first stage, before any processor. It (`secretKeys` by default, `null` disables) covers `attributes` and every link of the
   error chain, including the JSON `message` of a synthetic link; it runs unbounded over input
   already bounded by normalization. The record message and an `Error`'s `message`/`stack` are not
@@ -111,12 +115,12 @@ Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `
 
 - `createOtlpLogSink` (`logger/otlp-sink.ts`, exported from `./logger`) returns an `OtlpLogSink`,
   `Sink & { flush, close }`. The sink owns its lifecycle, and the `Sink` interface, the provider and
-  the `vipengele.logger.provider.v1` slot protocol are unchanged (ADR-0022). It validates `url` and
+  the `vipengele.logger.provider.v2` slot protocol are unchanged (ADR-0022). It validates `url` and
   `limits` (`LoggingConfigError`) and adds no Node exit hook: the host awaits `close()`. The
   batching sink has an opt-in one (`flushOnExit`).
 - `createBatchingSink` (`logger/batching-sink.ts`, exported from `./logger`) returns a
   `BatchingSink`, `Sink & { flush, close }`, wrapping a `BatchSink` (`writeBatch(entries)`, each
-  entry a record with its own Resource) or a plain `Sink` replayed record by record. One batch is
+  entry a record with its own Resource and trail) or a plain `Sink` replayed record by record. One batch is
   in flight at a time, and a returned Promise is awaited before the next. `limits` take the delivery
   core's names and defaults (`maxQueueSize`, `maxBatchSize`, `scheduleDelayMs`), and a bad option
   throws `LoggingConfigError`. `onDrop(reason, count, error?)` reports `queue-full`, `failed` and
@@ -176,20 +180,20 @@ Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `
 
 ## Reporter pipeline (`src/errors/pipeline.ts`)
 
-- `enrich` merges `snapshot(Scope.current())` beneath the call's own attributes (the call wins on a
-  shared key). Each side is normalized separately, and a throw while reading the scope yields no scope
-  attributes rather than dropping the event. The Resource is never copied into events.
-- `enrich` also sets `trace` (`LogTrace`) from `readActiveTrace`, for every capture including global
-  handlers; no active span gives no `trace` key. Redaction never touches it. After processors and
-  `beforeSend`, a `trace` failing the `src/trace.ts` guards is dropped and the event kept, so a
-  transport never sees a malformed id.
+- Every capture takes an `ExecutionContext` first. `identityOf` reads its context fields and span
+  trace (a `serialized-exception` brings its record's), and `withIdentity` puts them back on whatever
+  a processor or `beforeSend` returns. A capture whose context is not one is dropped.
+- `enrich` merges `contextAttributes(context)` beneath the call's own attributes (the call wins on a
+  shared key), each side normalized separately. The Resource is never copied into events.
+  Redaction never touches the context fields or `trace`.
 - `enrich` also sets `breadcrumbs` for every input kind, a serialized exception included: `trailOf`
-  reads the current Unit of Work's buffer (`breadcrumbs(Scope.current())`, a throw gives none), runs
-  `beforeBreadcrumb` on a `structuredClone` of each crumb oldest first (a throw, `null` or non-object
-  drops that crumb), then keeps the newest `maxBreadcrumbs` (0..100, default 100, `ReporterConfigError`
-  otherwise) with `data` cut to `limits`; an empty trail leaves the key out. The buffer is never cleared.
-  Redaction covers each crumb's `data` and `message` (the message as an attribute value, so detectors scan it), not `category`/`level`; processors and
-  `beforeSend` see the trail; dedupe ignores it. A Scope's tag is an attribute, not a breadcrumb.
+  reads the trail of the capture's context (`contextBreadcrumbs`; a trail that is not an Execution
+  Context gives none), runs `beforeBreadcrumb` on a `structuredClone` of each crumb oldest first (a
+  throw, `null` or non-object drops that crumb), then keeps the newest `maxBreadcrumbs` (0..100,
+  default 100, `ReporterConfigError` otherwise) with `data` cut to `limits`; an empty trail leaves
+  the key out. The trail is never cleared. Redaction covers each crumb's `data` and `message` (the
+  message as an attribute value, so detectors scan it), not `category`/`level`; processors and
+  `beforeSend` see the trail; dedupe ignores it.
 - Stages: gate, `sampleRate`, normalize, `ignoreErrors`, enrich, redaction, processors, `beforeSend`,
   dedupe, rate limit, transport (ADR-0020). The Reporter owns policy drops and the Transport delivery
   drops; every drop still returns the id. `sampleRate` 1, `ignoreErrors` `[]`, `dedupe` on and
@@ -217,15 +221,16 @@ Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `
   hold no value; a key already set is never overwritten and a throw is swallowed (ADR-0016).
 - `createTestTransport` records `events` and `resources` as parallel arrays; the console transport
   does not print the Resource.
-- `./errors` re-exports `Scope` and the `Resource`, `ScopeAttributes`, `ScopeUser` types, not
-  `snapshot`. `Scope.setUser`/`setTag`/`setContext` write flat dotted attribute keys, so an event has
-  no `tags`, `user` or `contexts` field. `secretKeys` splits keys on every non-alphanumeric
-  character, so `session.id` from `Scope.setContext("session", { id })` is masked by default.
+- `./errors` re-exports `Scope` and the `Resource`, `Breadcrumb` and `ContextFields` types. An event
+  has no `tags`, `user` or `contexts` field. `secretKeys` splits keys on every non-alphanumeric
+  character, so a context property named `session.id` is masked by default.
 
 ## Automatic breadcrumbs (`src/errors/integrations/auto-breadcrumbs/`, `src/breadcrumb-suppression.ts`)
 
 - `autoBreadcrumbs` is an `Integration` recording console, fetch, XHR, navigation and click breadcrumbs
-  into the Scope trail. Each global is patched at most once per realm through a `globalThis` slot
+  into the Root Context's trail. Console, fetch and XHR are on by default only when `detectRuntime` says
+  `browser` or `worker`; elsewhere concurrent requests share that trail, so they need an explicit `true`
+  or options object. Each global is patched at most once per realm through a `globalThis` slot
   (`Symbol.for("vipengele:breadcrumbs:instrumentation:<type>:v1")`, `registry.ts`); every install joins
   the slot's list, the oldest live install's options apply, and a restore only undoes a property that
   still holds its own wrapper. Per-property patching is fallible: a failed assignment is skipped
@@ -242,23 +247,22 @@ Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `
   pipeline (`createLoggerSink`, wired in `reporter.ts`). It reports each record with an `error` at
   `minLevel` (default `"error"`) or above as a handled event, mechanism `{ handled: true, source:
   "logger" }`, the record's level, its attributes plus `logger.category` and `logger.message`, the
-  record's `trace` (else the active span) and the reporter's clock for `time`. `enrich` takes its
-  attributes from the record alone, since they already carry the Scope from when it was written; it
-  reads the Scope only for the breadcrumb trail. An invalid `minLevel`
+  record's context fields and `trace`, and the reporter's clock for `time`. `enrich` takes its
+  attributes from the record alone, since they already carry the context's properties; the trail is
+  the one `write` was handed. An invalid `minLevel`
   throws `ReporterConfigError`. A write during the same sink's own capture is not reported (synchronous
   re-entrancy guard), only recorded as a breadcrumb. After `close()` it behaves like `captureException` after close; there is no
   reporter closed flag. Every stage applies (ADR-0026).
 - Unless `{ breadcrumbs: false }`, `write` then records every received record (even one with no error
-  or below `minLevel`) through `Scope.addBreadcrumb` as `{ time, message, category, level }`, no data,
-  into the Unit of Work current when `write` runs, after capturing, so the event's own trail ends
-  before the record. A record arriving during the sink's own capture is recorded, not reported. Wrapped
-  in `createBatchingSink` it records into whatever Unit of Work is current at flush: add it directly or
-  pass `{ breadcrumbs: false }`. Logger thresholds apply (warn+ for an unconfigured category).
+  or below `minLevel`) into the trail `write` was handed, as `{ time, message, category, level }`, no
+  data, after capturing, so the event's own trail ends before the record. A record arriving during the
+  sink's own capture is recorded, not reported. Wrapped in `createBatchingSink` an event carries the
+  trail as it is at flush. Logger thresholds apply (warn+ for an unconfigured category).
 - It captures through an internal `serialized-exception` kind, not public: the error is already a
   `SerializedError`, so `serializeError` is skipped, but it is lifted to an `ExceptionRecord` (frames,
-  `cause`/`errors` chain) like a thrown value, and its own `trace` wins over the live span. It is
+  `cause`/`errors` chain) like a thrown value, with the record's own `trace`. It is
   bounded by the logger's serialization limits, not `limits(...)`, except frames cut to `maxBreadth`.
-- `src/trace.ts` holds `readActiveTrace`, `LogTrace` and the guards, shared by `./logger` and
+- `src/trace.ts` holds `readSpanTrace`, `LogTrace` and the guards, shared by `./logger` and
   `./errors`. `logger/` never imports from `errors/`; `src/logger/no-errors-import.node.test.ts`
   enforces it. Shipped `errors/` source imports only types from `logger/` (`LogRecord`, `Sink`, via `import type`);
   its tests may value-import it.

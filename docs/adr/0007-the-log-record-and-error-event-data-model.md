@@ -84,7 +84,7 @@ interface Breadcrumb {
 | `attributes` | `attributes` (nested maps and arrays are valid `AnyValue`s) |
 | `error` / `exception` | `exception.type` and `exception.message` from the outermost error; `exception.stacktrace` as the whole chain in the JVM's `Caused by:` layout |
 | `trace` | `traceId`, `spanId`, `flags` |
-| the root Scope | `ResourceLogs.resource`, once per payload |
+| the Resource | `ResourceLogs.resource`, once per payload |
 
 OpenTelemetry's names are the vocabulary of one Transport; `message`, `level` and `category` are
 what a Sink author expects. The error stays a structured tree inside the process because flattening
@@ -133,11 +133,11 @@ exception, and the logger bridge only adds frames rather than translating.
 
 ## The Resource is sent once
 
-The root Scope (ADR-0006) is the Resource — `service.name`, `service.version`,
+The Resource `Scope.resource()` returns — `service.name`, `service.version`,
 `deployment.environment.name`, `process.runtime.name` and the other reserved keys listed in
 `0016-release-environment-and-runtime-context-are-resource.md` — and is not copied into records or
-events. `attributes` is the chain from the default scope inward. Sinks receive the Resource
-alongside each record, as `write(record, resource)`, and Transports receive it as the second
+events. `attributes` starts from the Execution Context's properties (ADR-0043). Sinks receive the
+Resource alongside each record, as `write(record, resource, trail)`, and Transports receive it as the second
 argument of `send(event, resource)` (ADR-0010), read once per event at capture, before any stage,
 and handed to the Transport unchanged; each attaches it once per payload.
 
@@ -150,14 +150,13 @@ and handed to the Transport unchanged; each attaches it once per payload.
 - **Breadcrumbs** are the trail of recent events in the Unit of Work — records, requests,
   navigations, clicks. **Superseded by ADR-0006**: there is no separate buffer, and a scope's `tag`
   is its Breadcrumb, so the `Breadcrumb[]` shape and rolling-buffer description above belong to a
-  design this repo no longer builds. An Error Event's trail is the tagged ancestors of the Scope it
-  was raised in, read by walking up from that Scope, not copied at capture. **ADR-0027 supersedes
-  that in turn**: the event carries `breadcrumbs?: Breadcrumb[]`, a snapshot of a bounded
-  per-Unit-of-Work buffer.
-- **No separate `tags`, `extra` or `user`**, unlike Sentry: everything is `attributes`, and
-  `Scope.setUser` writes OpenTelemetry's `user.*` keys, `Scope.setTag` the plain key and
-  `Scope.setContext` `name.field` keys (ADR-0006). Which attributes a backend indexes is the
-  Transport's decision.
+  design this repo no longer builds. **ADR-0027 supersedes that in turn**: the event carries
+  `breadcrumbs?: Breadcrumb[]`, a snapshot of the bounded buffer of the Unit of Work of the Execution
+  Context it was captured under (ADR-0043).
+- **No separate `tags`, `extra` or `user`**, unlike Sentry: an application's values are
+  `attributes`, and who the execution runs as is `security_context`, one of the Execution Context's
+  identity fields that a Log Record and an Error Event carry beside them (ADR-0043). Which attributes
+  a backend indexes is the Transport's decision.
 - **Redaction before the Transport.** A stage after enrichment and before the processors redacts the
   merged `attributes`, `mechanism.data` and every link of the exception chain with the Reporter's
   policy (`secretKeys` by default, `null` disables), the links as the logger redacts a record's

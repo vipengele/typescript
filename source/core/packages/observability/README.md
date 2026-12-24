@@ -5,7 +5,7 @@ Structured logging and error reporting for the browser and Node, as two entry po
 | Entry point | What it is |
 |-------------|------------|
 | `@vipengele/ts-core-observability/logger` | Category-scoped loggers with configurable levels, sinks and redaction |
-| `@vipengele/ts-core-observability/errors` | An error reporter: capture, normalization, scopes, redaction and pluggable transports |
+| `@vipengele/ts-core-observability/errors` | An error reporter: capture, normalization, breadcrumbs, redaction and pluggable transports |
 
 An application that only logs imports only `/logger` and bundles none of the reporter.
 
@@ -48,27 +48,37 @@ const provider = Logging.createProvider((b) => b.addLevels({ "*": "trace" })); /
 - **Two copies agree** — the default provider and the level table live behind shared `globalThis`
   slots, so a level raised through one copy reaches Loggers created by another.
 
-**Emitting** — a `Logger` has six emit methods. The first three take no error; the last three take
-the thrown value ahead of the attributes:
+**Emitting** — a `Logger` has six emit methods. Each takes the `ExecutionContext` the call runs
+under first, and there is no form without a context. The
+first three take no error; the last three take the thrown value ahead of the attributes:
 
 ```ts
-log.trace(message, attributes?);
-log.debug(message, attributes?);
-log.info(message, attributes?);
-log.warn(message, error?, attributes?);
-log.error(message, error?, attributes?);
-log.fatal(message, error?, attributes?);
-
-log.info("saved", { documentId: 7 });
-log.error("save failed", caught, { documentId: 7 });
+log.trace(ctx, message, attributes?);
+log.debug(ctx, message, attributes?);
+log.info(ctx, message, attributes?);
+log.warn(ctx, message, error?, attributes?);
+log.error(ctx, message, error?, attributes?);
+log.fatal(ctx, message, error?, attributes?);
 ```
+
+```ts
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+
+const ctx = ExecutionContext.root().newUnitOfWork("save document");
+
+log.info(ctx, "saved", { documentId: 7 });
+log.error(ctx, "save failed", caught, { documentId: 7 });
+```
+
+Code with no execution of its own passes `ExecutionContext.root()`. The examples below use a `ctx`
+made this way.
 
 Either `attributes` argument may be a function, `AttributesThunk` (`() => AttributesInput`, a type
 exported from `@vipengele/ts-core-observability/logger`), computed only when the record is written:
 
 ```ts
-log.debug("state", () => ({ snapshot: expensiveSnapshot() })); // runs only if a debug record is written
-log.error("save failed", caught, () => ({ documentId: doc.id }));
+log.debug(ctx, "state", () => ({ snapshot: expensiveSnapshot() })); // runs only if a debug record is written
+log.error(ctx, "save failed", caught, () => ({ documentId: doc.id }));
 ```
 
 - **Dispatch** — only the `attributes` argument is read as a thunk. In `warn`, `error` and `fatal` a
@@ -86,8 +96,8 @@ log.error("save failed", caught, () => ({ documentId: doc.id }));
 
 A call below the level in force does nothing. One that passes the check becomes a `LogRecord`:
 `time` (epoch milliseconds with a sub-millisecond fraction), `level`, `category`, `message`,
-`attributes`, and, when the call passed one, `error`, the thrown value serialized with its whole
-`cause`/`errors` chain.
+`attributes`, the context fields below, and, when the call passed one, `error`, the thrown value
+serialized with its whole `cause`/`errors` chain.
 
 **Bindings** — `log.with(attributes)` returns a new `Logger` for the same category whose records
 carry those attributes:
@@ -95,7 +105,7 @@ carry those attributes:
 ```ts
 const requestLog = log.with({ requestId: "abc" });
 
-requestLog.info("saved", { documentId: 7 }); // attributes: { requestId, documentId }
+requestLog.info(ctx, "saved", { documentId: 7 }); // attributes: { requestId, documentId }
 requestLog.with({ requestId: "def" }); // overrides the parent's requestId
 ```
 
@@ -112,9 +122,9 @@ requestLog.with({ requestId: "def" }); // overrides the parent's requestId
 ```ts
 const sessionLog = log.with(() => ({ user: currentUser().id }));
 
-sessionLog.debug("not written"); // below the level: the thunk does not run
-sessionLog.info("opened"); // first record with a sink: the thunk runs, the result is kept
-sessionLog.info("saved"); // reuses the kept result
+sessionLog.debug(ctx, "not written"); // below the level: the thunk does not run
+sessionLog.info(ctx, "opened"); // first record with a sink: the thunk runs, the result is kept
+sessionLog.info(ctx, "saved"); // reuses the kept result
 ```
 
 - **At most once** — the thunk runs at the bound Logger's first record that passes the level check
@@ -125,42 +135,46 @@ sessionLog.info("saved"); // reuses the kept result
   runs the thunk at its own first record, so parent and child can hold different values.
 - **Order** — `with(thunk).with({ x })` lets the static `x` win over the same key from the thunk. A
   thunk always makes a new Logger, even though `with({})` returns the same one.
-- **The first record decides** — a thunk that reads ambient context such as the Scope captures the
-  context of that first record for every later one. A value that follows each record belongs in
-  the Scope's attributes, not in a bound thunk.
+- **The first record decides** — a thunk that reads changing state captures its value at that first
+  record for every later one. A value that follows each record belongs in a property of its
+  `ExecutionContext`, not in a bound thunk.
 
-**Scope attributes** — every record that passes the level check and has a sink also carries the
-attributes of the ambient `Scope` chain (`snapshot(Scope.current())`, from `./scope` of
-`@vipengele/ts-core-common`), never the Resource keys. Attributes merge from least to most
-specific: Scope, then the Logger's bindings, then the call's own attributes, the more specific layer
-winning a shared key. Each layer is normalized separately; the reporter merges its events with the
-same helper. If reading the Scope throws, the record is emitted without its Scope attributes.
+**What the context supplies** — a record carries the properties of its `ExecutionContext` and of the
+context's ancestors in `attributes`, never the Resource keys. Attributes merge from least to most
+specific: context properties, then the Logger's bindings, then the call's own attributes, the more
+specific layer winning a shared key. Each layer is normalized separately; the reporter merges its
+events with the same helper.
 
-- **Browser** — without an async-context carrier, the Scope is lost after an `await` (ADR-0006), so
-  a record emitted after one carries no Scope attributes. Bind what must survive an `await` with
-  `with`.
-- **Cost** — the Scope is read on every record that passes the level check and has a sink; there is
-  no opt-out. The same rule governs the rest of the work: an attributes thunk, the clock and the
-  emit settings run once per record, after the level and sink checks.
+Beside `attributes`, and never redacted, a record carries the context fields, typed `ContextFields`:
+`execution_context` (`{ id, chain, entry_point }`, the chain joined by `,`), always present, and
+`correlation_id`, `request_id`, `upstream_id`, `upstream_service` and `security_context`
+(`{ id, principal_kind, principal_id }`) where the context has them. All are read when the record is
+built, so nothing is lost across an `await`. A first argument that is not an `ExecutionContext`,
+which only untyped code can pass, drops the record.
+
+- **Cost** — the context is read on every record that passes the level check and has a sink. An
+  attributes thunk, the clock and the emit settings likewise run once per record, after the level and
+  sink checks.
 
 **Hot path** — a disabled call makes the Logger allocate nothing and run nothing: no thunk, clock,
-Scope read or emit settings read. A category with nothing configured resolves through one shared,
+context read or emit settings read. A category with nothing configured resolves through one shared,
 frozen level entry. What the caller writes is its own cost: an arrow function inline at a disabled
 call site still allocates a closure, which the Logger cannot avoid. The free guard is
 `enabled`:
 
 ```ts
 if (log.enabled("debug")) {
-  log.debug("state", { snapshot: expensiveSnapshot() });
+  log.debug(ctx, "state", { snapshot: expensiveSnapshot() });
 }
 ```
 
 The test suite checks this in both runtimes (nothing runs for a disabled or sinkless call) and in
 Node (heap growth of 1e5 disabled calls with one hoisted thunk stays under 256 KB).
 
-**Sinks** — a `Sink` is an object with `write(record, resource)`, where `resource` is the `Resource`
-in force when the record was emitted; that `(record, resource)` arity is part of the
-`vipengele.logger.provider.v1` protocol. `builder.addSink(sink)` adds one, and every sink receives
+**Sinks** — a `Sink` is an object with `write(record, resource, trail)`, where `resource` is the
+`Resource` in force when the record was emitted and `trail`, typed `BreadcrumbTrail`, records a
+breadcrumb into the trail of the context it was emitted under; that `(record, resource, trail)` arity
+is part of the `vipengele.logger.provider.v2` protocol. `builder.addSink(sink)` adds one, and every sink receives
 every record in the order added (`createTestSink` is the sink for asserting on them in a test, see
 **The test sink** below):
 
@@ -185,11 +199,10 @@ Logging.configure((b) => b.addSink({ write: (record) => records.push(record) }))
   `onSinkError(error, source)` receives every failure, with the failing sink or processor as
   `source`, unless it also sets `sinkErrorsOncePerSource: true`.
 - **Another record protocol** — a copy that finds a `vipengele.logger.provider.<version>` slot other
-  than `v1` on `globalThis` warns once, the first time its default provider is resolved: sinks
+  than `v2` on `globalThis` warns once, the first time its default provider is resolved: sinks
   configured on one protocol do not receive the other's records.
 - **A throwing clock or redaction policy** drops the record silently: no sink receives it, and the
-  caller does not see the throw. A throwing Scope read is the exception: the record is emitted
-  without its Scope attributes.
+  caller does not see the throw.
 - **An async `write`** — a promise returned by `write` is neither awaited nor observed, so a
   rejecting async `write` is the sink's own to handle.
 
@@ -256,13 +269,14 @@ oldest first and aligned by index; `find(criteria)` returns a fresh array of the
 every field given, and `find({})` returns a copy of all of them:
 
 ```ts
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { Logging, createTestSink } from "@vipengele/ts-core-observability/logger";
 
 const sink = createTestSink();
 const provider = Logging.createProvider((builder) => builder.addLevels({ "*": "info" }).addSink(sink));
 
-provider.logger("app.db.pool").info("connected", { host: "db1" });
-provider.logger("app.http").info("listening", { port: 8080 });
+provider.logger("app.db.pool").info(ExecutionContext.root(), "connected", { host: "db1" });
+provider.logger("app.http").info(ExecutionContext.root(), "listening", { port: 8080 });
 
 const found = sink.find({ category: "app.db", attributes: { host: "db1" } });
 
@@ -312,11 +326,13 @@ The three formatters:
 
 - **`jsonLinesFormatter`** — one JSON object per line, keyed `time`, `level`, `category`,
   `message`, `attributes`, `error` (absent without one), `trace_id` and `span_id` (absent without a
-  trace; see **Trace correlation**) and `resource`. `time` stays the record's
+  trace; see **Trace correlation**), the context fields (`execution_context`, `correlation_id`,
+  `request_id`, `upstream_id`, `upstream_service`, `security_context`, each absent when the record
+  lacks it) and `resource`. `time` stays the record's
   epoch milliseconds as a number, sub-millisecond fraction included.
 
   ```text
-  {"time":1760000000123.456,"level":"info","category":"app.checkout","message":"order placed","attributes":{"orderId":"o-1"},"resource":{"service.name":"checkout"}}
+  {"time":1760000000123.456,"level":"info","category":"app.checkout","message":"order placed","attributes":{"orderId":"o-1"},"execution_context":{"id":"<id>","chain":"<root id>,<id>","entry_point":"place order"},"correlation_id":"<id>","resource":{"service.name":"checkout"}}
   ```
 
 - **`ansiFormatter`** — one coloured line for a terminal: a dim UTC ISO 8601 time, the level in its
@@ -471,7 +487,7 @@ no sink is in force.
 
 A category can sample its records and cap their rate, so a hot loop at `debug` cannot flood a sink.
 Both checks run before the record is built: a dropped call runs no attributes thunk and reads
-neither the Scope, the bindings nor the redaction policy.
+neither the context, the bindings nor the redaction policy.
 
 ```ts
 Logging.configure((b) =>
@@ -522,8 +538,8 @@ Logging.configure((b) =>
 
 ### Trace correlation
 
-A record written while an OpenTelemetry span is active carries it in a top-level `trace` field, with
-no import and no configuration:
+A record written under an `ExecutionContext` that holds a span carries it in a top-level `trace`
+field:
 
 ```ts
 interface LogTrace {
@@ -534,48 +550,38 @@ interface LogTrace {
 ```
 
 ```ts
-import { Logging, type LogRecord } from "@vipengele/ts-core-observability/logger";
+import { trace } from "@opentelemetry/api";
 
-Logging.configure((b) =>
-  b.addLevels({ "*": "info" }).addSink({
-    write(record: LogRecord) {
-      if (record.trace !== undefined) {
-        ship({ ...record, trace_id: record.trace.traceId });
-      }
-    },
-  }),
-);
+trace.getTracer("checkout").startActiveSpan("place order", (span) => {
+  log.info(ctx.withSpan(span), "order placed"); // record.trace is the span's
+  span.end();
+});
 ```
 
-- **Detection** — the logger reads the active span from the global registry `@opentelemetry/api`
-  keeps for itself, synchronously, while the record is created and only for a call that passes the
-  level check and has a sink. The package never imports `@opentelemetry/api`; the `^1.9` optional
-  peer documents the range the registry layout is tested against, and an application without
-  OpenTelemetry installs and bundles nothing extra.
-- **Absent** — with no OpenTelemetry, no registered context manager, no active span, all-zero ids
-  (the no-op tracer's) or a read that throws, the record has no `trace` field and is still written.
-  Nothing reaches `onSinkError`.
+- **Source** — the span the context holds (`ctx.withSpan(span)`) is the only source (ADR-0045).
+  OpenTelemetry's registry is not read, so a span that is merely active is not seen. The package
+  never imports `@opentelemetry/api`; any object with `spanContext()` is a span, and the `^1.9`
+  optional peer documents the range tested against.
+- **Absent** — with no span, all-zero ids (the no-op tracer's) or a span that throws, the record has
+  no `trace` field and is still written. Nothing reaches `onSinkError`.
 - **Not redacted** — `trace` holds identifiers of a fixed shape, not caller data, so the built-in
   redaction does not touch it.
-- **Processors** — a `LogProcessor` may add, replace or strip `trace`. A `trace` that is not an
-  object with a valid `traceId`, `spanId` and integer `flags` fails closed like any malformed
-  return: the record is dropped for the sinks that processor guards (ADR-0017).
-- **Formatters** — `jsonLinesFormatter` writes `trace_id` and `span_id` after `error` and before
-  `resource`, and omits both without a trace; the flags are not written. `ansiFormatter`,
-  `browserFormatter` and `createTestSink` show nothing of the trace; the test sink keeps the record,
-  so `sink.records[0]?.trace` is there to assert on.
+- **Processors** — a `LogProcessor` cannot add, replace or strip `trace` or a context field: its
+  output takes them from the record it was handed.
+- **Formatters** — `jsonLinesFormatter` writes `trace_id` and `span_id` after `error`, and omits both
+  without a trace; the flags are not written. `ansiFormatter`, `browserFormatter` and
+  `createTestSink` show nothing of the trace; the test sink keeps the record, so
+  `sink.records[0]?.trace` is there to assert on.
 
 ```text
-{"time":1760000000123.456,"level":"info","category":"app.checkout","message":"order placed","attributes":{},"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"b7ad6b7169203331","resource":{}}
+{"time":1760000000123.456,"level":"info","category":"app.checkout","message":"order placed","attributes":{},"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"b7ad6b7169203331","execution_context":{"id":"<id>","chain":"<root id>,<id>","entry_point":"place order"},"resource":{}}
 ```
 
-An Error Event carries the same active span as `trace`, typed `LogTrace`, for every capture,
-global handlers included; with no active span the event has no `trace` key. Redaction never touches
-it, and a `trace` that fails the same id and flag checks after processors and `beforeSend` is dropped
-while the event is kept. A record reported through the reporter's logger sink keeps its own `trace`
-(see [Logger integration](#logger-integration)).
+An Error Event carries the span its capture's context holds as `trace`, typed `LogTrace`, under the
+same rules: processors and `beforeSend` cannot change it. A record reported through the reporter's
+logger sink keeps its own `trace` (see [Logger integration](#logger-integration)).
 
-`LogTrace` is exported from `./logger`. See ADR-0021 for why the registry is read rather than imported.
+`LogTrace` is exported from `./logger`.
 
 ### OTLP export
 
@@ -645,7 +651,7 @@ await otlp.close();
   refuse it, and a cross-origin beacon with an `application/json` body is blocked by the browser.
   A `keepalive` fetch carries headers and the same budget.
 - **Mapping** — a record becomes an OTLP log record by the mapping of ADR-0007: severity (the
-  `severityText` is the upper-case level name, such as `"ERROR"`), the attributes, the error chain, and `trace` as the trace and span ids. Records group by Resource, then
+  `severityText` is the upper-case level name, such as `"ERROR"`), the attributes, the error chain, the context fields as attributes under their own names, and `trace` as the trace and span ids. Records group by Resource, then
   by category, which becomes the instrumentation scope.
 
 ### Batching
@@ -679,8 +685,8 @@ await batching.close();
 `LoggingConfigError`.
 
 - **Wrapping a `BatchSink`** — a `BatchSink` is `{ writeBatch(entries) }`, returning `void` or a
-  `Promise`. Each `BatchEntry` is `{ record, resource }` and carries the Resource its record was
-  written under, which can differ from entry to entry. One batch is in flight at a time: a returned
+  `Promise`. Each `BatchEntry` is `{ record, resource, trail }` and carries the Resource and the
+  breadcrumb trail its record was written with, which can differ from entry to entry. One batch is in flight at a time: a returned
   Promise is awaited before the next batch starts. When the inner has `writeBatch` it is used, even
   if it also has `write`.
 - **Wrapping a plain `Sink`** — its `write` is called for each record of a batch, in order. A record
@@ -736,18 +742,25 @@ The names `BatchSink`, `BatchEntry`, `BatchingSink`, `BatchingSinkOptions`, `Bat
 `./errors`, to name what `builder.clock()` takes) — and a `configure` callback that adds to them:
 
 ```ts
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createConsoleTransport, createReporter } from "@vipengele/ts-core-observability/errors";
 
 const reporter = createReporter((builder) => builder.transport(createConsoleTransport()));
 
+const ctx = ExecutionContext.root().newUnitOfWork("checkout");
+
 try {
   riskyThing();
 } catch (error) {
-  reporter.captureException(error, { attributes: { userId: 42 } });
+  reporter.captureException(ctx, error, { attributes: { userId: 42 } });
 }
 
-reporter.captureMessage("checkout started", "info");
+reporter.captureMessage(ctx, "checkout started", "info");
 ```
+
+Both capture methods, `captureException(context, error, options?)` and
+`captureMessage(context, message, level?)`, take an `ExecutionContext` first; work with none of its
+own passes `ExecutionContext.root()`. `options` is `CaptureOptions`, `{ attributes?, level? }`.
 
 Every capture method turns its argument into an `ErrorEvent` — one normalized shape for a caught
 error and its whole `cause`/`errors` chain, or a plain message — and hands it to the reporter's
@@ -788,7 +801,7 @@ flushes, then turns every later `send` into a no-op.
 capture, but the event reaches nowhere: it is dropped once the pipeline runs. `flush` and `close`
 resolve `true` in that case, since there is nothing to wait on.
 
-**An unknown level** — a `CaptureContext.level` or `captureMessage` level that is not one of the six
+**An unknown level** — a `CaptureOptions.level` or `captureMessage` level that is not one of the six
 `Level` values (or is absent) becomes `"error"`.
 
 ### HTTP transport
@@ -960,6 +973,8 @@ drains it, and so does `globalHandlers` under an `"exit"` policy, which waits up
     array.
   - `breadcrumbs`, when the event carries any, is `vipengele.breadcrumbs`, an array of kvlists
     (`time`, `message`, `category`, `level`, `data`; a field the crumb lacks is omitted), oldest first.
+  - The context fields are attributes under their own names, `execution_context` and
+    `security_context` as kvlists.
   - The event's own attributes come first. A key the encoder writes wins over an event attribute of
     the same name.
 - **Not mapped** — the parsed stack frames are not sent as structure; the stacktrace text carries
@@ -978,7 +993,7 @@ Reporter, and the builder configures it. Every capture runs these stages in orde
 2. `sampleRate`
 3. normalize
 4. `ignoreErrors`
-5. enrich (Scope attributes, `trace` and the breadcrumb trail)
+5. enrich (context properties and fields, `trace` and the breadcrumb trail)
 6. redaction
 7. processors
 8. `beforeSend`
@@ -1003,7 +1018,7 @@ type ErrorEventProcessor = (event: ErrorEvent) => ErrorEvent | null;
 | `dedupe(enabled: boolean)` | `true` | Drops an event that repeats the last one that passed. |
 | `rateLimit(limit: false \| RateLimitOptions)` | `{ burst: 60, perMinute: 60 }` | A token bucket; `false` turns it off. |
 | `maxBreadcrumbs(n: number)` | `100` | The most breadcrumbs an event carries, 0 to 100; the newest are kept. |
-| `beforeBreadcrumb(hook: (crumb: Breadcrumb) => Breadcrumb \| null)` | none | Maps each breadcrumb at attach time; `null` drops it. See Scopes. |
+| `beforeBreadcrumb(hook: (crumb: Breadcrumb) => Breadcrumb \| null)` | none | Maps each breadcrumb at attach time; `null` drops it. See [Execution contexts and breadcrumbs](#execution-contexts-and-breadcrumbs). |
 
 `RateLimitOptions` is `{ burst: number; perMinute: number }`: `burst` a finite number of at least 1, since a bucket holding less than one token never lets an event pass, and `perMinute` a positive finite number. An invalid
 argument throws `ReporterConfigError` and leaves the builder unchanged.
@@ -1032,65 +1047,56 @@ argument throws `ReporterConfigError` and leaves the builder unchanged.
 
 To deliver every handled event, call `dedupe(false)` and `rateLimit(false)`.
 
-### Scopes
+### Execution contexts and breadcrumbs
 
-An Error Event's `attributes` carry the ambient `Scope` chain beneath the call's own attributes: the
-attributes of every Scope between the current one and the root, the innermost winning, then the
-`attributes` passed to the capture call, which win on a shared key. Each side is normalized
-separately and bounded by the reporter's limits (`maxBreadth`, 100 entries by default). The Resource
-(see Release, environment and runtime context for its keys) is not copied into events; a `Transport`
-receives it as the second argument of `send`.
-
-`./errors` re-exports `Scope` and the `Resource`, `ScopeAttributes` and `ScopeUser` types from
-`@vipengele/ts-core-common/scope`, so a reporter-only application needs one import:
+An Error Event's `attributes` carry the properties of the capture's `ExecutionContext` and of its
+ancestors beneath the call's own attributes, which win on a shared key. Each side is normalized
+separately and bounded by the reporter's limits (`maxBreadth`, 100 entries by default). The event
+also carries the context fields a Log Record does (`execution_context`, `correlation_id`,
+`request_id`, `upstream_id`, `upstream_service`, `security_context`) beside `attributes`, never
+redacted; no processor and no `beforeSend` can remove or change them. The Resource (see Release,
+environment and runtime context for its keys) is not copied into events; a `Transport` receives it as
+the second argument of `send`.
 
 ```ts
-import { Scope } from "@vipengele/ts-core-observability/errors";
+import { contextKey, ExecutionContext, userPrincipal } from "@vipengele/ts-core-common/execution-context";
 
-Scope.setResource({ "service.name": "checkout", "service.version": "1.4.2" }); // once, at startup
+const region = contextKey<string>("region");
+const orderId = contextKey<string>("order_id");
 
-Scope.isolated("http-request", { requestId: "abc" }, () => {
-  Scope.setUser({ id: "u-42", email: "ada@example.com" }); // user.id, user.email
-  Scope.setTag("region", "eu-west"); // region
-  Scope.setContext("cart", { id: "c-9", items: 3 }); // cart.id, cart.items
+const request = ExecutionContext.root().newUnitOfWork("POST /checkout");
+request.authenticate(userPrincipal("u-42")); // security_context.principal_id
+request.set(region, "eu-west");
 
-  Scope.inherit("checkout", { step: "payment" }, () => {
-    reporter.captureException(error, { attributes: { orderId: 7 } });
-    // attributes: { requestId, user.id, user.email, region, cart.id, cart.items, step, orderId }
-  });
-});
+const payment = request.child("payment");
+payment.set(orderId, "o-9");
+reporter.captureException(payment, error, { attributes: { amount: 7 } });
+// attributes: { region, order_id, amount }
 ```
 
-- **`Scope.setResource(partial)`** merges the Resource keys into the realm's one root, in
-  place: Loggers and Reporters already built read the merged values. A key that is `undefined` or
-  not a string is skipped, never cleared or coerced; an unknown key is ignored; it never throws.
-  `Scope.resource()` returns a frozen snapshot per call.
-- **`Scope.setUser({ id, email, username })`**, **`Scope.setTag(key, value)`** and
-  **`Scope.setContext(name, data)`** write flat dotted attribute keys to the current Scope:
-  `user.id`, `user.email` and `user.username`; the plain `key`; and `name.field`, one level deep.
-  Every key is validated before any is written, so a Resource key throws `ReservedScopeKeyError`
-  and leaves nothing written. `setContext` needs a non-empty string `name`, else a `TypeError`.
-  The event gains no `tags`, `user` or `contexts` field.
+`./errors` re-exports `Scope` (`resource`, `setResource`) and the `Resource`, `Breadcrumb` and
+`ContextFields` types. The event has no `tags`, `user` or `contexts` field.
 
-**Breadcrumbs** — `Scope.addBreadcrumb({ message, category?, level?, data?, time? })` records one
-step into the current Unit of Work's trail. Every Scope of a Unit of Work (an `isolated` Scope and
-the `inherit` Scopes beneath it) shares one buffer, which keeps the newest 100 entries; outside any
-`isolated` Scope the default Scope holds its own. `data` is normalized and the entry frozen when it
-is recorded, and `time` (epoch milliseconds) defaults to the system clock. The call never throws: an
+**Breadcrumbs** — `context.addBreadcrumb({ message, category?, level?, data?, time? })` records one
+step into the trail of the context's Unit of Work. `child` shares its parent's trail, which keeps the
+newest 100 entries. `newUnitOfWork` and `continueFrom` begin a fresh one, except in a browser page or
+web worker, where every context shares one. `data` is normalized and the entry frozen when it is
+recorded, and `time` (epoch milliseconds) defaults to the system clock. The call never throws: an
 input without a string `message` is dropped.
 [Automatic breadcrumbs](#automatic-breadcrumbs) records console, `fetch`, `XMLHttpRequest`, navigation and
-click crumbs without a call to `addBreadcrumb`; it redacts their URLs when it records them, and leaves
+click crumbs without a call to `addBreadcrumb`, the first three by default only in a browser page or a
+worker; it redacts their URLs when it records them, and leaves
 console messages and click selectors to the redaction stage, like any other crumb.
 
 ```ts
-Scope.isolated("http-request", { requestId: "abc" }, () => {
-  Scope.addBreadcrumb({ message: "cart loaded", category: "checkout", data: { items: 3 } });
-  reporter.captureException(error); // event.breadcrumbs: [{ time, message: "cart loaded", ... }]
-});
+const request = ExecutionContext.root().newUnitOfWork("POST /checkout");
+
+request.addBreadcrumb({ message: "cart loaded", category: "checkout", data: { items: 3 } });
+reporter.captureException(request, error); // event.breadcrumbs: [{ time, message: "cart loaded", ... }]
 ```
 
 - **`event.breadcrumbs`** — set in the enrich stage, for every capture including one that comes from
-  `reporter.loggerSink()`: the current Unit of Work's trail, oldest first. With an empty trail the
+  `reporter.loggerSink()`: the trail of the capture's context, oldest first. With an empty trail the
   field is absent. The trail is only read, never cleared.
 - **`builder.maxBreadcrumbs(n)`** — the most breadcrumbs an event carries, an integer from 0 to 100
   (default 100). The newest `n` are kept; `0` attaches none. Anything else throws
@@ -1103,7 +1109,7 @@ Scope.isolated("http-request", { requestId: "abc" }, () => {
   `category` and `level` are not scanned. Processors and `beforeSend` see the redacted trail, and
   deduplication ignores it. A crumb's `data` is cut to the reporter's `limits` as the event's
   attributes are.
-- A Scope's tag is an attribute, not a breadcrumb: `setTag` writes a key that rides in `attributes`.
+- A context's entry point is not a breadcrumb.
 
 **Redaction** — on by default, using the `secretKeys` preset from `@vipengele/ts-core-redaction`. A
 stage after enrichment and before the processors applies the policy to the merged `attributes`, to
@@ -1117,15 +1123,12 @@ const reporter = createReporter((builder) => builder.transport(createConsoleTran
 ```
 
 `secretKeys` splits keys on every non-alphanumeric character, so a dotted key is read word by word:
-`Scope.setContext("session", { id })` writes `session.id`, which the default masks, as it does
-`Scope.setTag("sessionId", ...)` and `Scope.setContext("token", ...)`. A policy that throws drops
-the event silently, as the logger drops a record.
+a property named `session.id`, `sessionId` or `token.value` is masked by default. A policy that
+throws drops the event silently, as the logger drops a record.
 
-If reading the Scope throws, the event is delivered without its Scope attributes. If reading the
-Resource throws, the event is enabled by the environment gate and delivered with a Resource whose
+If reading the Resource throws, the event is enabled by the environment gate and delivered with a Resource whose
 keys are all `undefined`; the logger drops the record on the same throw, since an event is worth
-more than its Resource. In
-the browser the synchronous-stack carrier loses the Scope after an `await` (ADR-0006).
+more than its Resource.
 
 ### Release, environment and runtime context
 
@@ -1170,7 +1173,7 @@ dependencies, and fills these Resource keys:
 
 Together with `service.name`, `service.version`, `service.dist` and `deployment.environment.name`
 these are the eleven reserved Resource keys, all present in every `Resource` a `Transport` receives
-and none settable by a descendant Scope.
+and none usable as a context property.
 
 - **Node, Bun, Deno and edge runtimes** — `process.runtime.version` is the runtime's own version
   without a leading `v` (`Bun.version`, `Deno.version.deno`; their `process.version` names the Node
@@ -1293,7 +1296,7 @@ that is accepted.
 ### Logger integration
 
 `reporter.loggerSink(options?)` returns a logger `Sink` that reports the errors a program logs, so a
-caught error written with `log.error(message, error)` reaches the same transport as one passed to
+caught error written with `log.error(ctx, message, error)` reaches the same transport as one passed to
 `captureException`:
 
 ```ts
@@ -1304,36 +1307,36 @@ const reporter = createReporter((builder) => builder.transport(createConsoleTran
 
 Logging.configure((b) => b.addLevels({ "*": "info" }).addSink(reporter.loggerSink({ minLevel: "error" })));
 
-Logging.logger("app.checkout").error("charge failed", new Error("card declined"), { orderId: 7 });
+Logging.logger("app.checkout").error(ctx, "charge failed", new Error("card declined"), { orderId: 7 });
 ```
 
 - **What is reported** — a record that carries an `error` at `minLevel` or above. `minLevel` is any
   `Level` and defaults to `"error"`; anything else throws `ReporterConfigError`. A record without an
   error, or below `minLevel`, is not reported (it is still recorded as a breadcrumb), so a bare
-  `log.error("message")` produces no event.
+  `log.error(ctx, "message")` produces no event.
 - **Breadcrumbs** — unless `{ breadcrumbs: false }` is passed, the sink records every record it
-  receives, whether it is reported or not, as a breadcrumb in the current Unit of Work: the record's
+  receives, whether it is reported or not, as a breadcrumb in the trail of the context it was written
+  under: the record's
   `time`, `message`, `category` and `level`, with no attributes. It records after capturing the
   record's error, so a reported event's trail ends before the record that caused it. A record that
   arrives during the sink's own capture is recorded, not reported. The logger's thresholds decide
   which records reach the sink, so a category nothing configures, which resolves to `warn`, gives
-  `warn` and above. Every event the reporter produces, from `captureException` too, carries the trail.
-- **Batching** — `createBatchingSink` hands records on at flush, not at write. A `loggerSink` wrapped
-  in it records and attaches the trail of whatever Unit of Work is current at that flush. Add the
-  sink to the builder directly, or pass `{ breadcrumbs: false }` to the wrapped one.
+  `warn` and above. Every event the reporter produces, from `captureException` too, carries the trail
+  of its context.
+- **Batching** — `createBatchingSink` hands records on at flush, each with the trail of the context it
+  was written under, so a wrapped `loggerSink` records into the right trail. An event it captures
+  carries that trail as it is at flush, which can hold breadcrumbs recorded after the record.
 - **Mapping** — the event has the record's `level`, the record's attributes plus `logger.category`
   and `logger.message`, the record's serialized error chain (frames and `cause`/`errors` links
   included) and the mechanism `{ handled: true, source: "logger" }`. Its `time` comes from the
-  reporter's clock, not the record's. The attributes come from the record alone, so the Scope is the
-  one in effect when the record was written, not when the sink runs. Only the breadcrumb trail is read
-  from the Scope the sink runs in.
+  reporter's clock, not the record's. The attributes, context fields and `trace` come from the record
+  alone, and the breadcrumb trail from the context the record was written under.
 - **Pipeline** — every stage applies: sampling, `ignoreErrors`, processors, `beforeSend`, and, since
   the event is handled, deduplication and the rate limit. The record's attributes are already
   redacted by the logger; the reporter redacts them again, which changes nothing. The error was
   already serialized under the logger's limits, so `limits(...)` only cuts each link's frames to
   `maxBreadth`.
-- **Trace** — the event carries the record's `trace`; a record without one takes the span active at
-  capture. See [Trace correlation](#trace-correlation).
+- **Trace** — the event carries the record's `trace`, and none when the record has none. See [Trace correlation](#trace-correlation).
 - **Re-entrancy** — a `write` that arrives while the same sink's own capture is still on the stack is
   dropped, so a transport or processor that logs back through the same logger cannot report itself
   recursively.
@@ -1355,7 +1358,7 @@ interface Integration {
 }
 
 interface IntegrationHost {
-  capture(error: unknown, context: { mechanism: Mechanism; level?: Level; attributes?: AttributesInput }): string;
+  capture(context: ExecutionContext, error: unknown, options: { mechanism: Mechanism; level?: Level; attributes?: AttributesInput }): string;
   flush(timeoutMs?: number): Promise<boolean>;
 }
 ```
@@ -1367,7 +1370,8 @@ integration with the same `name` replaces the first, in its place, so one builde
 integration once.
 
 `globalHandlers` captures what nothing else caught, as `handled: false` events with the
-`global.error` and `global.rejection` mechanisms:
+`global.error` and `global.rejection` mechanisms. Such an error has no context to take, so it is
+captured under `ExecutionContext.root()`:
 
 ```ts
 import { createConsoleTransport, createReporter, globalHandlers } from "@vipengele/ts-core-observability/errors";
@@ -1414,8 +1418,10 @@ both add `globalHandlers` each install their own listeners, and each captures ev
 ### Automatic breadcrumbs
 
 `autoBreadcrumbs` is an `Integration` that records Breadcrumbs from the runtime's own globals into
-the current Unit of Work's trail (ADR-0028), so an event carries what the page or process did just
-before it:
+the Root Context's trail (ADR-0028). In a browser page or web worker every context shares that trail,
+so an event carries what the page did just before it. Elsewhere a Unit of Work begun with
+`newUnitOfWork` or `continueFrom` has a trail of its own, and only events captured under the Root
+Context or its `child` contexts list these crumbs:
 
 ```ts
 import { autoBreadcrumbs, createConsoleTransport, createReporter } from "@vipengele/ts-core-observability/errors";
@@ -1427,10 +1433,18 @@ const reporter = createReporter((builder) =>
 );
 ```
 
-- **Toggles** — `console`, `fetch`, `xhr`, `navigation` and `clicks`. Each is on by default wherever
-  the runtime has its global and is skipped silently where it does not: in Node only `console` and
-  `fetch` install, in the browser all five. `false` turns a type off, `true` or an options object
-  turns it on. Only `clicks` has an option of its own, `selectorAttributes`.
+**On a server** — `console`, `fetch` and `xhr` are on by default only in a browser page or a worker.
+In any other runtime (Node, Deno, Bun, an edge runtime or an unknown one) they are off, because every
+concurrent request shares the Root Context's trail. Switching one on there, as in
+`autoBreadcrumbs({ console: true, fetch: true })`, means an event captured under the root, every
+`globalHandlers` event included, can carry console messages and request URLs from other requests and
+tenants. Record per-request steps with `context.addBreadcrumb` instead.
+
+- **Toggles** — `console`, `fetch`, `xhr`, `navigation` and `clicks`. `false` turns a type off, `true`
+  or an options object turns it on. Left out, `navigation` and `clicks` are on, and the other three
+  follow the runtime as above. A type whose global the runtime lacks is skipped silently, so in a
+  browser page all five install by default and in Node none does. Only `clicks` has an option of its
+  own, `selectorAttributes`.
 - **`redaction`** — the `RedactionPolicy` every recorded URL is redacted with. Defaults to
   `secretKeys`. It does not apply to console messages or click selectors.
 - **`clock`** — supplies each crumb's `time` and each request's `duration_ms`. Defaults to
@@ -1457,10 +1471,10 @@ parameter the policy matches is masked. A URL the policy fails on is replaced wh
 `[REDACTED: unredactable url]`. The pipeline's redaction stage still runs over the trail on top.
 
 **Console messages and click selectors** — these are stored as rendered, not redacted when they are
-recorded. Like any crumb added with `Scope.addBreadcrumb`, they are redacted when an event attaches
-the trail, by the pipeline's redaction stage (see [Scopes](#scopes)). Until then the trail holds the
-logged text as it was: `breadcrumbs(Scope.current())` and a `beforeBreadcrumb` hook, which runs
-before the redaction stage, see it unredacted.
+recorded. Like any crumb added with `addBreadcrumb`, they are redacted when an event attaches
+the trail, by the pipeline's redaction stage (see [Execution contexts and breadcrumbs](#execution-contexts-and-breadcrumbs)). Until then the trail holds the
+logged text as it was, and a `beforeBreadcrumb` hook, which runs before the redaction stage, sees it
+unredacted.
 
 **Clicks** — a click records the clicked element and up to four ancestors, innermost last, joined by
 ` > `, each as `tag#id.class[attr="v"]` with the tag lower-cased. `selectorAttributes` names the
@@ -1476,7 +1490,7 @@ install's `redaction`, `clock` and type options apply. Closing a reporter remove
 the last one for a type closes, the original is restored, except where something else has wrapped
 the global since, in which case the wrapper stays beneath it and records nothing.
 
-**Scope and self-traffic** — a `fetch` or `xhr` crumb lands in the Unit of Work current when the
-request started (`send` for `xhr`), wherever it settles, with the options it started under. The
+**Self-traffic** — a `fetch` or `xhr` crumb is recorded when the request settles, with the options it
+started under (`send` for `xhr`). The
 package's own `fetch` and `console` calls (transports, the OTLP and HTTP delivery, the console sink)
 are never recorded.

@@ -12,7 +12,7 @@ import {
 } from "./slots";
 
 const LEVELS_SLOT = Symbol.for("vipengele.logger.levels");
-const PROVIDER_SLOT = Symbol.for("vipengele.logger.provider.v1");
+const PROVIDER_SLOT = Symbol.for("vipengele.logger.provider.v2");
 
 type Registry = Record<symbol, unknown>;
 const registry = globalThis as unknown as Registry;
@@ -309,9 +309,9 @@ describe("findForeignProviderProtocols", () => {
   });
 
   test("reports every other protocol's provider slot", () => {
-    plant(Symbol.for("vipengele.logger.provider.v2"));
+    plant(Symbol.for("vipengele.logger.provider.v1"));
     plant(Symbol.for("vipengele.logger.provider.v3"));
-    expect(findForeignProviderProtocols().sort()).toEqual(["vipengele.logger.provider.v2", "vipengele.logger.provider.v3"]);
+    expect(findForeignProviderProtocols().sort()).toEqual(["vipengele.logger.provider.v1", "vipengele.logger.provider.v3"]);
   });
 
   test("ignores the levels slot, other vipengele keys and symbols without the prefix or a description", () => {

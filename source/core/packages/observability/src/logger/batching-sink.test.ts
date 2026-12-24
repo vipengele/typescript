@@ -1,4 +1,5 @@
 import type { Scheduler } from "@vipengele/ts-core-common";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { Resource } from "@vipengele/ts-core-common/scope";
 import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { describe, expect, it } from "vitest";
@@ -17,8 +18,17 @@ import {
 import { isLoggingConfigError } from "./config-error";
 import type { LogRecord, Sink } from "./record";
 
+const CTX = ExecutionContext.root();
+
 function aRecord(message: string): LogRecord {
-  return Object.freeze({ time: 0, level: "info", category: "app", message, attributes: Object.freeze({}) });
+  return Object.freeze({
+    time: 0,
+    level: "info",
+    category: "app",
+    message,
+    attributes: Object.freeze({}),
+    execution_context: { id: "c1", chain: "c1", entry_point: "root" },
+  });
 }
 
 function aResource(name: string): Resource {
@@ -38,7 +48,7 @@ function aResource(name: string): Resource {
 }
 
 function entry(message: string, service = "svc"): BatchEntry {
-  return { record: aRecord(message), resource: aResource(service) };
+  return { record: aRecord(message), resource: aResource(service), trail: CTX };
 }
 
 // biome-ignore lint/security/noSecrets: a function name, flagged only for its entropy
@@ -192,7 +202,7 @@ function setup(inner: BatchSink | Sink, options: BatchingSinkOptions = {}) {
   });
   const write = (...messages: string[]): void => {
     for (const message of messages) {
-      sink.write(aRecord(message), aResource("svc"));
+      sink.write(aRecord(message), aResource("svc"), CTX);
     }
   };
   return { sink, time, drops, write };
@@ -219,7 +229,7 @@ describe("createBatchingSink", () => {
     const { inner, batches } = syncInner();
     const sink = createBatchingSink(inner);
 
-    sink.write(aRecord("a"), aResource("svc"));
+    sink.write(aRecord("a"), aResource("svc"), CTX);
     expect(batches).toEqual([]);
 
     expect(await sink.flush()).toBe(true);
@@ -498,9 +508,9 @@ describe("createBatchingSink", () => {
     const one = aResource("one");
     const two = aResource("two");
 
-    sink.write(aRecord("a"), one);
-    sink.write(aRecord("b"), two);
-    sink.write(aRecord("c"), one);
+    sink.write(aRecord("a"), one, CTX);
+    sink.write(aRecord("b"), two, CTX);
+    sink.write(aRecord("c"), one, CTX);
     await sink.flush();
 
     expect(entries).toHaveLength(1);
@@ -510,6 +520,27 @@ describe("createBatchingSink", () => {
       ["c", one],
     ]);
     expect(entries[0]?.[1]?.resource).toBe(two);
+  });
+
+  it("hands each record on with the trail it was written with, to a batch sink and to a plain one", async () => {
+    const [one, two] = [CTX.newUnitOfWork("one"), CTX.newUnitOfWork("two")];
+    const { inner, entries } = syncInner();
+    const replayed: unknown[] = [];
+    const plain: Sink = { write: (record, _resource, trail) => replayed.push([record.message, trail]) };
+
+    for (const target of [inner, plain]) {
+      const { sink } = setup(target);
+      sink.write(aRecord("a"), aResource("svc"), one);
+      sink.write(aRecord("b"), aResource("svc"), two);
+      await sink.flush();
+    }
+
+    expect(entries[0]?.map((e) => e.trail)).toEqual([one, two]);
+    expect(entries[0]?.[0]?.trail).toBe(one);
+    expect(replayed).toEqual([
+      ["a", one],
+      ["b", two],
+    ]);
   });
 
   describe("flush", () => {
@@ -901,7 +932,7 @@ describe("createBatchingSink", () => {
       const detected = detectLifecycleTargets().window !== undefined;
 
       try {
-        sink.write(aRecord("a"), aResource("svc"));
+        sink.write(aRecord("a"), aResource("svc"), CTX);
         globalThis.dispatchEvent?.(new Event("pagehide"));
         expect(batches).toEqual(detected ? [["a"]] : []);
       } finally {

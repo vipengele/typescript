@@ -1,4 +1,5 @@
 import { systemClock, type Threshold } from "@vipengele/ts-core-common";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { Resource } from "@vipengele/ts-core-common/scope";
 import { secretKeys } from "@vipengele/ts-core-redaction";
 import { describe, expect, test, vi } from "vitest";
@@ -11,10 +12,12 @@ import { createLoggerProvider, type LoggerProvider } from "./provider";
 import type { EmitSettings, LogProcessor, Sink } from "./record";
 import type { LoggingSettings } from "./settings";
 
+const CTX = ExecutionContext.root();
+
 vi.mock("./logger", { spy: true });
 
 const LEVELS_SLOT = Symbol.for("vipengele.logger.levels");
-const PROVIDER_SLOT = Symbol.for("vipengele.logger.provider.v1");
+const PROVIDER_SLOT = Symbol.for("vipengele.logger.provider.v2");
 const registry = globalThis as unknown as Record<symbol, unknown>;
 
 const isConfigError = expect.toSatisfy(isLoggingConfigError);
@@ -758,8 +761,8 @@ describe("failure reports", () => {
     );
     const logger = provider.logger("a");
 
-    logger.error("first");
-    logger.error("second");
+    logger.error(CTX, "first");
+    logger.error(CTX, "second");
 
     expect(onSinkError.mock.calls).toEqual([
       [failure, failing],
@@ -778,8 +781,8 @@ describe("failure reports", () => {
     const provider = createLoggerProvider((b) => b.addSink(failing).addSink(failing), { onSinkError, sinkErrorsOncePerSource: true });
     const logger = provider.logger("a");
 
-    logger.error("first");
-    logger.error("second");
+    logger.error(CTX, "first");
+    logger.error(CTX, "second");
 
     expect(onSinkError.mock.calls).toEqual([[failure, failing]]);
   });
@@ -801,8 +804,8 @@ describe("failure reports", () => {
     });
     const logger = provider.logger("a");
 
-    logger.error("fails in the sink's chain");
-    logger.error("fails in the global chain");
+    logger.error(CTX, "fails in the sink's chain");
+    logger.error(CTX, "fails in the global chain");
 
     expect(calls).toBe(3);
     expect(onSinkError.mock.calls).toEqual([[failure, shared]]);
@@ -814,7 +817,7 @@ describe("failure reports", () => {
     const second = throwing(new Error("second"));
     const provider = createLoggerProvider((b) => b.addSink(first).addSink(second), { onSinkError, sinkErrorsOncePerSource: true });
 
-    provider.logger("a").error("m");
+    provider.logger("a").error(CTX, "m");
 
     expect(onSinkError.mock.calls.map(([, source]) => source)).toEqual([first, second]);
   });
@@ -825,9 +828,9 @@ describe("failure reports", () => {
     const provider = createLoggerProvider((b) => b.addSink(failing), { onSinkError, sinkErrorsOncePerSource: true });
     const logger = provider.logger("a");
 
-    logger.error("first");
+    logger.error(CTX, "first");
     provider.configure((b) => b.addSink(failing));
-    logger.error("second");
+    logger.error(CTX, "second");
 
     expect(onSinkError).toHaveBeenCalledTimes(2);
   });
@@ -838,9 +841,9 @@ describe("failure reports", () => {
     const provider = createLoggerProvider((b) => b.addSink(failing), { onSinkError, sinkErrorsOncePerSource: true });
     const logger = provider.logger("a");
 
-    logger.error("first");
+    logger.error(CTX, "first");
     expect(() => provider.configure((b) => b.addLevels({ a: "loud" as Threshold }))).toThrow(isConfigError);
-    logger.error("second");
+    logger.error(CTX, "second");
 
     expect(onSinkError).toHaveBeenCalledOnce();
   });
@@ -869,10 +872,10 @@ describe("failure reports", () => {
     const provider = createLoggerProvider((b) => b.addSink(failing), { onSinkError, sinkErrorsOncePerSource: true });
     const logger = provider.logger("a");
 
-    logger.error("first");
+    logger.error(CTX, "first");
     provider.override("a", "info");
     provider.override("a", null);
-    logger.error("second");
+    logger.error(CTX, "second");
 
     expect(onSinkError).toHaveBeenCalledOnce();
   });
@@ -890,7 +893,7 @@ describe("failure reports", () => {
 
     createLoggerProvider((b) => b.addSink(throwing(failure)), options)
       .logger("a")
-      .error("m");
+      .error(CTX, "m");
 
     expect(seen).toEqual([failure]);
   });
@@ -902,8 +905,8 @@ describe("failure reports", () => {
     const first = createLoggerProvider((b) => b.addSink(failing), { onSinkError: onFirst, sinkErrorsOncePerSource: true });
     const second = createLoggerProvider((b) => b.addSink(failing), { onSinkError: onSecond, sinkErrorsOncePerSource: true });
 
-    first.logger("a").error("m");
-    second.logger("a").error("m");
+    first.logger("a").error(CTX, "m");
+    second.logger("a").error(CTX, "m");
 
     expect(onFirst).toHaveBeenCalledOnce();
     expect(onSecond).toHaveBeenCalledOnce();

@@ -1,5 +1,8 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { afterEach, describe, expect, test } from "vitest";
 import { createLoggerProvider } from "./provider";
+
+const CTX = ExecutionContext.root();
 
 // The package declares no Node types and lint rejects both the bare `process` global and a
 // `node:` import specifier, so `process` is typed here for the one method this suite reads.
@@ -25,13 +28,9 @@ const observer = new PerformanceObserver((list) => {
   }
 });
 
-const REGISTRY_SLOT = Symbol.for("opentelemetry.js.api.1");
-const registry = globalThis as unknown as Record<symbol, unknown>;
-
 afterEach(() => {
   observer.disconnect();
   collections.length = 0;
-  delete registry[REGISTRY_SLOT];
 });
 
 /**
@@ -75,39 +74,24 @@ async function measureGrowths(call: () => void): Promise<number[]> {
   return growths;
 }
 
-/** An OpenTelemetry registry whose `context` getter counts its reads, returning the count's reader. */
-function installCountingRegistry(): () => number {
-  let registryReads = 0;
-  registry[REGISTRY_SLOT] = {
-    get context() {
-      registryReads++;
-      return undefined;
-    },
-  };
-  return () => registryReads;
-}
-
 // One thunk for every call: an arrow written inline at the call site is a closure the caller
 // allocates on each call, whatever the logger does with it.
 const thunk = (): Record<string, unknown> => ({ computed: 1 });
 
 describe("a disabled call's heap cost", () => {
-  test("a disabled debug call with a hoisted thunk grows the heap by no more than a fixed margin and reads no trace", async () => {
-    const registryReads = installCountingRegistry();
+  test("a disabled debug call with a hoisted thunk grows the heap by no more than a fixed margin", async () => {
     const provider = createLoggerProvider((b) => b.addLevels({ "*": "info" }).addSink({ write: () => {} }));
     const logger = provider.logger("hot.path").with(() => ({ bound: 1 }));
 
-    const growths = await measureGrowths(() => logger.debug("hot", thunk));
+    const growths = await measureGrowths(() => logger.debug(CTX, "hot", thunk));
 
     expect(growths).toHaveLength(1);
     expect(growths[0]).toBeLessThan(MAX_GROWTH_BYTES);
-    expect(registryReads()).toBe(0);
   });
 });
 
 describe("a dropped call's heap cost", () => {
-  test("a sampled-out debug call with a hoisted thunk grows the heap by no more than a fixed margin and reads no trace", async () => {
-    const registryReads = installCountingRegistry();
+  test("a sampled-out debug call with a hoisted thunk grows the heap by no more than a fixed margin", async () => {
     const write = (): void => {
       throw new Error("a sampled-out call writes nothing");
     };
@@ -122,10 +106,9 @@ describe("a dropped call's heap cost", () => {
     );
     const logger = provider.logger("hot.path").with(() => ({ bound: 1 }));
 
-    const growths = await measureGrowths(() => logger.debug("hot", thunk));
+    const growths = await measureGrowths(() => logger.debug(CTX, "hot", thunk));
 
     expect(growths).toHaveLength(1);
     expect(growths[0]).toBeLessThan(MAX_GROWTH_BYTES);
-    expect(registryReads()).toBe(0);
   });
 });

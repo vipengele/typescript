@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { type Resource, Scope } from "@vipengele/ts-core-common/scope";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { breadcrumbsSuppressed } from "../breadcrumb-suppression";
@@ -8,10 +9,12 @@ import { createLoggerProvider, type LoggerProvider } from "./provider";
 import type { EmitSettings, LogProcessor, Sink } from "./record";
 import { publishLevelTable, resolveSharedEntry } from "./slots";
 
+const CTX = ExecutionContext.root();
+
 vi.mock("./logger", { spy: true });
 
 const LEVELS_SLOT = Symbol.for("vipengele.logger.levels");
-const PROVIDER_SLOT = Symbol.for("vipengele.logger.provider.v1");
+const PROVIDER_SLOT = Symbol.for("vipengele.logger.provider.v2");
 const registry = globalThis as unknown as Record<symbol, unknown>;
 
 afterEach(() => {
@@ -61,7 +64,7 @@ describe("module load", () => {
 });
 
 describe("protocol mismatch", () => {
-  const FOREIGN_SLOT = Symbol.for("vipengele.logger.provider.v2");
+  const FOREIGN_SLOT = Symbol.for("vipengele.logger.provider.v1");
 
   afterEach(() => {
     delete registry[FOREIGN_SLOT];
@@ -90,7 +93,7 @@ describe("protocol mismatch", () => {
     copy.Logging.reset();
     copy.Logging.logger("other");
     expect(issues).toEqual([
-      "Another copy of the logger in this realm speaks record protocol vipengele.logger.provider.v2; this copy speaks vipengele.logger.provider.v1. " +
+      "Another copy of the logger in this realm speaks record protocol vipengele.logger.provider.v1; this copy speaks vipengele.logger.provider.v2. " +
         "Levels are shared between them, but sinks configured on one do not receive the other's records.",
     ]);
     expect(Object.hasOwn(globalThis, PROVIDER_SLOT)).toBe(true);
@@ -401,8 +404,8 @@ describe("sink errors", () => {
     );
     const logger = Logging.logger("app");
 
-    logger.error("one");
-    logger.error("two");
+    logger.error(CTX, "one");
+    logger.error(CTX, "two");
 
     expect(target.mock.calls).toEqual([
       ["A log sink threw while writing a record: Error: first"],
@@ -418,7 +421,7 @@ describe("sink errors", () => {
     };
     Logging.configure((b) => b.addProcessor(processor).addSink(sink()));
 
-    Logging.logger("app").error("m");
+    Logging.logger("app").error(CTX, "m");
 
     expect(target).toHaveBeenCalledWith("A log processor threw or returned a malformed record: Error: bad");
   });
@@ -437,8 +440,8 @@ describe("sink errors", () => {
     Logging.configure((b) => b.addProcessor(shared).addSink(sink(), { processors: [shared] }));
     const logger = Logging.logger("app");
 
-    logger.error("fails in the sink's chain");
-    logger.error("fails in the global chain");
+    logger.error(CTX, "fails in the sink's chain");
+    logger.error(CTX, "fails in the global chain");
 
     expect(calls).toBe(3);
     expect(target).toHaveBeenCalledOnce();
@@ -448,10 +451,10 @@ describe("sink errors", () => {
     const target = vi.fn();
     setWarnTarget(target);
     Logging.configure((b) => b.addSink(failing));
-    Logging.logger("app").error("one");
+    Logging.logger("app").error(CTX, "one");
 
     Logging.configure((b) => b.addSink(failing));
-    Logging.logger("app").error("two");
+    Logging.logger("app").error(CTX, "two");
 
     expect(target).toHaveBeenCalledTimes(2);
   });
@@ -475,9 +478,9 @@ describe("sink errors", () => {
     Logging.configure((b) => b.addSink(failing));
     const logger = Logging.logger("app");
 
-    logger.error("one");
+    logger.error(CTX, "one");
     Logging.override("app", "info");
-    logger.error("two");
+    logger.error(CTX, "two");
 
     expect(target).toHaveBeenCalledOnce();
   });
@@ -488,9 +491,9 @@ describe("sink errors", () => {
     Logging.configure((b) => b.addSink(failing));
     const provider = Logging.createProvider((b) => b.addSink(failing));
 
-    Logging.logger("app").error("one");
-    provider.logger("app").error("one");
-    provider.logger("app").error("two");
+    Logging.logger("app").error(CTX, "one");
+    provider.logger("app").error(CTX, "one");
+    provider.logger("app").error(CTX, "two");
 
     expect(target).toHaveBeenCalledTimes(2);
   });
@@ -501,8 +504,8 @@ describe("sink errors", () => {
     const own = throwing(failure);
     const provider = createLoggerProvider((b) => b.addSink(own).addSink(own), { onSinkError });
 
-    provider.logger("app").error("one");
-    provider.logger("app").error("two");
+    provider.logger("app").error(CTX, "one");
+    provider.logger("app").error(CTX, "two");
 
     expect(onSinkError.mock.calls).toEqual([
       [failure, own],

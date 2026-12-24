@@ -3,7 +3,14 @@ import { isNormalized, markNormalized } from "./normalized";
 import type { LogRecord } from "./record";
 
 function record(): LogRecord {
-  return Object.freeze({ time: 1, level: "info", category: "a", message: "m", attributes: Object.freeze({}) });
+  return Object.freeze({
+    time: 1,
+    level: "info",
+    category: "a",
+    message: "m",
+    attributes: Object.freeze({}),
+    execution_context: { id: "c1", chain: "c1", entry_point: "root" },
+  });
 }
 
 describe("markNormalized", () => {

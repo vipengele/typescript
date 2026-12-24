@@ -1,8 +1,11 @@
 import { createManualTime } from "@vipengele/ts-core-common/testing";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { describe, expect, it } from "vitest";
 import { createRateLimiter, DEFAULT_RATE_LIMIT } from "./rate-limit";
 import { createReporter } from "./reporter";
 import { createTestTransport } from "./transports/test-transport";
+
+const CTX = ExecutionContext.root();
 
 /** How many of `count` takes at `time` the limiter passes. */
 function takeMany(limiter: { take(time: number): boolean }, count: number, time: number): number {
@@ -88,7 +91,7 @@ describe("the rate limit in a reporter", () => {
 
   function captureMany(reporter: ReturnType<typeof createReporter>, count: number, prefix: string): void {
     for (let index = 0; index < count; index += 1) {
-      reporter.captureMessage(`${prefix} ${index}`);
+      reporter.captureMessage(CTX, `${prefix} ${index}`);
     }
   }
 
@@ -97,7 +100,7 @@ describe("the rate limit in a reporter", () => {
 
     captureMany(reporter, 60, "event");
 
-    expect(reporter.captureMessage("one too many")).toMatch(/^[0-9a-f]{32}$/);
+    expect(reporter.captureMessage(CTX, "one too many")).toMatch(/^[0-9a-f]{32}$/);
     expect(transport.events).toHaveLength(60);
   });
 
@@ -106,10 +109,10 @@ describe("the rate limit in a reporter", () => {
 
     captureMany(reporter, 3, "first");
     await time.advance(15_000);
-    reporter.captureMessage("too early");
+    reporter.captureMessage(CTX, "too early");
     await time.advance(15_000);
-    reporter.captureMessage("refilled");
-    reporter.captureMessage("empty again");
+    reporter.captureMessage(CTX, "refilled");
+    reporter.captureMessage(CTX, "empty again");
 
     expect(transport.events.map((event) => event.message)).toEqual(["first 0", "first 1", "refilled"]);
   });
@@ -136,8 +139,8 @@ describe("the rate limit in a reporter", () => {
     const first = aLimitedReporter((b) => b.rateLimit({ burst: 1, perMinute: 1 }));
     const second = aLimitedReporter((b) => b.rateLimit({ burst: 1, perMinute: 1 }));
 
-    first.reporter.captureMessage("first");
-    second.reporter.captureMessage("second");
+    first.reporter.captureMessage(CTX, "first");
+    second.reporter.captureMessage(CTX, "second");
 
     expect(first.transport.events).toHaveLength(1);
     expect(second.transport.events).toHaveLength(1);

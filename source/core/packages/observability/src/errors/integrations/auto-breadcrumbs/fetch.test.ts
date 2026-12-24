@@ -1,6 +1,6 @@
 // biome-ignore-all lint/security/noSecrets: every fixture is a URL, flagged only for its entropy
-import { breadcrumbs, Scope } from "@vipengele/ts-core-common/scope";
-import { createManualTime } from "@vipengele/ts-core-common/testing";
+import { contextBreadcrumbs, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { createManualTime, resetRootContext } from "@vipengele/ts-core-common/testing";
 import { type RedactionPolicy, secretKeys } from "@vipengele/ts-core-redaction";
 import { afterEach, describe, expect, test } from "vitest";
 import { suppressBreadcrumbs } from "../../../breadcrumb-suppression";
@@ -40,13 +40,11 @@ function installed(options: FetchInstrumentationOptions, target: FetchTarget): (
   return uninstall;
 }
 
-/** Runs `fn` in a fresh Unit of Work and returns the trail it left once `fn` settled. */
-function trailOf(fn: () => Promise<unknown>) {
-  return Scope.isolated("test", {}, async () => {
-    const scope = Scope.current();
-    await fn();
-    return breadcrumbs(scope);
-  });
+/** Runs `fn` under a fresh Root Context and returns the trail it left there once `fn` settled. */
+async function trailOf(fn: () => Promise<unknown>) {
+  resetRootContext();
+  await fn();
+  return contextBreadcrumbs(ExecutionContext.root());
 }
 
 function response(status: number): { status: number } {
@@ -321,7 +319,7 @@ describe("installFetch", () => {
     expect(fake.calls).toHaveLength(1);
   });
 
-  test("a synchronous throw from the original propagates unrecorded", () => {
+  test("a synchronous throw from the original propagates unrecorded", async () => {
     const failure = new Error("sync");
     const target: FetchTarget = {
       fetch() {
@@ -330,21 +328,19 @@ describe("installFetch", () => {
     };
     installed({ clock: () => 0, redaction: secretKeys }, target);
 
-    const trail = Scope.isolated("test", {}, () => {
+    const trail = await trailOf(async () => {
       expect(() => target.fetch?.()).toThrow(failure);
-      return breadcrumbs(Scope.current());
     });
 
     expect(trail).toEqual([]);
   });
 
-  test.each([{ not: "a promise" }, 42])("returns a result that is not a thenable, %o, as it is, unrecorded", (value) => {
+  test.each([{ not: "a promise" }, 42])("returns a result that is not a thenable, %o, as it is, unrecorded", async (value) => {
     const target: FetchTarget = { fetch: () => value };
     installed({ clock: () => 0, redaction: secretKeys }, target);
 
-    const trail = Scope.isolated("test", {}, () => {
+    const trail = await trailOf(async () => {
       expect(target.fetch?.("/x")).toBe(value);
-      return breadcrumbs(Scope.current());
     });
 
     expect(trail).toEqual([]);

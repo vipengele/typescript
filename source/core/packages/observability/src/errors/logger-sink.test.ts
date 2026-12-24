@@ -1,7 +1,10 @@
-import { breadcrumbs, Scope } from "@vipengele/ts-core-common/scope";
-import { afterEach, describe, expect, it } from "vitest";
+import { contextBreadcrumbs, ExecutionContext, userPrincipal } from "@vipengele/ts-core-common/execution-context";
+import { describe, expect, it } from "vitest";
+import { readContextFields } from "../context-fields";
+import { createBatchingSink } from "../logger/batching-sink";
 import type { Logger } from "../logger/logger";
 import { createLoggerProvider } from "../logger/provider";
+import { aContext, SPAN, TRACE } from "./context.test-support";
 import type { ErrorEvent } from "./event";
 import type { LoggerSinkOptions } from "./logger-sink";
 import { createReporter, type Reporter } from "./reporter";
@@ -9,28 +12,10 @@ import { isReporterConfigError } from "./reporter-config-error";
 import type { Transport } from "./transport";
 import { createTestTransport, type TestTransport } from "./transports/test-transport";
 
-const REGISTRY_SLOT = Symbol.for("opentelemetry.js.api.1");
-const SPAN_KEY = Symbol.for("OpenTelemetry Context Key SPAN");
-// biome-ignore lint/security/noSecrets: the W3C Trace Context example trace id, flagged only for its entropy
-const TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
-const SPAN_ID = "00f067aa0ba902b7";
-const otelRegistry = globalThis as unknown as Record<symbol, unknown>;
-
+const CTX = ExecutionContext.root();
 const SECRET = "s3cret-value";
 const TIME = 1_700_000_000_123.5;
 const REDACTED = "[REDACTED]";
-
-/** Registers a fake OpenTelemetry API whose active context holds a span with these ids. */
-function activateSpan(): void {
-  const span = { spanContext: () => ({ traceId: TRACE_ID, spanId: SPAN_ID, traceFlags: 1 }) };
-  otelRegistry[REGISTRY_SLOT] = {
-    context: { active: () => ({ getValue: (key: symbol) => (key === SPAN_KEY ? span : undefined) }) },
-  };
-}
-
-afterEach(() => {
-  delete otelRegistry[REGISTRY_SLOT];
-});
 
 function onlyEvent(events: readonly ErrorEvent[]): ErrorEvent {
   expect(events).toHaveLength(1);
@@ -53,14 +38,13 @@ function wire(transport: Transport, options?: LoggerSinkOptions): { reporter: Re
 }
 
 describe("Reporter.loggerSink", () => {
-  it("reports an error-level record carrying an error with its level, category, message, scope attributes and trace", () => {
-    activateSpan();
+  it("reports an error-level record carrying an error with its level, category, message, attributes, context fields and trace", () => {
     const transport = createTestTransport();
     const { logger } = wire(transport);
+    const context = aContext({ requestId: "r-1" }).withSpan(SPAN);
+    context.authenticate(userPrincipal("ada"));
 
-    Scope.isolated("request", { requestId: "r-1" }, () => {
-      logger.error("payment failed", new Error("card declined"), { orderId: 7 });
-    });
+    logger.error(context, "payment failed", new Error("card declined"), { orderId: 7 });
 
     const event = onlyEvent(transport.events);
     expect(event.mechanism).toEqual({ handled: true, source: "logger" });
@@ -72,14 +56,14 @@ describe("Reporter.loggerSink", () => {
       "logger.category": "app.checkout",
       "logger.message": "payment failed",
     });
-    expect(event.trace).toEqual({ traceId: TRACE_ID, spanId: SPAN_ID, flags: 1 });
+    expect(event).toMatchObject({ ...readContextFields(context), trace: TRACE });
   });
 
   it("reports a fatal record carrying an error at its own level", () => {
     const transport = createTestTransport();
     const { logger } = wire(transport);
 
-    logger.fatal("going down", new Error("disk full"));
+    logger.fatal(CTX, "going down", new Error("disk full"));
 
     expect(onlyEvent(transport.events).level).toBe("fatal");
   });
@@ -88,7 +72,7 @@ describe("Reporter.loggerSink", () => {
     const transport = createTestTransport();
     const { logger } = wire(transport);
 
-    logger.error("payment failed");
+    logger.error(CTX, "payment failed");
 
     expect(transport.events).toEqual([]);
   });
@@ -97,7 +81,7 @@ describe("Reporter.loggerSink", () => {
     const transport = createTestTransport();
     const { logger } = wire(transport);
 
-    logger.warn("retrying", new Error("timeout"));
+    logger.warn(CTX, "retrying", new Error("timeout"));
 
     expect(transport.events).toEqual([]);
   });
@@ -106,8 +90,8 @@ describe("Reporter.loggerSink", () => {
     const transport = createTestTransport();
     const { logger } = wire(transport, { minLevel: "warn" });
 
-    logger.warn("retrying", new Error("timeout"));
-    logger.info("still going", undefined);
+    logger.warn(CTX, "retrying", new Error("timeout"));
+    logger.info(CTX, "still going", undefined);
 
     expect(onlyEvent(transport.events).level).toBe("warn");
   });
@@ -137,7 +121,7 @@ describe("Reporter.loggerSink", () => {
     let logger: Logger | undefined;
     const transport: Transport = {
       send(event, resource) {
-        logger?.error("delivery failed", new Error("socket closed"));
+        logger?.error(CTX, "delivery failed", new Error("socket closed"));
         inner.send(event, resource);
       },
       flush: (timeoutMs) => inner.flush(timeoutMs),
@@ -145,7 +129,7 @@ describe("Reporter.loggerSink", () => {
     };
     logger = wire(transport).logger;
 
-    logger.error("payment failed", new Error("card declined"));
+    logger.error(CTX, "payment failed", new Error("card declined"));
 
     expect(onlyEvent(inner.events).exception?.message).toBe("card declined");
   });
@@ -154,8 +138,8 @@ describe("Reporter.loggerSink", () => {
     const transport = createTestTransport();
     const { logger } = wire(transport);
 
-    logger.error("first", new Error("one"));
-    logger.error("second", new Error("two"));
+    logger.error(CTX, "first", new Error("one"));
+    logger.error(CTX, "second", new Error("two"));
 
     expect(transport.events.map((event) => event.exception?.message)).toEqual(["one", "two"]);
   });
@@ -165,9 +149,9 @@ describe("Reporter.loggerSink", () => {
     const { reporter, logger } = wire(transport);
     await reporter.close();
 
-    const id = reporter.captureException(new Error("captured"));
+    const id = reporter.captureException(CTX, new Error("captured"));
     const afterCapture = [...transport.events];
-    expect(() => logger.error("logged", new Error("logged"))).not.toThrow();
+    expect(() => logger.error(CTX, "logged", new Error("logged"))).not.toThrow();
 
     expect(id).toMatch(/^[0-9a-f]{32}$/);
     expect(transport.events).toEqual(afterCapture);
@@ -178,7 +162,7 @@ describe("Reporter.loggerSink", () => {
     const transport = createTestTransport();
     const { logger } = wire(transport);
 
-    logger.error("login failed", Object.assign(new Error("denied"), { password: SECRET }), { password: SECRET, user: "ada" });
+    logger.error(CTX, "login failed", Object.assign(new Error("denied"), { password: SECRET }), { password: SECRET, user: "ada" });
 
     const event = onlyEvent(transport.events);
     expect(event.attributes.password).toBe(REDACTED);
@@ -193,41 +177,48 @@ describe("Reporter.loggerSink breadcrumbs", () => {
     const transport = createTestTransport();
     const { logger } = wire(transport);
 
-    const trail = Scope.isolated("request", { requestId: "r-1" }, () => {
-      logger.info("cart loaded", { items: 3 });
-      return breadcrumbs(Scope.current());
-    });
+    const context = aContext({ requestId: "r-1" });
+    logger.info(context, "cart loaded", { items: 3 });
+    const trail = contextBreadcrumbs(context);
 
     expect(trail).toEqual([{ time: TIME, message: "cart loaded", category: "app.checkout", level: "info" }]);
     expect(transport.events).toEqual([]);
   });
 
-  it("records into the Unit of Work current at write, shared by the scopes it inherits into", () => {
+  it("records into the trail a child context shares with its parent", () => {
+    const { logger } = wire(createTestTransport());
+    const context = aContext();
+
+    logger.warn(context.child("step"), "slow step");
+
+    expect(contextBreadcrumbs(context).map((crumb) => crumb.message)).toEqual(["slow step"]);
+  });
+
+  it("captures and records at flush, under the writing context, behind a batching sink", async () => {
     const transport = createTestTransport();
-    const { logger } = wire(transport);
+    const reporter = createReporter((b) => b.transport(transport));
+    const batching = createBatchingSink(reporter.loggerSink(), { lifecycle: {} });
+    const logger = createLoggerProvider((b) => b.addLevels({ "*": "info" }).addSink(batching)).logger("app");
+    const context = aContext({ request: "a" });
 
-    const [inner, outer, other] = Scope.isolated("request", {}, () => {
-      const nested = Scope.inherit("step", {}, () => {
-        logger.warn("slow step");
-        return breadcrumbs(Scope.current());
-      });
-      const separate = Scope.isolated("job", {}, () => breadcrumbs(Scope.current()));
-      return [nested, breadcrumbs(Scope.current()), separate] as const;
-    });
+    logger.info(context, "charging card");
+    logger.error(context, "payment failed", new Error("card declined"));
+    expect(contextBreadcrumbs(context)).toEqual([]);
+    await batching.close();
 
-    expect(inner.map((crumb) => crumb.message)).toEqual(["slow step"]);
-    expect(outer).toEqual(inner);
-    expect(other).toEqual([]);
+    const event = onlyEvent(transport.events);
+    expect(event).toMatchObject(readContextFields(context));
+    expect(event.breadcrumbs?.map((crumb) => crumb.message)).toEqual(["charging card"]);
+    expect(contextBreadcrumbs(context).map((crumb) => crumb.message)).toEqual(["charging card", "payment failed"]);
   });
 
   it("records a record below the minimum level that carries an error, without reporting it", () => {
     const transport = createTestTransport();
     const { logger } = wire(transport);
 
-    const trail = Scope.isolated("request", {}, () => {
-      logger.warn("retrying", new Error("timeout"));
-      return breadcrumbs(Scope.current());
-    });
+    const context = aContext();
+    logger.warn(context, "retrying", new Error("timeout"));
+    const trail = contextBreadcrumbs(context);
 
     expect(trail).toEqual([{ time: TIME, message: "retrying", category: "app.checkout", level: "warn" }]);
     expect(transport.events).toEqual([]);
@@ -237,11 +228,10 @@ describe("Reporter.loggerSink breadcrumbs", () => {
     const transport = createTestTransport();
     const { logger } = wire(transport);
 
-    const trail = Scope.isolated("request", {}, () => {
-      logger.info("charging card");
-      logger.error("payment failed", new Error("card declined"));
-      return breadcrumbs(Scope.current());
-    });
+    const context = aContext();
+    logger.info(context, "charging card");
+    logger.error(context, "payment failed", new Error("card declined"));
+    const trail = contextBreadcrumbs(context);
 
     expect(onlyEvent(transport.events).breadcrumbs).toEqual([
       { time: TIME, message: "charging card", category: "app.checkout", level: "info" },
@@ -253,11 +243,12 @@ describe("Reporter.loggerSink breadcrumbs", () => {
   });
 
   it("records, without reporting, a record its own transport logs back while the capture runs", () => {
+    const context = aContext();
     const inner = createTestTransport();
     let logger: Logger | undefined;
     const transport: Transport = {
       send(event, resource) {
-        logger?.error("delivery failed", new Error("socket closed"));
+        logger?.error(context, "delivery failed", new Error("socket closed"));
         inner.send(event, resource);
       },
       flush: (timeoutMs) => inner.flush(timeoutMs),
@@ -265,10 +256,8 @@ describe("Reporter.loggerSink breadcrumbs", () => {
     };
     logger = wire(transport).logger;
 
-    const trail = Scope.isolated("request", {}, () => {
-      logger?.error("payment failed", new Error("card declined"));
-      return breadcrumbs(Scope.current());
-    });
+    logger?.error(context, "payment failed", new Error("card declined"));
+    const trail = contextBreadcrumbs(context);
 
     const event = onlyEvent(inner.events);
     expect(event.exception?.message).toBe("card declined");
@@ -280,12 +269,11 @@ describe("Reporter.loggerSink breadcrumbs", () => {
     const transport = createTestTransport();
     const { logger } = wire(transport, { breadcrumbs: false });
 
-    const trail = Scope.isolated("request", {}, () => {
-      logger.info("charging card");
-      logger.error("payment failed", new Error("card declined"));
-      logger.error("payment failed again", new Error("card declined"));
-      return breadcrumbs(Scope.current());
-    });
+    const context = aContext();
+    logger.info(context, "charging card");
+    logger.error(context, "payment failed", new Error("card declined"));
+    logger.error(context, "payment failed again", new Error("card declined"));
+    const trail = contextBreadcrumbs(context);
 
     expect(trail).toEqual([]);
     expect(transport.events.map((event) => event.breadcrumbs)).toEqual([undefined, undefined]);
@@ -295,10 +283,9 @@ describe("Reporter.loggerSink breadcrumbs", () => {
     const transport = createTestTransport();
     const { logger } = wire(transport, { breadcrumbs: true });
 
-    const trail = Scope.isolated("request", {}, () => {
-      logger.debug("cache miss");
-      return breadcrumbs(Scope.current());
-    });
+    const context = aContext();
+    logger.debug(context, "cache miss");
+    const trail = contextBreadcrumbs(context);
 
     expect(trail).toEqual([{ time: TIME, message: "cache miss", category: "app.checkout", level: "debug" }]);
   });

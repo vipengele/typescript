@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { type RedactionPolicy, secretKeys } from "@vipengele/ts-core-redaction";
 import { describe, expect, test } from "vitest";
 import { freezeDeep } from "./emit";
@@ -5,6 +6,8 @@ import { Logging } from "./logging";
 import { isNormalized, markNormalized } from "./normalized";
 import type { LogRecord, Sink } from "./record";
 import { redactionProcessor } from "./redaction-processor";
+
+const CTX = ExecutionContext.root();
 
 function record(overrides: Partial<LogRecord> = {}): LogRecord {
   return freezeDeep({
@@ -73,7 +76,7 @@ describe("redactionProcessor", () => {
         .addSink(sinkFor(strict), { processors: [redactionProcessor(ssnPolicy)] })
         .addSink(sinkFor(plain)),
     );
-    provider.logger("app").info("hi", { ssn: "123", password: "p" });
+    provider.logger("app").info(CTX, "hi", { ssn: "123", password: "p" });
     expect(strict[0]?.attributes.ssn).not.toBe("123");
     expect(plain[0]?.attributes.ssn).toBe("123");
     expect(plain[0]?.attributes.password).not.toBe("p");
@@ -98,7 +101,7 @@ describe("redactionProcessor", () => {
     const provider = Logging.createProvider((b) =>
       b.addLevels({ "*": "info" }).addSink({ write: (r) => void written.push(r) }, { processors: [redactionProcessor(ssnPolicy)] }),
     );
-    provider.logger("app").error("failed", new Error("boom", { cause: { ssn: "789" } }), { ssn: "123", nested: { ssn: "456" } });
+    provider.logger("app").error(CTX, "failed", new Error("boom", { cause: { ssn: "789" } }), { ssn: "123", nested: { ssn: "456" } });
     const out = written[0] as LogRecord;
     expect(out.attributes.ssn).not.toBe("123");
     expect((out.attributes.nested as Record<string, unknown>).ssn).not.toBe("456");

@@ -1,4 +1,5 @@
 import type { AttributesInput, Level } from "@vipengele/ts-core-common";
+import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { Mechanism } from "./event";
 
 /** What {@link IntegrationHost.capture} accepts beside the error itself. */
@@ -13,8 +14,12 @@ export interface IntegrationCaptureContext {
 
 /** The part of a Reporter an {@link Integration} reaches: its capture pipeline and its transport's `flush`. */
 export interface IntegrationHost {
-  /** Runs `error` through the reporter's pipeline under the integration's own mechanism. Never throws; returns the event's id. */
-  capture(error: unknown, context: IntegrationCaptureContext): string;
+  /**
+   * Runs `error` through the reporter's pipeline under `context` and the integration's own mechanism.
+   * An integration whose source has no context to take passes `ExecutionContext.root()`. Never
+   * throws; returns the event's id.
+   */
+  capture(context: ExecutionContext, error: unknown, options: IntegrationCaptureContext): string;
   /** Delegates to the reporter's `flush`. */
   flush(timeoutMs?: number): Promise<boolean>;
 }

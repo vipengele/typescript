@@ -1,5 +1,5 @@
 import { type Clock, type Level, systemClock } from "@vipengele/ts-core-common";
-import { type BreadcrumbInput, Scope } from "@vipengele/ts-core-common/scope";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { type RedactionPolicy, secretKeys } from "@vipengele/ts-core-redaction";
 import { breadcrumbsSuppressed } from "../../../breadcrumb-suppression";
 import { install, patchProperties } from "./registry";
@@ -28,8 +28,6 @@ interface Started {
   readonly method: string;
   readonly url: string;
   readonly start: number;
-  /** Records into the scope current when the request started, wherever it settles. */
-  readonly record: (input: BreadcrumbInput) => void;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -72,7 +70,6 @@ function begin(options: () => FetchInstrumentationOptions | undefined, args: rea
       method,
       url: redactBreadcrumbUrl(url, policy),
       start: clock(),
-      record: Scope.propagate((input: BreadcrumbInput) => Scope.addBreadcrumb(input)),
     };
   } catch {
     return undefined;
@@ -91,7 +88,7 @@ function finish(started: Started, outcome: { status?: number; error?: string }):
   try {
     const time = started.clock();
     const { status, error } = outcome;
-    started.record({
+    ExecutionContext.root().addBreadcrumb({
       category: "http",
       level: error !== undefined ? "error" : levelFor(status),
       message: `${started.method} ${started.url}`,
@@ -161,7 +158,7 @@ function observe(result: unknown, started: Started): unknown {
  * `duration_ms` in `data`, at `error` for a rejection (with the error's name as `data.error`) or a
  * status of 500 or more, `warn` for 400 or more, `info` otherwise.
  *
- * The options, the suppression flag and the current scope are read when `fetch` is called: a
+ * The options and the suppression flag are read when `fetch` is called: a
  * request started while suppressed records nothing, and one settling after every install is torn
  * down still records, with the options it started under. The original is called with the same
  * `this` and arguments; its result settles the same way through the wrapper, and a synchronous

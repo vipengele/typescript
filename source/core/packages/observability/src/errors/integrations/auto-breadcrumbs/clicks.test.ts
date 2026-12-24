@@ -1,6 +1,6 @@
 // biome-ignore-all lint/security/noSecrets: every fixture is a CSS selector, flagged only for its entropy
-import { breadcrumbs, Scope } from "@vipengele/ts-core-common/scope";
-import { createManualTime } from "@vipengele/ts-core-common/testing";
+import { contextBreadcrumbs, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { createManualTime, resetRootContext } from "@vipengele/ts-core-common/testing";
 import { afterEach, describe, expect, test } from "vitest";
 import { suppressBreadcrumbs } from "../../../breadcrumb-suppression";
 import { type ClickInstrumentationOptions, type ClickTarget, installClicks } from "./clicks";
@@ -54,12 +54,11 @@ function installed(options: ClickInstrumentationOptions, target: ClickTarget): (
   return uninstall;
 }
 
-/** Runs `fn` in a fresh Unit of Work, synchronously, and returns the trail it left. */
+/** Runs `fn` under a fresh Root Context and returns the trail it left there. */
 function trailOf(fn: () => void) {
-  return Scope.isolated("test", {}, () => {
-    fn();
-    return breadcrumbs(Scope.current());
-  });
+  resetRootContext();
+  fn();
+  return contextBreadcrumbs(ExecutionContext.root());
 }
 
 describe("installClicks", () => {

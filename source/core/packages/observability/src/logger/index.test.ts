@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { expect, expectTypeOf, test } from "vitest";
 import type { DropReason } from "../delivery/delivery";
 import type {
@@ -12,6 +13,8 @@ import type {
   SinkRegistration,
 } from "./index";
 import * as entry from "./index";
+
+const CTX = ExecutionContext.root();
 
 test("the entry point exports exactly the public runtime surface", () => {
   expect(Object.keys(entry).sort()).toEqual([
@@ -54,7 +57,7 @@ test("a provider built with a sink delivers a record and the resource to it", ()
   const sink = entry.createTestSink();
   const provider = entry.Logging.createProvider((b) => b.addLevels({ "*": "info" }).addSink(sink));
 
-  provider.logger("x").info("hi", { a: 1 });
+  provider.logger("x").info(CTX, "hi", { a: 1 });
 
   expect(sink.records).toHaveLength(1);
   expect(sink.resources).toHaveLength(1);

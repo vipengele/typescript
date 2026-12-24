@@ -1,5 +1,5 @@
 import { type Clock, systemClock } from "@vipengele/ts-core-common";
-import { Scope } from "@vipengele/ts-core-common/scope";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { type RedactionPolicy, secretKeys } from "@vipengele/ts-core-redaction";
 import { breadcrumbsSuppressed } from "../../../breadcrumb-suppression";
 import { install, patchProperties, type Restore } from "./registry";
@@ -62,7 +62,7 @@ function record(options: () => NavigationInstrumentationOptions | undefined, fro
     const policy = isObject(active.redaction) ? active.redaction : secretKeys;
     const redactedFrom = redactBreadcrumbUrl(from, policy);
     const redactedTo = redactBreadcrumbUrl(to, policy);
-    Scope.addBreadcrumb({
+    ExecutionContext.root().addBreadcrumb({
       category: "navigation",
       level: "info",
       message: `${redactedFrom} → ${redactedTo}`,

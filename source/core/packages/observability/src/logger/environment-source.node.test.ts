@@ -7,7 +7,7 @@ import { resolveSharedEntry } from "./slots";
 // runtimes.
 
 const LEVELS_SLOT = Symbol.for("vipengele.logger.levels");
-const PROVIDER_SLOT = Symbol.for("vipengele.logger.provider.v1");
+const PROVIDER_SLOT = Symbol.for("vipengele.logger.provider.v2");
 const registry = globalThis as unknown as Record<symbol, unknown>;
 
 // The `process` global, typed for the one property this suite swaps; Biome bans both the bare

@@ -1,4 +1,4 @@
-import { RESOURCE_KEYS } from "../scope/root";
+import { RESOURCE_KEYS } from "../scope/resource";
 import { InvalidContextKeyError } from "./errors";
 
 declare const VALUE: unique symbol;

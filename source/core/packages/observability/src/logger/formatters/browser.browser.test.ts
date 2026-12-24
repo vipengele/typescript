@@ -23,6 +23,7 @@ const RECORD: LogRecord = Object.freeze({
   category: "100%c done",
   message: "disk 95%d full",
   attributes: Object.freeze({ note: "%s" }),
+  execution_context: { id: "c1", chain: "c1", entry_point: "root" },
   error: { type: "Error", message: "boom" },
 });
 

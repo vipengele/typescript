@@ -74,7 +74,7 @@ which is not built.
 ## The exporter Sink owns its lifecycle
 
 `createOtlpLogSink` returns an `OtlpLogSink`, which is `Sink & { flush(timeoutMs?), close(timeoutMs?) }`.
-The `Sink` interface, the provider and the `vipengele.logger.provider.v1` slot protocol
+The `Sink` interface, the provider and the `vipengele.logger.provider.v2` slot protocol
 (`0005-logging-is-configured-through-a-shared-default-provider-and-a-builder.md`) stay as they are, and a host that wants to drain at exit holds the sink it built and
 awaits `close()`. The sink installs no Node exit hook, because a hook cannot await.
 

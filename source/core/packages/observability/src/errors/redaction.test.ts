@@ -1,15 +1,13 @@
-import { Scope } from "@vipengele/ts-core-common/scope";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { email, type RedactionPolicy } from "@vipengele/ts-core-redaction";
 import { describe, expect, it } from "vitest";
+import { aContext } from "./context.test-support";
 import type { ErrorEvent } from "./event";
 import { createCapture } from "./pipeline";
 import { createReporter } from "./reporter";
 import { createTestTransport, type TestTransport } from "./transports/test-transport";
 
-// biome-ignore lint/security/noSecrets: the W3C Trace Context example trace id, flagged only for its entropy
-const TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
-const SPAN_ID = "00f067aa0ba902b7";
-
+const CTX = ExecutionContext.root();
 const SECRET = "s3cret-value";
 const REDACTED = "[REDACTED]";
 const EVENT_ID = /^[0-9a-f]{32}$/;
@@ -28,11 +26,10 @@ describe("Reporter redaction of the breadcrumb trail", () => {
     const transport = createTestTransport();
     const reporter = createReporter((b) => b.transport(transport).redaction({ keys: [], detectors: [email] }));
 
-    Scope.isolated("request", {}, () => {
-      Scope.addBreadcrumb({ message: "mail ada@example.com sent", category: "mail", level: "info", time: 1 });
-      Scope.addBreadcrumb({ message: "nothing secret", time: 2 });
-      reporter.captureMessage("hello");
-    });
+    const context = aContext();
+    context.addBreadcrumb({ message: "mail ada@example.com sent", category: "mail", level: "info", time: 1 });
+    context.addBreadcrumb({ message: "nothing secret", time: 2 });
+    reporter.captureMessage(context, "hello");
 
     expect(onlyEvent(transport).breadcrumbs).toEqual([
       { time: 1, message: `mail ${REDACTED} sent`, category: "mail", level: "info" },
@@ -44,10 +41,9 @@ describe("Reporter redaction of the breadcrumb trail", () => {
     const transport = createTestTransport();
     const reporter = createReporter((b) => b.transport(transport).redaction(null));
 
-    Scope.isolated("request", {}, () => {
-      Scope.addBreadcrumb({ message: "mail ada@example.com sent", time: 1 });
-      reporter.captureMessage("hello");
-    });
+    const context = aContext();
+    context.addBreadcrumb({ message: "mail ada@example.com sent", time: 1 });
+    reporter.captureMessage(context, "hello");
 
     expect(onlyEvent(transport).breadcrumbs).toEqual([{ time: 1, message: "mail ada@example.com sent" }]);
   });
@@ -56,11 +52,10 @@ describe("Reporter redaction of the breadcrumb trail", () => {
     const transport = createTestTransport();
     const reporter = createReporter((b) => b.transport(transport));
 
-    Scope.isolated("request", {}, () => {
-      Scope.addBreadcrumb({ message: "signed in", data: { password: SECRET, user: "ada" }, time: 1 });
-      Scope.addBreadcrumb({ message: `password ${SECRET}`, time: 2 });
-      reporter.captureMessage("hello");
-    });
+    const context = aContext();
+    context.addBreadcrumb({ message: "signed in", data: { password: SECRET, user: "ada" }, time: 1 });
+    context.addBreadcrumb({ message: `password ${SECRET}`, time: 2 });
+    reporter.captureMessage(context, "hello");
 
     expect(onlyEvent(transport).breadcrumbs).toEqual([
       { time: 1, message: "signed in", data: { password: REDACTED, user: "ada" } },
@@ -72,80 +67,32 @@ describe("Reporter redaction of the breadcrumb trail", () => {
     const transport = createTestTransport();
     const reporter = createReporter((b) => b.transport(transport).redaction(null));
 
-    Scope.isolated("request", {}, () => {
-      Scope.addBreadcrumb({ message: "signed in", data: { password: SECRET }, time: 1 });
-      reporter.captureMessage("hello");
-    });
+    const context = aContext();
+    context.addBreadcrumb({ message: "signed in", data: { password: SECRET }, time: 1 });
+    reporter.captureMessage(context, "hello");
 
     expect(onlyEvent(transport).breadcrumbs).toEqual([{ time: 1, message: "signed in", data: { password: SECRET } }]);
   });
 });
 
-describe("Reporter redaction of the trace", () => {
-  it("leaves trace intact under a policy that matches its field names", () => {
-    const registry = globalThis as unknown as Record<symbol, unknown>;
-    const slot = Symbol.for("opentelemetry.js.api.1");
-    const traceId = TRACE_ID;
-    const spanId = SPAN_ID;
-    const span = { spanContext: () => ({ traceId, spanId, traceFlags: 1 }) };
-    registry[slot] = {
-      context: { active: () => ({ getValue: (key: symbol) => (key === Symbol.for("OpenTelemetry Context Key SPAN") ? span : undefined) }) },
-    };
-    try {
-      const transport = createTestTransport();
-      const reporter = createReporter((b) => b.transport(transport).redaction({ keys: ["trace", "traceId", "spanId", "flags"] }));
-
-      reporter.captureMessage("hello");
-
-      expect(onlyEvent(transport).trace).toEqual({ traceId, spanId, flags: 1 });
-    } finally {
-      delete registry[slot];
-    }
-  });
-});
-
 describe("Reporter redaction", () => {
   describe("by default, under the secretKeys preset", () => {
-    it("masks a secret scope attribute, set through set or Scope.setTag", () => {
+    it("masks a secret property of the context and of its ancestors", () => {
       const transport = createTestTransport();
       const reporter = createReporter((b) => b.transport(transport));
 
-      Scope.isolated("request", { password: SECRET }, () => {
-        Scope.current().set("apiKey", SECRET);
-        Scope.setTag("region", "eu");
-        reporter.captureException(new Error("boom"));
-      });
+      reporter.captureException(aContext({ password: SECRET, "session.id": "abc", region: "eu" }).child("step"), new Error("boom"));
 
-      expect(onlyEvent(transport).attributes).toEqual({ password: REDACTED, apiKey: REDACTED, region: "eu" });
+      expect(onlyEvent(transport).attributes).toEqual({ password: REDACTED, "session.id": REDACTED, region: "eu" });
     });
 
     it("masks a secret call attribute, and keeps one that is not", () => {
       const transport = createTestTransport();
       const reporter = createReporter((b) => b.transport(transport));
 
-      reporter.captureException(new Error("boom"), { attributes: { authorization: SECRET, orderId: 7 } });
+      reporter.captureException(CTX, new Error("boom"), { attributes: { authorization: SECRET, orderId: 7 } });
 
       expect(onlyEvent(transport).attributes).toEqual({ authorization: REDACTED, orderId: 7 });
-    });
-
-    it("masks the key a Scope helper writes when any segment of it is secret", () => {
-      const transport = createTestTransport();
-      const reporter = createReporter((b) => b.transport(transport));
-
-      Scope.isolated("request", {}, () => {
-        Scope.setContext("session", { id: "abc" });
-        Scope.setTag("sessionId", "def");
-        Scope.setContext("token", { v: 1 });
-        Scope.setContext("order", { id: "o-1" });
-        reporter.captureMessage("checkout failed");
-      });
-
-      expect(onlyEvent(transport).attributes).toEqual({
-        "session.id": REDACTED,
-        sessionId: REDACTED,
-        "token.v": REDACTED,
-        "order.id": "o-1",
-      });
     });
 
     it("masks a secret in every link of a cause chain and of an AggregateError's errors", () => {
@@ -155,7 +102,7 @@ describe("Reporter redaction", () => {
       const cause = withSecretFields(new AggregateError([member], "many"));
       const error = withSecretFields(new Error("outer", { cause }));
 
-      reporter.captureException(error);
+      reporter.captureException(CTX, error);
 
       const exception = onlyEvent(transport).exception;
       expect(exception?.data).toEqual({ password: REDACTED, reason: "quota" });
@@ -167,7 +114,7 @@ describe("Reporter redaction", () => {
       const transport = createTestTransport();
       const reporter = createReporter((b) => b.transport(transport));
 
-      reporter.captureException({ password: SECRET, reason: "quota" });
+      reporter.captureException(CTX, { password: SECRET, reason: "quota" });
 
       const exception = onlyEvent(transport).exception;
       expect(exception?.synthetic).toBe(true);
@@ -180,9 +127,9 @@ describe("Reporter redaction", () => {
       const error = withSecretFields(new Error(`password=${SECRET}`));
       error.stack = `Error: password=${SECRET}\n    at run (/app/token.ts:1:2)`;
 
-      createReporter((b) => b.transport(transport)).captureException(error);
-      createReporter((b) => b.transport(unredacted).redaction(null)).captureException(error);
-      createReporter((b) => b.transport(transport)).captureMessage(`token=${SECRET}`);
+      createReporter((b) => b.transport(transport)).captureException(CTX, error);
+      createReporter((b) => b.transport(unredacted).redaction(null)).captureException(CTX, error);
+      createReporter((b) => b.transport(transport)).captureMessage(CTX, `token=${SECRET}`);
 
       const [captured, message] = transport.events as [ErrorEvent, ErrorEvent];
       expect(captured.exception?.message).toBe(`password=${SECRET}`);
@@ -200,7 +147,10 @@ describe("Reporter redaction", () => {
         redaction: { keys: [{ segments: "token" }] },
       });
 
-      capture({ kind: "message", message: "m" }, { handled: false, source: "network", data: { csrfToken: SECRET, status: 500 } });
+      capture(
+        { kind: "message", context: CTX, message: "m" },
+        { handled: false, source: "network", data: { csrfToken: SECRET, status: 500 } },
+      );
 
       expect(onlyEvent(transport).mechanism).toEqual({ handled: false, source: "network", data: { csrfToken: REDACTED, status: 500 } });
     });
@@ -210,9 +160,8 @@ describe("Reporter redaction", () => {
     const transport = createTestTransport();
     const reporter = createReporter((b) => b.transport(transport).redaction(null));
 
-    Scope.isolated("request", { password: SECRET }, () => {
-      reporter.captureException(withSecretFields(new Error("boom")), { attributes: { token: SECRET } });
-    });
+    const context = aContext({ password: SECRET });
+    reporter.captureException(context, withSecretFields(new Error("boom")), { attributes: { token: SECRET } });
 
     const event = onlyEvent(transport);
     expect(event.attributes).toEqual({ password: SECRET, token: SECRET });
@@ -224,7 +173,7 @@ describe("Reporter redaction", () => {
     const reporter = createReporter((b) => b.transport(transport).redaction({ keys: ["region", "code"] }));
     const error = Object.assign(new Error("boom"), { code: "E_SECRET", region: "eu" });
 
-    reporter.captureException(error, { attributes: { region: "eu", password: SECRET } });
+    reporter.captureException(CTX, error, { attributes: { region: "eu", password: SECRET } });
 
     const event = onlyEvent(transport);
     expect(event.attributes).toEqual({ region: REDACTED, password: SECRET });
@@ -241,7 +190,7 @@ describe("Reporter redaction", () => {
     };
     const reporter = createReporter((b) => b.transport(transport).redaction(throwing));
 
-    const id = reporter.captureException(new Error("boom"), { attributes: { password: SECRET } });
+    const id = reporter.captureException(CTX, new Error("boom"), { attributes: { password: SECRET } });
 
     expect(id).toMatch(EVENT_ID);
     expect(transport.events).toEqual([]);

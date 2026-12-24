@@ -9,7 +9,7 @@ const LEVELS_SLOT_KEY = "vipengele.logger.levels";
 const PROVIDER_SLOT_PREFIX = "vipengele.logger.provider.";
 
 /** The provider slot key, and so the record protocol, this copy of the package speaks. */
-export const PROVIDER_SLOT_KEY = `${PROVIDER_SLOT_PREFIX}v1`;
+export const PROVIDER_SLOT_KEY = `${PROVIDER_SLOT_PREFIX}v2`;
 
 type Registry = Record<symbol, unknown>;
 

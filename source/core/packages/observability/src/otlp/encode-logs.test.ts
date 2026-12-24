@@ -1,8 +1,11 @@
 import type { SerializedError } from "@vipengele/ts-core-common";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { Resource } from "@vipengele/ts-core-common/scope";
 import { describe, expect, test } from "vitest";
+import type { ContextFields } from "../context-fields";
 import { Logging } from "../logger/logging";
 import type { LogRecord } from "../logger/record";
+import { toAnyValue } from "./any-value";
 import { encodeLogs } from "./encode-logs";
 import { SEMCONV_SCHEMA_URL } from "./resource";
 
@@ -26,8 +29,19 @@ const SPAN_ID = "00f067aa0ba902b7";
 
 const CHECKOUT: Resource = { ...EMPTY_RESOURCE, "service.name": "checkout", "service.version": "1.2.3" };
 
+/** The OTLP value of the `execution_context` every {@link record} carries. */
+const CONTEXT_VALUE = toAnyValue({ id: "c1", chain: "c1", entry_point: "root" });
+
 function record(overrides: Partial<LogRecord> = {}): LogRecord {
-  return { time: 1700000000123.456, level: "info", category: "app", message: "hello", attributes: {}, ...overrides };
+  return {
+    time: 1700000000123.456,
+    level: "info",
+    category: "app",
+    message: "hello",
+    attributes: {},
+    execution_context: { id: "c1", chain: "c1", entry_point: "root" },
+    ...overrides,
+  };
 }
 
 /** The parts of a decoded request the assertions read. */
@@ -84,6 +98,7 @@ describe("encodeLogs", () => {
                     { key: "ratio", value: { doubleValue: 0.5 } },
                     { key: "nested", value: { kvlistValue: { values: [{ key: "ok", value: { boolValue: true } }] } } },
                     { key: "list", value: { arrayValue: { values: [{ stringValue: "a" }] } } },
+                    { key: "execution_context", value: CONTEXT_VALUE },
                   ],
                   traceId: TRACE_ID,
                   spanId: SPAN_ID,
@@ -154,8 +169,8 @@ describe("encodeLogs", () => {
       }),
     );
 
-    provider.logger("app").info("one");
-    provider.logger("app").info("two");
+    provider.logger("app").info(ExecutionContext.root(), "one");
+    provider.logger("app").info(ExecutionContext.root(), "two");
 
     expect(written).toHaveLength(2);
     expect(written[0]?.resource).not.toBe(written[1]?.resource);
@@ -182,6 +197,30 @@ describe("encodeLogs", () => {
       { key: "exception.type", value: { stringValue: "TypeError" } },
       { key: "exception.message", value: { stringValue: "boom" } },
       { key: "exception.stacktrace", value: { stringValue: "TypeError: boom\n    at f (a.js:1:1)" } },
+      { key: "execution_context", value: CONTEXT_VALUE },
+    ]);
+  });
+
+  test("writes every context field as an attribute, which replaces the record's own of the same name", () => {
+    const fields: ContextFields = {
+      execution_context: { id: "c2", chain: "c1,c2", entry_point: "GET /" },
+      correlation_id: "op-1",
+      request_id: "r-1",
+      upstream_id: "u-1",
+      upstream_service: "gateway",
+      security_context: { id: "s1", principal_kind: "user", principal_id: "ada" },
+    };
+    const own = { user: "ada", correlation_id: "mine" };
+    const body = encodeLogs([{ record: record({ ...fields, attributes: own }), resource: EMPTY_RESOURCE, observedMs: 1 }]);
+
+    expect(decode(body).resourceLogs[0]?.scopeLogs[0]?.logRecords[0]?.attributes).toEqual([
+      { key: "user", value: { stringValue: "ada" } },
+      { key: "execution_context", value: toAnyValue({ id: "c2", chain: "c1,c2", entry_point: "GET /" }) },
+      { key: "correlation_id", value: { stringValue: "op-1" } },
+      { key: "request_id", value: { stringValue: "r-1" } },
+      { key: "upstream_id", value: { stringValue: "u-1" } },
+      { key: "upstream_service", value: { stringValue: "gateway" } },
+      { key: "security_context", value: toAnyValue({ id: "s1", principal_kind: "user", principal_id: "ada" }) },
     ]);
   });
 });

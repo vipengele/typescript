@@ -35,15 +35,11 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `globalThis` registry, `agentic/rules/shared-realm-state-lives-behind-a-globalthis-symbol-slot.md`)
     is a tree-shakeable slice of the package's surface, not a separate package — a bundler-using
     consumer imports only the sub-path it needs. `./scope` is one such sub-path: `Scope`
-    (`current`/`propagate`/`inherit`/`isolated`/`useCarrier`/`addBreadcrumb`, with the `Breadcrumb` and
-    `BreadcrumbInput` types; ADR-0027), the ambient context tree the logger
-    and the error reporter both read attributes from, built on `./context`'s store; its root holds
-    the eleven reserved `Resource` keys (`service.name`, `service.version`, `service.dist`,
+    (`resource`/`setResource` alone), the realm's `Resource` behind a `Symbol.for` `globalThis` slot, with the
+    eleven reserved keys (`service.name`, `service.version`, `service.dist`,
     `deployment.environment.name`, `process.runtime.name`, `process.runtime.version`, `os.type`,
-    `os.version`, `browser.name`, `browser.version`, `device.type`; ADR-0016) and which `Scope.resource()` reads back as a
-    `Resource`, the value handed to every Sink; `@isolatedScope`/`@scoped` wrap a
-    method body in `Scope.isolated`/`Scope.inherit` under either decorator dialect
-    (`agentic/rules/method-decorator-supports-both-dialects.md`, ADR-0006). `./serialization`'s
+    `os.version`, `browser.name`, `browser.version`, `device.type`; ADR-0016), the value handed to
+    every Sink. `./serialization`'s
     `serializeError` is the one place a thrown value's whole `cause`/`errors` chain is walked into
     a `SerializedError`, the shape the logger and the error reporter share (ADR-0007); `Level`
     (`"trace"` through `"fatal"`) and `Threshold` (`Level | "off"`) are exported from the package
@@ -56,8 +52,8 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     begin one with a correlation ID. A context has typed properties (`contextKey`, `set`, `get`), a
     Security Context (`authenticate` with `userPrincipal`/`systemPrincipal`), a held span (`withSpan`)
     and a breadcrumb trail; its errors carry a `code` and a guard, and `./testing`'s
-    `resetRootContext` replaces the root. The logger and the reporter read the ambient Scope, not an
-    `ExecutionContext`, and `contextProperties`/`contextBreadcrumbs` are framework-internal.
+    `resetRootContext` replaces the root. There is no ambient scope: every logger call
+    and error capture takes an `ExecutionContext` first, and `contextProperties`/`contextBreadcrumbs` are framework-internal.
   - `packages/redaction` — `@vipengele/ts-core-redaction`: the reusable redaction library. A `RedactionPolicy` matches keys by exact string, regex or
     `{ segments }` (word-segment match), carves exceptions out with `except`, and composes through
     `composePolicies`; `secretKeys` is the frozen preset (ADR-0011). `redactUrl`,
@@ -71,11 +67,12 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     throws `LoggingConfigError`); a `VPG_LOG` spec read from `process.env` sits above overrides,
     `addBrowserSources` reads a URL parameter and `localStorage`, and `installConsole` puts a
     handle on `globalThis` for changing levels live (all opt-in); the level table and the default provider live in two
-    `globalThis` slots (`vipengele.logger.levels`, `vipengele.logger.provider.v1`) so every
+    `globalThis` slots (`vipengele.logger.levels`, `vipengele.logger.provider.v2`) so every
     resolved copy of the package agrees (ADR-0005), and a category with nothing configured
-    resolves to `warn`. A `Logger`'s `trace`..`fatal` calls that pass the level check build a
-    `LogRecord` (attributes normalized, errors through `serializeError`, both redacted with
-    `secretKeys` unless the builder's `redaction` says otherwise; the active OpenTelemetry span rides along as `trace`, which json-lines writes as `trace_id`/`span_id`) and write it with the Resource to
+    resolves to `warn`. A `Logger`'s `trace`..`fatal` calls take an `ExecutionContext` first; those that pass the level check build a
+    `LogRecord` (the context's properties beneath the bindings and the call's attributes, its identity
+    fields such as `execution_context` and `correlation_id` beside them, attributes normalized, errors through `serializeError`, both redacted with
+    `secretKeys` unless the builder's `redaction` says otherwise; the span the context holds rides along as `trace`, which json-lines writes as `trace_id`/`span_id`, ADR-0045) and write it with the Resource and the context's breadcrumb trail (`Sink.write(record, resource, trail)`) to
     every `Sink` the builder's `addSink` added (`createConsoleSink` prints them; `createTestSink`
     records them with their Resource and offers `find` and `clear`; `createOtlpLogSink` exports
     them as OTLP/HTTP JSON, batched, retried over `@vipengele/ts-core-resilience` and drained by
@@ -94,15 +91,15 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     never reaches the caller; the default warn path reports each failing sink or processor once per
     configuration (ADR-0007, ADR-0011, ADR-0017). `./errors`'s `createReporter`
     builds a `Reporter` from a `ReporterBuilder`, filling any runtime-context Resource key (runtime,
-    OS, browser, device) the Resource holds no value for; `captureException`/`captureMessage` read the
-    Resource once, drop the event when `enabledEnvironments` is set and excludes its environment, then run it
+    OS, browser, device) the Resource holds no value for; `captureException`/`captureMessage` take an
+    `ExecutionContext` first, read the Resource once, drop the event when `enabledEnvironments` is set and excludes its environment, then run it
     through an eleven-stage pipeline (gate, sampling, normalize, `ignoreErrors`, enrich, redaction, processors,
     `beforeSend`, dedupe, rate limit, transport; dedupe and the rate limit are on by default and skip an
-    unhandled event, ADR-0020; `enrich` sets `trace` from the active OpenTelemetry span, and `reporter.loggerSink()`
+    unhandled event, ADR-0020; `enrich` sets the context's identity fields and the `trace` of its span, which no processor changes, and `reporter.loggerSink()`
     reports each logged record that carries an error as a handled event, ADR-0026, and records every
-    received Log Record as a breadcrumb unless `{ breadcrumbs: false }`; `enrich` attaches the Unit of Work's
-    breadcrumb trail, bounded by `maxBreadcrumbs` and filtered by `beforeBreadcrumb`, ADR-0027; the `autoBreadcrumbs`
-    integration records console, fetch, XHR, navigation and click breadcrumbs, patching each global once per realm and
+    received Log Record as a breadcrumb unless `{ breadcrumbs: false }`; `enrich` attaches the breadcrumb trail of the
+    context's Unit of Work, bounded by `maxBreadcrumbs` and filtered by `beforeBreadcrumb`, ADR-0027; the `autoBreadcrumbs`
+    integration records console, fetch, XHR, navigation and click breadcrumbs into the Root Context's trail, patching each global once per realm and
     keeping the package's own fetch and console calls out of the trail, ADR-0028) and hand
     the survivor, with that Resource, to a `Transport`, the fire-and-forget delivery contract (ADR-0010;
     `agentic/rules/transport-send-is-fire-and-forget.md`) every transport — the built-in
@@ -131,7 +128,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
   - `packages/http` — `@vipengele/ts-core-http`: an HTTP client over `fetch`. `HttpClient.builder()`
     configures a client, whose immutable request builders end in the terminals `send`, `exchange`,
     `json`, `text` and `void`, each taking a required `ExecutionContext` that filters read as
-    `HttpContext.execution`, and `jsonBody(value)` sets a JSON body; an ordered chain of filters (`filter`, the `Order` bands, lower is
+    `HttpContext.execution` and `loggingFilter` writes its record under, and `jsonBody(value)` sets a JSON body; an ordered chain of filters (`filter`, the `Order` bands, lower is
     outermost, a tie only when every filter at that order sets `allowsOrderTie`) wraps dispatch,
     which guards one-shot bodies. `HttpStatusError` and `HttpConfigError` come from `./errors`, each
     with an `http.<kind>` `code` and a guard (ADR-0029). The resilience filters (`retryFilter`,
@@ -179,7 +176,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
   `LocalDateTime`, `Instant`, `ZoneId` and `ZonedDateTime` (with their errors, guards,
   `ZoneResolutionError` and `DateSegment`, `DateSegmentType`, `DateTimeSegment`, `DateTimeSegmentType`, `TimeSegment`, `TimeSegmentType`, `DateTimeTryParseResult`,
   `Disambiguation`, `IsoDayOfWeek`, `ZonedDateTimeOptions`) from its `./types/date-time` sub-path, the types `Breadcrumb` and
-  `BreadcrumbInput` from its `./scope` sub-path, every public name of its `./execution-context`
+  `BreadcrumbInput`, `Scope` from its `./scope` sub-path, and every public name of its `./execution-context`
   sub-path (all but the framework-internal `contextProperties` and `contextBreadcrumbs`), and `redact`,
   `secretKeys`, `composePolicies`, `redactUrl`, `redactQueryString`, `redactHeaders`, `maskKeepLast` and `pseudonymize`, the value
   detectors `valueDetectors`, `jwt`, `bearerToken`, `creditCard`, `email`, `awsAccessKey`,
@@ -214,8 +211,8 @@ Every package runs unchanged in the browser and in Node 24+. `vitest.shared.ts` 
 `*.test.ts` in both a `node` and a `chromium` Vitest project; a suite that only makes sense in one
 runtime is named `*.node.test.ts` or `*.browser.test.ts`. Coverage is the union of both runs.
 Runtime-specific code is chosen by feature detection or conditional `exports`, never by assuming
-`window` or `process` exists. workerd is exercised for `ts-core-auth` alone: a `*.node.test.ts` smoke
-test that runs the built package in the `workerd` binary is its only coverage there.
+`window` or `process` exists. workerd is exercised for `ts-core-auth` and `ts-core-observability`
+alone, each by a `*.node.test.ts` test that runs the built package in the `workerd` binary.
 `@vipengele/ts-core-common/runtime` (`detectRuntime`,
 `detectCapability`) is where that detection lives.
 

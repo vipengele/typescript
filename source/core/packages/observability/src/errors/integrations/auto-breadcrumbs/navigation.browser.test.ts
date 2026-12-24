@@ -1,5 +1,6 @@
 // biome-ignore-all lint/security/noSecrets: every fixture is a URL, flagged only for its entropy
-import { breadcrumbs, Scope } from "@vipengele/ts-core-common/scope";
+import { contextBreadcrumbs, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { resetRootContext } from "@vipengele/ts-core-common/testing";
 import { secretKeys } from "@vipengele/ts-core-redaction";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { installNavigation } from "./navigation";
@@ -28,12 +29,11 @@ function install(): void {
   uninstalls.push(installNavigation({ clock: () => 0, redaction: secretKeys }));
 }
 
-/** Runs `fn` in a fresh Unit of Work, synchronously, and returns the trail it left. */
+/** Runs `fn` under a fresh Root Context and returns the trail it left there. */
 function trailOf(fn: () => void) {
-  return Scope.isolated("test", {}, () => {
-    fn();
-    return breadcrumbs(Scope.current());
-  });
+  resetRootContext();
+  fn();
+  return contextBreadcrumbs(ExecutionContext.root());
 }
 
 /** `start` with its fragment replaced by `hash`, as a navigation breadcrumb records it. */
@@ -76,8 +76,7 @@ describe("installNavigation on the real history", () => {
 
     expect(pushed.map((crumb) => crumb.data)).toEqual([{ from: at("nav-start"), to: at("nav-pushed") }]);
     expect(location.hash).toBe("#nav-start");
-    // `popstate` fires in its own task, outside any Unit of Work, so it records into the root's trail.
-    expect(breadcrumbs(Scope.current()).at(-1)?.data).toEqual({ from: at("nav-pushed"), to: at("nav-start") });
+    expect(contextBreadcrumbs(ExecutionContext.root()).at(-1)?.data).toEqual({ from: at("nav-pushed"), to: at("nav-start") });
   });
 
   test("restores the real history methods when the last install leaves", () => {

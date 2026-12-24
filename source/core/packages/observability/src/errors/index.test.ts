@@ -1,11 +1,6 @@
 import type { Clock, Level } from "@vipengele/ts-core-common";
-import {
-  type Breadcrumb as CommonBreadcrumb,
-  type Resource as CommonResource,
-  type ScopeAttributes as CommonScopeAttributes,
-  type ScopeUser as CommonScopeUser,
-  Scope,
-} from "@vipengele/ts-core-common/scope";
+import type { Breadcrumb as CommonBreadcrumb, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { type Resource as CommonResource, Scope } from "@vipengele/ts-core-common/scope";
 import type { RedactionPolicy } from "@vipengele/ts-core-redaction";
 import { expect, expectTypeOf, test } from "vitest";
 import type { DropReason as DeliveryDropReason } from "../delivery/delivery";
@@ -13,8 +8,10 @@ import type { Sink } from "../logger/record";
 import type {
   AutoBreadcrumbsOptions,
   Breadcrumb,
+  CaptureOptions,
   ClickBreadcrumbsOptions,
   ConsoleBreadcrumbsOptions,
+  ContextFields,
   DropReason,
   ErrorEvent,
   ErrorEventProcessor,
@@ -37,10 +34,9 @@ import type {
   OtlpTransportOfflineOptions,
   OtlpTransportOptions,
   RateLimitOptions,
+  Reporter,
   ReporterBuilder,
   Resource,
-  ScopeAttributes,
-  ScopeUser,
   XhrBreadcrumbsOptions,
 } from "./index";
 import * as entry from "./index";
@@ -64,22 +60,22 @@ test("the entry point exports the reporter's config error and its guard", () => 
 test("the entry point re-exports the shared Scope, not its internal snapshot", () => {
   expect(entry.Scope).toBe(Scope);
   expect(entry.Scope.setResource).toBeTypeOf("function");
-  expect(entry.Scope.setUser).toBeTypeOf("function");
-  expect(entry.Scope.setTag).toBeTypeOf("function");
-  expect(entry.Scope.setContext).toBeTypeOf("function");
   expect("snapshot" in entry).toBe(false);
 });
 
-test("the entry point exports the Scope types", () => {
+test("the entry point exports the Resource type", () => {
   expectTypeOf<Resource>().toEqualTypeOf<CommonResource>();
-  expectTypeOf<ScopeAttributes>().toEqualTypeOf<CommonScopeAttributes>();
-  expectTypeOf<ScopeUser>().toEqualTypeOf<CommonScopeUser>();
-  expectTypeOf(entry.Scope.setUser).parameter(0).toEqualTypeOf<ScopeUser>();
 });
 
 test("the entry point exports the Breadcrumb type an Error Event's trail holds", () => {
   expectTypeOf<Breadcrumb>().toEqualTypeOf<CommonBreadcrumb>();
   expectTypeOf<ErrorEvent["breadcrumbs"]>().toEqualTypeOf<Breadcrumb[] | undefined>();
+});
+
+test("a capture takes a context first, and an Error Event carries its fields", () => {
+  expectTypeOf<Reporter["captureException"]>().parameters.toEqualTypeOf<[ExecutionContext, unknown, CaptureOptions?]>();
+  expectTypeOf<Reporter["captureMessage"]>().parameters.toEqualTypeOf<[ExecutionContext, string, Level?]>();
+  expectTypeOf<ErrorEvent>().toExtend<ContextFields>();
 });
 
 test("the exported ErrorEvent is the framework's type, not the DOM one", () => {
@@ -89,7 +85,8 @@ test("the exported ErrorEvent is the framework's type, not the DOM one", () => {
 test("the entry point exports the integration contract the builder accepts", () => {
   expectTypeOf<ReporterBuilder["add"]>().parameter(0).toEqualTypeOf<Integration>();
   expectTypeOf<Integration["setup"]>().parameter(0).toEqualTypeOf<IntegrationHost>();
-  expectTypeOf<IntegrationHost["capture"]>().parameter(1).toEqualTypeOf<IntegrationCaptureContext>();
+  expectTypeOf<IntegrationHost["capture"]>().parameter(0).toEqualTypeOf<ExecutionContext>();
+  expectTypeOf<IntegrationHost["capture"]>().parameter(2).toEqualTypeOf<IntegrationCaptureContext>();
 });
 
 test("the entry point exports the globalHandlers integration and its options", () => {

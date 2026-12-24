@@ -13,8 +13,7 @@ replacement property descriptor.
 
 ## Applies to
 
-Any exported method decorator in an `@vipengele/*` package (`isolatedScope`, `scoped` in
-`source/core/packages/common/src/scope/decorators.ts`, and any decorator added after them).
+Any exported method decorator in an `@vipengele/*` package.
 
 ## Example
 

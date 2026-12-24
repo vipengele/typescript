@@ -1,5 +1,5 @@
 import { systemClock } from "@vipengele/ts-core-common";
-import type { Breadcrumb } from "@vipengele/ts-core-common/scope";
+import type { Breadcrumb } from "@vipengele/ts-core-common/execution-context";
 import { secretKeys } from "@vipengele/ts-core-redaction";
 import { describe, expect, it } from "vitest";
 import { ReporterBuilder } from "./builder";

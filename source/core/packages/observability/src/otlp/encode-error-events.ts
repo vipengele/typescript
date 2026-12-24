@@ -1,6 +1,7 @@
 import type { Resource } from "@vipengele/ts-core-common/scope";
 import type { ErrorEvent, ExceptionRecord } from "../errors/event";
 import { type AnyValue, type KeyValue, toAnyValue, toKeyValues } from "./any-value";
+import { contextFieldAttributes } from "./context-fields";
 import { exceptionAttributes } from "./exception";
 import { groupByResource, resourceAttributes, SEMCONV_SCHEMA_URL } from "./resource";
 import { severityOf } from "./severity";
@@ -85,7 +86,8 @@ function exceptionBody(exception: ExceptionRecord): string {
 
 /**
  * The event's own attributes, then `log.record.uid`, the `exception.*` keys when it carries an
- * exception, the mechanism, the fingerprint and `vipengele.breadcrumbs` when it carries any. A key the encoder writes for this event wins: an
+ * exception, the mechanism, the fingerprint, `vipengele.breadcrumbs` when it carries any and its
+ * Execution Context fields. A key the encoder writes for this event wins: an
  * event attribute of the same name is left out, since OTLP attribute keys are unique. A key it does
  * not write for this event, such as `exception.type` on a captured message, keeps the event's value.
  */
@@ -97,6 +99,7 @@ function eventAttributes(event: ErrorEvent): KeyValue[] {
     ...mechanismAttributes(event.mechanism),
     ...fingerprintAttributes(event.fingerprint),
     ...breadcrumbAttributes(event.breadcrumbs),
+    ...contextFieldAttributes(event),
   ];
   const writtenKeys = new Set(written.map(({ key }) => key));
   return [...toKeyValues(event.attributes).filter(({ key }) => !writtenKeys.has(key)), ...written];

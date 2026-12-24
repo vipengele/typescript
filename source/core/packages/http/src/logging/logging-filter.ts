@@ -160,7 +160,7 @@ function describeThrown(error: unknown, rawUrls: readonly string[], redaction: R
 
 /**
  * A filter, named `"logging"` at {@link Order.OBSERVABILITY}, that writes one record, `"http request"`,
- * per logical call through `options.logger`, once the rest of the chain has returned or thrown.
+ * per logical call through `options.logger`, under the Execution Context the send was given, once the rest of the chain has returned or thrown.
  *
  * The record carries `http.request.method`, `url.full` (the URL redacted like a URL in a message, as a string),
  * `http.response.status_code` (absent when the call threw), `http.duration_ms` on `options.clock`,
@@ -232,18 +232,18 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
         };
         if (thrown) {
           if (signal?.aborted === true) {
-            logger.warn(MESSAGE, undefined, attributes);
+            logger.warn(ctx.execution, MESSAGE, undefined, attributes);
           } else {
-            logger.error(MESSAGE, undefined, attributes);
+            logger.error(ctx.execution, MESSAGE, undefined, attributes);
           }
         } else {
           const status = (response as Response).status;
           if (status >= 500) {
-            logger.error(MESSAGE, undefined, attributes);
+            logger.error(ctx.execution, MESSAGE, undefined, attributes);
           } else if (status >= 400) {
-            logger.warn(MESSAGE, undefined, attributes);
+            logger.warn(ctx.execution, MESSAGE, undefined, attributes);
           } else {
-            logger.info(MESSAGE, attributes);
+            logger.info(ctx.execution, MESSAGE, attributes);
           }
         }
       }

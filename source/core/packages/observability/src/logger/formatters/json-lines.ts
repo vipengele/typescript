@@ -25,9 +25,10 @@ function plainResource(resource: Resource): Resource {
 
 /**
  * Formats a record as one JSON object on one line, keyed `time`, `level`, `category`, `message`,
- * `attributes`, `error`, `trace_id`, `span_id`, `resource` in that order; `error` is absent when the
- * record has none, and `trace_id` and `span_id` are absent when it carries no trace. The trace flags
- * are not written. Attributes sit under their own `attributes` key, so none can collide with the
+ * `attributes`, `error`, `trace_id`, `span_id`, `execution_context`, `correlation_id`, `request_id`,
+ * `upstream_id`, `upstream_service`, `security_context`, `resource` in that order; `error` and each
+ * context field are absent when the record has none, and `trace_id` and `span_id` are absent when it
+ * carries no trace. The trace flags are not written. Attributes sit under their own `attributes` key, so none can collide with the
  * top-level keys.
  * `time` is the record's epoch milliseconds as a number, sub-millisecond fraction included, so
  * records written within one millisecond stay ordered (ADR-0007). The line carries no trailing
@@ -45,6 +46,12 @@ export const jsonLinesFormatter: Formatter = {
       error: record.error,
       trace_id: record.trace?.traceId,
       span_id: record.trace?.spanId,
+      execution_context: record.execution_context,
+      correlation_id: record.correlation_id,
+      request_id: record.request_id,
+      upstream_id: record.upstream_id,
+      upstream_service: record.upstream_service,
+      security_context: record.security_context,
       resource: plainResource(resource),
     });
     return ["%s", line];

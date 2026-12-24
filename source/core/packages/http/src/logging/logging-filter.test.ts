@@ -92,6 +92,33 @@ describe("loggingFilter", () => {
     expect(barrel.loggingFilter).toBe(loggingFilter);
   });
 
+  test("writes each record under the execution of its own send, however the sends interleave", async () => {
+    const { sink, logging } = setup();
+    const releases: (() => void)[] = [];
+    const fetch: HttpFetch = async () => {
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return new Response("ok");
+    };
+    const send = (context: ExecutionContext, path: string) =>
+      compose(
+        [logging],
+        dispatch,
+      )(createRootContext({ url: new URL(path, API_URL), method: "GET", headers: new Headers() }, fetch, context));
+    const [one, two] = [execution.newUnitOfWork("one"), execution.newUnitOfWork("two")];
+
+    const sends = [send(one, "/one"), send(two, "/two")];
+    await until(() => releases.length === 2);
+    releases[1]?.();
+    await sends[1];
+    releases[0]?.();
+    await sends[0];
+
+    expect(sink.records.map((r) => [r.attributes["url.full"], r.execution_context.id, r.correlation_id])).toEqual([
+      ["https://api.test/two", two.id, two.correlationId],
+      ["https://api.test/one", one.id, one.correlationId],
+    ]);
+  });
+
   test("writes one info record with the call's attributes", async () => {
     const { sink, time, logging } = setup();
     const fetch: HttpFetch = async () => {

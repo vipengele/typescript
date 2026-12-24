@@ -1,5 +1,6 @@
 export type { Clock } from "@vipengele/ts-core-common";
-export type { Breadcrumb, Resource, ScopeAttributes, ScopeUser } from "@vipengele/ts-core-common/scope";
+export type { Breadcrumb } from "@vipengele/ts-core-common/execution-context";
+export type { Resource } from "@vipengele/ts-core-common/scope";
 export { Scope } from "@vipengele/ts-core-common/scope";
 export { ReporterBuilder } from "./builder";
 export type { ErrorEvent, ExceptionRecord, Mechanism, StackFrame } from "./event";
@@ -25,7 +26,7 @@ export { globalHandlers } from "./integrations/global-handlers";
 export type { LoggerSinkOptions } from "./logger-sink";
 export type { ErrorEventProcessor } from "./pipeline";
 export type { RateLimitOptions } from "./rate-limit";
-export type { CaptureContext, Reporter } from "./reporter";
+export type { CaptureOptions, Reporter } from "./reporter";
 export { createReporter } from "./reporter";
 export { isReporterConfigError, ReporterConfigError } from "./reporter-config-error";
 export type { Transport } from "./transport";
@@ -42,3 +43,4 @@ export type {
 } from "./transports/otlp-transport";
 export { createOtlpTransport } from "./transports/otlp-transport";
 export { createTestTransport } from "./transports/test-transport";
+export type { ContextFields } from "../context-fields";

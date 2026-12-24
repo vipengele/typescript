@@ -13,11 +13,21 @@ afterEach(() => {
   }
 });
 
-test("in Node only console and fetch install; xhr, navigation and clicks are skipped silently", () => {
+test("in Node nothing installs by default", () => {
   const originalLog = globalThis.console.log;
   const originalFetch = globalThis.fetch;
 
-  const teardown = autoBreadcrumbs().setup(host) as () => void;
+  teardowns.push(autoBreadcrumbs().setup(host) as () => void);
+
+  expect(globalThis.console.log).toBe(originalLog);
+  expect(globalThis.fetch).toBe(originalFetch);
+});
+
+test("in Node console and fetch install when switched on; xhr, navigation and clicks are skipped silently", () => {
+  const originalLog = globalThis.console.log;
+  const originalFetch = globalThis.fetch;
+
+  const teardown = autoBreadcrumbs({ console: true, fetch: true, xhr: true }).setup(host) as () => void;
   teardowns.push(teardown);
 
   expect(activeOptions("console")).toBeDefined();

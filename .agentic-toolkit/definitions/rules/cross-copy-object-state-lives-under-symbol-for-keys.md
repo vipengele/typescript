@@ -11,7 +11,7 @@ One copy's code reads objects another copy created, for instance anything reacha
 ## Applies to
 
 Classes in any `@vipengele/*` package whose instances cross copies, such as `ExecutionContext`
-nodes (`source/core/packages/common/src/execution-context/node.ts`) and `Scope` nodes.
+nodes (`source/core/packages/common/src/execution-context/node.ts`).
 
 ## Example
 

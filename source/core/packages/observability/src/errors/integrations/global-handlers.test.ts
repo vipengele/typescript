@@ -1,7 +1,9 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { detectCapability } from "@vipengele/ts-core-common/runtime";
 import { Scope } from "@vipengele/ts-core-common/scope";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { breadcrumbsSuppressed } from "../../breadcrumb-suppression";
+import { aContext, clearResource } from "../context.test-support";
 import type { IntegrationHost } from "../integration";
 import { createReporter } from "../reporter";
 import { createTestTransport } from "../transports/test-transport";
@@ -83,16 +85,30 @@ async function settle() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-// The realm's root is the default scope's parent. Its attribute bag is put back after every test,
-// so a Resource a test sets never reaches the next one.
-const ATTRIBUTES = Symbol.for("vipengele:scope:attributes");
-const realmRoot = (Scope.current() as unknown as Record<symbol, unknown>)[Symbol.for("vipengele:scope:parent")] as Record<symbol, unknown>;
-const originalAttributes = realmRoot[ATTRIBUTES];
-
 afterEach(() => {
-  realmRoot[ATTRIBUTES] = originalAttributes;
+  clearResource();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe("the context a global error is captured under", () => {
+  it("is the Root Context, whose properties and trail the event carries", async () => {
+    const { target, emit } = aTarget();
+    const transport = createTestTransport();
+    const reporter = createReporter((b) => b.transport(transport).add(globalHandlers({ ...exitPolicies, eventTarget: target })));
+    aContext({ request: "r-1" });
+    const root = ExecutionContext.root();
+    root.addBreadcrumb({ message: "started", time: 1 });
+
+    emit("error", { error: new Error("boom") });
+    emit("unhandledrejection", { reason: new Error("rejected") });
+
+    expect(transport.events.map((event) => [event.execution_context?.id, event.attributes, event.breadcrumbs])).toEqual([
+      [root.id, {}, [{ message: "started", time: 1 }]],
+      [root.id, {}, [{ message: "started", time: 1 }]],
+    ]);
+    await reporter.close();
+  });
 });
 
 describe("globalHandlers in the browser", () => {
@@ -107,7 +123,7 @@ describe("globalHandlers in the browser", () => {
 
     emit("error", { error, message: "Uncaught Error: boom" });
 
-    expect(host.capture).toHaveBeenCalledExactlyOnceWith(error, {
+    expect(host.capture).toHaveBeenCalledExactlyOnceWith(ExecutionContext.root(), error, {
       mechanism: { handled: false, source: "global.error" },
       level: "error",
     });
@@ -119,10 +135,10 @@ describe("globalHandlers in the browser", () => {
 
     emit("error", { error: null, message: "Script error." });
 
-    const [captured, context] = host.capture.mock.calls[0] ?? [];
+    const [, captured, options] = host.capture.mock.calls[0] ?? [];
     expect(captured).toBeInstanceOf(Error);
     expect((captured as Error).message).toBe("Script error.");
-    expect(context).toEqual({ mechanism: { handled: false, source: "global.error" }, level: "error" });
+    expect(options).toEqual({ mechanism: { handled: false, source: "global.error" }, level: "error" });
   });
 
   it("captures an unhandled rejection's reason as unhandled, at level error, under global.rejection", () => {
@@ -132,7 +148,7 @@ describe("globalHandlers in the browser", () => {
 
     emit("unhandledrejection", { reason });
 
-    expect(host.capture).toHaveBeenCalledExactlyOnceWith(reason, {
+    expect(host.capture).toHaveBeenCalledExactlyOnceWith(ExecutionContext.root(), reason, {
       mechanism: { handled: false, source: "global.rejection" },
       level: "error",
     });
@@ -146,7 +162,7 @@ describe("globalHandlers in the browser", () => {
     emit("unhandledrejection", { reason });
     emit("unhandledrejection", { reason: "plain string" });
 
-    expect(host.capture.mock.calls.map(([captured]) => captured)).toEqual([reason, "plain string"]);
+    expect(host.capture.mock.calls.map(([, captured]) => captured)).toEqual([reason, "plain string"]);
   });
 
   it("never calls preventDefault, so the browser still reports the error itself", () => {
@@ -255,7 +271,7 @@ describe("globalHandlers in Node", () => {
 
     emit("uncaughtException", error);
 
-    expect(host.capture).toHaveBeenCalledExactlyOnceWith(error, {
+    expect(host.capture).toHaveBeenCalledExactlyOnceWith(ExecutionContext.root(), error, {
       mechanism: { handled: false, source: "global.error" },
       level: "fatal",
     });
@@ -267,7 +283,7 @@ describe("globalHandlers in Node", () => {
 
     emit("unhandledRejection", "plain string");
 
-    expect(host.capture).toHaveBeenCalledExactlyOnceWith("plain string", {
+    expect(host.capture).toHaveBeenCalledExactlyOnceWith(ExecutionContext.root(), "plain string", {
       mechanism: { handled: false, source: "global.rejection" },
       level: "error",
     });

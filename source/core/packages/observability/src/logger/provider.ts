@@ -1,4 +1,5 @@
 import type { Threshold } from "@vipengele/ts-core-common";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { Resource } from "@vipengele/ts-core-common/scope";
 import { suppressBreadcrumbs } from "../breadcrumb-suppression";
 import { clearUnreadableStoredSpecs, createLoggingBuilder, type LoggingBuild, type LoggingBuilder } from "./builder";
@@ -367,15 +368,15 @@ export function createLoggerProvider(configure?: ConfigureCallback, options: Log
     options.warn === undefined ? (message: string) => suppressBreadcrumbs(() => console.warn(message)) : options.warn.bind(options);
 
   /**
-   * The console handle's write path: one `info` record under {@link CONSOLE_HANDLE_CATEGORY} through
-   * the sinks in force, with no level check, so the category's own level never suppresses it; with
+   * The console handle's write path: one `info` record under {@link CONSOLE_HANDLE_CATEGORY} and the
+   * Root Context, through the sinks in force, with no level check, so the category's own level never suppresses it; with
    * no sink, one line to the warn hook.
    */
   function confirm(message: string): void {
     if (emitSettings.sinks.length === 0) {
       warnLine(message);
     } else {
-      emitRecord(emitSettings, "info", CONSOLE_HANDLE_CATEGORY, message, undefined, undefined);
+      emitRecord(emitSettings, ExecutionContext.root(), "info", CONSOLE_HANDLE_CATEGORY, message, undefined, undefined);
     }
   }
 

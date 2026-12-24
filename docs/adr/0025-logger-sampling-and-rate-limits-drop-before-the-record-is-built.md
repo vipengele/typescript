@@ -9,7 +9,7 @@ the Logger settles it before any Sink sees the record.
 
 The check sits in `bindLogger.log()`, after the level check and after the no-sink early return, and
 before the record is built. A dropped call runs no attribute thunk
-(`0019-lazy-logger-attributes-run-once-per-written-record.md`), no Scope read, no `serializeError`
+(`0019-lazy-logger-attributes-run-once-per-written-record.md`), no context read, no `serializeError`
 and no redaction. The console handle's confirmation record goes straight to `emitRecord`, so it is
 never sampled or limited.
 
@@ -74,4 +74,4 @@ or the first level check would refill every bucket.
   that was dropped.
 - If a newer copy's `configure` runs against an older copy's default provider, the builder lacks
   `sample` and `rateLimit`. This is accepted: every copy shares one default provider through
-  `vipengele.logger.provider.v1`, and an older copy also skips a spec entry carrying modifiers.
+  `vipengele.logger.provider.v2`, and an older copy also skips a spec entry carrying modifiers.

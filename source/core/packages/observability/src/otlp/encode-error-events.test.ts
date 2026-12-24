@@ -1,6 +1,8 @@
 import type { Resource } from "@vipengele/ts-core-common/scope";
 import { describe, expect, test } from "vitest";
+import type { ContextFields } from "../context-fields";
 import type { ErrorEvent, ExceptionRecord } from "../errors/event";
+import { toAnyValue } from "./any-value";
 import { ERROR_EVENT_SCOPE, encodeErrorEvents } from "./encode-error-events";
 import { SEMCONV_SCHEMA_URL } from "./resource";
 
@@ -24,6 +26,9 @@ const TRACE_ID = "abcdef0000000000abcdef0000000001";
 const SPAN_ID = "abcdef0000000001";
 const EVENT_ID = "aaaaaaaabbbbbbbbccccccccdddddddd";
 
+/** The OTLP attribute of the `execution_context` every {@link event} carries. */
+const CONTEXT_ATTRIBUTE = { key: "execution_context", value: toAnyValue({ id: "c1", chain: "c1", entry_point: "root" }) };
+
 function event(overrides: Partial<ErrorEvent> = {}): ErrorEvent {
   return {
     id: EVENT_ID,
@@ -32,6 +37,7 @@ function event(overrides: Partial<ErrorEvent> = {}): ErrorEvent {
     message: "hello",
     mechanism: { handled: true, source: "capture" },
     attributes: {},
+    execution_context: { id: "c1", chain: "c1", entry_point: "root" },
     ...overrides,
   };
 }
@@ -118,6 +124,7 @@ describe("encodeErrorEvents", () => {
                       key: "vipengele.fingerprint",
                       value: { arrayValue: { values: [{ stringValue: "checkout" }, { stringValue: "payment" }] } },
                     },
+                    CONTEXT_ATTRIBUTE,
                   ],
                   traceId: TRACE_ID,
                   spanId: SPAN_ID,
@@ -149,6 +156,7 @@ describe("encodeErrorEvents", () => {
       "log.record.uid",
       "vipengele.mechanism.handled",
       "vipengele.mechanism.source",
+      "execution_context",
     ]);
   });
 
@@ -202,6 +210,7 @@ describe("encodeErrorEvents", () => {
       },
       { key: "vipengele.mechanism.handled", value: { boolValue: false } },
       { key: "vipengele.mechanism.source", value: { stringValue: "global.error" } },
+      CONTEXT_ATTRIBUTE,
     ]);
   });
 
@@ -231,6 +240,31 @@ describe("encodeErrorEvents", () => {
         ],
       },
     });
+  });
+
+  test("writes every context field as an attribute, which replaces the event's own of the same name", () => {
+    const fields: ContextFields = {
+      execution_context: { id: "c2", chain: "c1,c2", entry_point: "GET /" },
+      correlation_id: "op-1",
+      request_id: "r-1",
+      upstream_id: "u-1",
+      upstream_service: "gateway",
+      security_context: { id: "s1", principal_kind: "user", principal_id: "ada" },
+    };
+    const logRecord = encodeOne({ ...event({ attributes: { user: "ada", correlation_id: "mine" } }), ...fields });
+
+    expect(logRecord.attributes).toEqual([
+      { key: "user", value: { stringValue: "ada" } },
+      { key: "log.record.uid", value: { stringValue: EVENT_ID } },
+      { key: "vipengele.mechanism.handled", value: { boolValue: true } },
+      { key: "vipengele.mechanism.source", value: { stringValue: "capture" } },
+      { key: "execution_context", value: toAnyValue({ id: "c2", chain: "c1,c2", entry_point: "GET /" }) },
+      { key: "correlation_id", value: { stringValue: "op-1" } },
+      { key: "request_id", value: { stringValue: "r-1" } },
+      { key: "upstream_id", value: { stringValue: "u-1" } },
+      { key: "upstream_service", value: { stringValue: "gateway" } },
+      { key: "security_context", value: toAnyValue({ id: "s1", principal_kind: "user", principal_id: "ada" }) },
+    ]);
   });
 
   test("drops an event attribute whose key the encoder writes, keeping the encoder's value", () => {
@@ -264,6 +298,7 @@ describe("encodeErrorEvents", () => {
       "vipengele.mechanism.source",
       "vipengele.mechanism.data",
       "vipengele.fingerprint",
+      "execution_context",
     ]);
     expect(logRecord.attributes.filter(({ value }) => JSON.stringify(value).includes("mine"))).toEqual([]);
   });

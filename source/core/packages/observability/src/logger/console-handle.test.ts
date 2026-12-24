@@ -1,4 +1,5 @@
 import { systemClock, type Threshold } from "@vipengele/ts-core-common";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { isLoggingConfigError } from "./config-error";
 import { type ConsoleHandle, type ConsoleHandleHost, installConsoleHandle, isConsoleHandle } from "./console-handle";
@@ -163,6 +164,14 @@ describe("the handle", () => {
     handle("vipengele.logger.console:off");
 
     expect(records).toHaveLength(2);
+  });
+
+  test("its confirmation is written under the Root Context", () => {
+    const { handle, records } = setup();
+
+    handle();
+
+    expect(records[0]?.execution_context.id).toBe(ExecutionContext.root().id);
   });
 
   test("its confirmation goes through the processors in force", () => {
