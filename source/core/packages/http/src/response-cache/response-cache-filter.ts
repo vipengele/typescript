@@ -65,9 +65,17 @@ function matching(stored: StoredResponse | undefined, ctx: HttpContext): StoredR
   return stored !== undefined && varyMatches(stored.vary, ctx.request.headers) ? stored : undefined;
 }
 
-/** A response with the stored status, headers and body, `Age` in whole seconds since `validatedAt`, and `url` set. */
-function serve(stored: StoredResponse, ctx: HttpContext, now: number): Response {
+/**
+ * A response with the stored status, headers and body, `Age` in whole seconds since `validatedAt`, and
+ * `url` set. Its `X-Request-Id` is `requestId`, absent when that is `null`, never the stored one, which
+ * names the request that fetched the entry.
+ */
+function serve(stored: StoredResponse, ctx: HttpContext, now: number, requestId: string | null): Response {
   const headers = headersOf(stored);
+  headers.delete("x-request-id");
+  if (requestId !== null) {
+    headers.set("x-request-id", requestId);
+  }
   headers.set("age", String(Math.max(0, Math.floor((now - stored.validatedAt) / 1000))));
   const body = ctx.request.method === "HEAD" ? null : (stored.body as Uint8Array<ArrayBuffer>);
   const response = new Response(body, { status: stored.status, statusText: stored.statusText, headers });
@@ -234,7 +242,8 @@ function keep(
  * `If-None-Match` and `If-Modified-Since`, and a `304` refreshes the entry and is answered with it.
  * Under `"stale-ok"` a matching entry answers without a request; without one the call revalidates.
  * An answer from the store carries `Age`, in whole seconds since the entry was last validated, and
- * the request URL as `url`.
+ * the request URL as `url`. Its `X-Request-Id` is the `304`'s, and it has none when the `304` has none
+ * or no request was made.
  *
  * Any other response is returned as it is, a failure never replaced by the entry: a `404` deletes
  * the entry, a storable `200` replaces it in the background, a `200` that cannot be stored (`no-store`, `Vary: *`, no validator) deletes it, and nothing else touches it.
@@ -288,7 +297,7 @@ export function responseCacheFilter(options: ResponseCacheFilterOptions): Filter
       const [found, generation] = await Promise.all([quietly(() => store.get(key)), quietly(() => store.generation(name))]);
       const stored = matching(found, ctx);
       if (stored !== undefined && ctx.attributes.get(ResponseCacheMode) === "stale-ok") {
-        return serve(stored, ctx, clock());
+        return serve(stored, ctx, clock(), null);
       }
 
       const added = stored === undefined ? [] : addValidators(request.headers, stored);
@@ -305,7 +314,7 @@ export function responseCacheFilter(options: ResponseCacheFilterOptions): Filter
         const validatedAt = clock();
         const headers = refreshedHeaders(stored, response);
         void quietly(() => store.touch(key, { validatedAt, headers }));
-        return serve({ ...stored, headers, validatedAt }, ctx, validatedAt);
+        return serve({ ...stored, headers, validatedAt }, ctx, validatedAt, response.headers.get("x-request-id"));
       }
       if (response.status === 404) {
         erase(store, key, claimKey(key));

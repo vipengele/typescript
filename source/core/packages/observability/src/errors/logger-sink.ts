@@ -51,7 +51,17 @@ export function createLoggerSink(capture: Capture, options?: LoggerSinkOptions):
   let capturing = false;
 
   const report = (record: LogRecord, error: NonNullable<LogRecord["error"]>, trail: BreadcrumbTrail): void => {
-    const { time: _time, level, category, message, attributes, error: _error, trace, ...fields } = record;
+    const {
+      time: _time,
+      level,
+      category,
+      message,
+      attributes,
+      error: _error,
+      trace,
+      downstream_request_id: _requestId,
+      ...fields
+    } = record;
     capturing = true;
     try {
       capture(
