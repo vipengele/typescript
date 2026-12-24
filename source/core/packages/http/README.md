@@ -262,7 +262,7 @@ makes the browser block the request.
 
 When the headers are sent, the filter named `"correlation"` at `Order.CORRELATION` owns them and
 `X-Service-Name`: it removes any value the request already carries under one of those names, from
-`header(...)` or from a filter further out. A filter inside it can still change them. The filter is
+`header(...)` or from a filter further out. A filter inside it can still change them; a token request keeps the values this filter set. The filter is
 not in the builder's list, so `correlationHeaders(false)` turns it off, not `removeFilter`. When the
 headers are off, the request's headers are left as they are.
 
