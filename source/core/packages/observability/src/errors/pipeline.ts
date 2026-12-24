@@ -10,11 +10,19 @@ import {
   serializeError,
   toJsonSafe,
 } from "@vipengele/ts-core-common";
-import { type Breadcrumb, breadcrumbs, type Resource, Scope, snapshot } from "@vipengele/ts-core-common/scope";
+import {
+  type Breadcrumb,
+  contextBreadcrumbs,
+  type ExecutionContext,
+  isExecutionContext,
+} from "@vipengele/ts-core-common/execution-context";
+import { type Resource, Scope } from "@vipengele/ts-core-common/scope";
 import type { RedactionPolicy } from "@vipengele/ts-core-redaction";
+import { type ContextFields, contextAttributes, readContextFields } from "../context-fields";
+import type { BreadcrumbTrail } from "../logger/record";
 import { mergeAttributes } from "../merge-attributes";
 import { type RedactionSetting, redactAttributes, redactError } from "../redaction";
-import { isSpanId, isTraceFlags, isTraceId, type LogTrace, readActiveTrace } from "../trace";
+import { type LogTrace, readSpanTrace } from "../trace";
 import { createDeduper, type Deduper } from "./dedupe";
 import type { ErrorEvent, ExceptionRecord, Mechanism, StackFrame } from "./event";
 import { createEventId } from "./event-id";
@@ -24,21 +32,39 @@ import { parseStack } from "./stack/parse-stack";
 import type { Transport } from "./transport";
 
 /**
- * What a caller hands the pipeline, plus its own level and attributes: a thrown value, a message, or
- * an error already serialized elsewhere, such as a Log Record's. A `serialized-exception` runs every
- * stage a thrown value does, its `trace`, when given, standing in for the span active at capture and
- * its `attributes` standing alone, with no Scope merged beneath them.
+ * What a caller hands the pipeline, plus its own level and attributes: a thrown value or a message
+ * with the Execution Context it is captured under, or a Log Record's error, already serialized. A
+ * `serialized-exception` runs every stage a thrown value does. Its `fields`, `trace` and `attributes`
+ * are the record's, read from the context when the record was written, and `trail` is the breadcrumb
+ * trail of that same context; no context is read again for them.
  */
 export type CaptureInput =
-  | { readonly kind: "exception"; readonly error: unknown; readonly level?: Level; readonly attributes?: AttributesInput }
-  | { readonly kind: "message"; readonly message: string; readonly level?: Level; readonly attributes?: AttributesInput }
+  | {
+      readonly kind: "exception";
+      readonly context: ExecutionContext;
+      readonly error: unknown;
+      readonly level?: Level;
+      readonly attributes?: AttributesInput;
+    }
+  | {
+      readonly kind: "message";
+      readonly context: ExecutionContext;
+      readonly message: string;
+      readonly level?: Level;
+      readonly attributes?: AttributesInput;
+    }
   | {
       readonly kind: "serialized-exception";
       readonly error: SerializedError;
       readonly level: Level;
       readonly attributes: AttributesInput;
+      readonly fields: ContextFields;
       readonly trace?: LogTrace | undefined;
+      readonly trail: BreadcrumbTrail;
     };
+
+/** Whose execution an event describes: the context's fields and the span it holds. No later stage changes it. */
+type Identity = ContextFields & { readonly trace?: LogTrace };
 
 /** Runs one event through the pipeline and returns its id, whether or not the event reached the transport. Never throws. */
 export type Capture = (input: CaptureInput, mechanism: Mechanism) => string;
@@ -47,7 +73,9 @@ export type Capture = (input: CaptureInput, mechanism: Mechanism) => string;
  * A stage between redaction and the transport: it returns the event to pass on, the one it was
  * handed or another, or `null` to drop it. Processors run in the order they were added, each on what
  * the previous one returned, and `beforeSend` runs once after all of them. Each sees the event after
- * redaction. A throw, or a result that is not an object, drops the event silently (ADR-0020).
+ * redaction. A throw, or a result that is not an object, drops the event silently (ADR-0020). The
+ * event's {@link ContextFields} and `trace` are put back on whatever it returns, so it can neither
+ * remove nor change them.
  */
 export type ErrorEventProcessor = (event: ErrorEvent) => ErrorEvent | null;
 
@@ -171,40 +199,41 @@ function normalize(input: CaptureInput, pipeline: Pipeline): NormalizedPayload {
   }
 }
 
-/** The trace an event is enriched with: a serialized exception's own `trace` when it has one, else the span active now. */
-function traceOf(input: CaptureInput): LogTrace | undefined {
-  if (input.kind === "serialized-exception" && input.trace !== undefined) {
-    return { ...input.trace };
-  }
-  return readActiveTrace();
+/** The {@link Identity} of the event `input` becomes: its context's now, or the one its Log Record was written with. */
+function identityOf(input: CaptureInput): Identity {
+  const fields = input.kind === "serialized-exception" ? input.fields : readContextFields(input.context);
+  const trace = input.kind === "serialized-exception" ? input.trace : readSpanTrace(input.context.span);
+  return trace === undefined ? fields : { ...fields, trace };
+}
+
+/** `event` with `identity` in place of whatever context fields and `trace` it holds. */
+function withIdentity(event: ErrorEvent, identity: Identity): ErrorEvent {
+  const {
+    execution_context: _executionContext,
+    correlation_id: _correlationId,
+    request_id: _requestId,
+    upstream_id: _upstreamId,
+    upstream_service: _upstreamService,
+    security_context: _securityContext,
+    trace: _trace,
+    ...rest
+  } = event;
+  return { ...rest, ...identity };
 }
 
 /**
  * The attributes an event is enriched with. A serialized exception's are its Log Record's, which
- * already hold the Scope as it was when the record was built, so the Scope is not read again: a
- * sink that writes later runs under an unrelated Scope, and a key a processor stripped from the
- * record stays out. Any other input has the current Scope's attributes beneath its own, its own
- * winning on a shared key, each side normalized on its own so a large scope chain cannot push an
- * input attribute past the breadth bound.
+ * already hold the context's properties as they were when the record was built, so the context is not
+ * read again and a key a log processor stripped from the record stays out. Any other input has its
+ * context's properties beneath its own attributes, its own winning on a shared key, each side cut to
+ * the pipeline's `limits` on its own so a context holding many properties cannot push an input
+ * attribute past the breadth bound.
  */
 function attributesOf(input: CaptureInput, pipeline: Pipeline): Attributes {
   if (input.kind === "serialized-exception") {
     return normalizeAttributes(input.attributes, pipeline.limits);
   }
-  return mergeAttributes([scopeAttributes(pipeline), normalizeAttributes(input.attributes ?? {}, pipeline.limits)]);
-}
-
-/**
- * The current Scope's attributes, from the default scope inward, never the Resource. A throw while
- * reading or normalizing them yields an empty record, so the event still goes out with the call's
- * own attributes instead of being dropped.
- */
-function scopeAttributes(pipeline: Pipeline): Attributes {
-  try {
-    return normalizeAttributes(snapshot(Scope.current()), pipeline.limits);
-  } catch {
-    return {};
-  }
+  return mergeAttributes([contextAttributes(input.context, pipeline.limits), normalizeAttributes(input.attributes ?? {}, pipeline.limits)]);
 }
 
 /** `hook`'s result for a copy of `crumb`, or `null` when it throws, returns `null` or returns anything but an object. */
@@ -223,28 +252,21 @@ function boundBreadcrumb(crumb: Breadcrumb, pipeline: Pipeline): Breadcrumb {
   return typeof data === "object" && data !== null ? { ...rest, data: normalizeAttributes(data, pipeline.limits) } : rest;
 }
 
-/** The current Unit of Work's breadcrumbs, oldest first; a Scope that throws when read yields none, and the event still goes out. */
-function currentTrail(): Breadcrumb[] {
-  try {
-    return breadcrumbs(Scope.current());
-  } catch {
-    return [];
-  }
-}
-
 /**
- * The current Unit of Work's trail as an event carries it: each crumb, oldest first, through
+ * The trail `input` was captured in, as an event carries it: each crumb, oldest first, through
  * `beforeBreadcrumb` when one is set, then the newest `maxBreadcrumbs` of what survives, each one's
- * `data` cut to `limits` as the event's attributes are. `undefined` when nothing is left. The buffer
- * is only read, never cleared: every Reporter attaches from the same one.
+ * `data` cut to `limits` as the event's attributes are. `undefined` when nothing is left. The trail
+ * is only read, never cleared: every Reporter attaches from the same one. A `trail` that is not an
+ * Execution Context can be recorded into but not read, and attaches nothing.
  */
-function trailOf(pipeline: Pipeline): Breadcrumb[] | undefined {
+function trailOf(input: CaptureInput, pipeline: Pipeline): Breadcrumb[] | undefined {
   const max = pipeline.maxBreadcrumbs ?? DEFAULT_MAX_BREADCRUMBS;
   if (max === 0) {
     return undefined;
   }
   const hook = pipeline.beforeBreadcrumb;
-  let trail = currentTrail();
+  const source = input.kind === "serialized-exception" ? input.trail : input.context;
+  let trail = isExecutionContext(source) ? contextBreadcrumbs(source) : [];
   if (hook !== undefined) {
     trail = trail.map((crumb) => applyBreadcrumbHook(hook, crumb)).filter((crumb): crumb is Breadcrumb => crumb !== null);
   }
@@ -285,14 +307,18 @@ function isIgnored(payload: NormalizedPayload, pipeline: Pipeline): boolean {
 
 /**
  * Stage 5: stamps what the pipeline knows about the event rather than what the caller handed over.
- * The attributes come from `attributesOf`: the scope's beneath the call's own, except for a
- * serialized exception, whose attributes are the record's alone and read no Scope.
- * The input's own trace, or else the span active at capture time, rides along as `trace`; neither
- * leaves the key out. Every input, a serialized exception included, carries the current Unit of
- * Work's trail as `breadcrumbs` (`trailOf`); an empty trail leaves the key out.
+ * The attributes come from `attributesOf` and the context fields and `trace` from `identity`; a
+ * context holding no valid span leaves `trace` out. Every input carries the trail of its own context
+ * as `breadcrumbs` (`trailOf`); an empty trail leaves the key out.
  */
-function enrich(payload: NormalizedPayload, input: CaptureInput, mechanism: Mechanism, id: string, pipeline: Pipeline): ErrorEvent {
-  const trace = traceOf(input);
+function enrich(
+  payload: NormalizedPayload,
+  input: CaptureInput,
+  identity: Identity,
+  mechanism: Mechanism,
+  id: string,
+  pipeline: Pipeline,
+): ErrorEvent {
   const event: ErrorEvent = {
     id,
     time: pipeline.clock(),
@@ -300,11 +326,9 @@ function enrich(payload: NormalizedPayload, input: CaptureInput, mechanism: Mech
     ...payload,
     mechanism,
     attributes: attributesOf(input, pipeline),
+    ...identity,
   };
-  if (trace !== undefined) {
-    event.trace = trace;
-  }
-  const trail = trailOf(pipeline);
+  const trail = trailOf(input, pipeline);
   if (trail !== undefined) {
     event.breadcrumbs = trail;
   }
@@ -352,7 +376,7 @@ function isEnvironmentEnabled(resource: Resource, pipeline: Pipeline): boolean {
 /**
  * Stage 6, between enrichment and the processors: a copy of `event` whose `attributes`, `mechanism.data`,
  * each breadcrumb's `data` and `message`, and every link of its exception chain are redacted by `policy`,
- * the links as the logger redacts a record's error. The event's `message` and every link's `stack` and `frames`, are kept as they are. A throwing policy throws out of here, and the event is dropped like any stage's.
+ * the links as the logger redacts a record's error. The event's `message` and every link's `stack` and `frames`, are kept as they are, as are its context fields and `trace`. A throwing policy throws out of here, and the event is dropped like any stage's.
  */
 function redactEvent(event: ErrorEvent, policy: RedactionPolicy): ErrorEvent {
   const redacted: ErrorEvent = { ...event, attributes: redactAttributes(event.attributes, policy) };
@@ -379,38 +403,22 @@ function redactBreadcrumb(crumb: Breadcrumb, policy: RedactionPolicy): Breadcrum
 }
 
 /**
- * `event` with a `trace` that is not an object with valid hex ids and integer flags removed, and a
- * valid one rebuilt from the {@link LogTrace} fields alone. The event is kept either way: a
- * malformed `trace` must never reach a transport, but the error it describes is still worth sending.
+ * `processor`'s result for `event`, carrying `identity` whatever the processor did to it, or `null`
+ * when it drops the event or returns anything but an object.
  */
-function validateTrace(event: ErrorEvent): ErrorEvent {
-  if (event.trace === undefined) {
-    return event;
-  }
-  const { trace, ...rest } = event;
-  if (typeof trace === "object" && trace !== null) {
-    const { traceId, spanId, flags } = trace as Partial<LogTrace>;
-    if (isTraceId(traceId) && isSpanId(spanId) && isTraceFlags(flags)) {
-      return { ...rest, trace: { traceId, spanId, flags } };
-    }
-  }
-  return rest;
-}
-
-/** `processor`'s result for `event`, or `null` when it drops the event or returns anything but an object. */
-function applyProcessor(processor: ErrorEventProcessor, event: ErrorEvent): ErrorEvent | null {
+function applyProcessor(processor: ErrorEventProcessor, event: ErrorEvent, identity: Identity): ErrorEvent | null {
   const result: unknown = processor(event);
-  return typeof result === "object" ? (result as ErrorEvent | null) : null;
+  return typeof result === "object" && result !== null ? withIdentity(result as ErrorEvent, identity) : null;
 }
 
 /**
  * Stage 7: every processor in the order added, each on what the previous one returned. Returns
  * `null`, and runs no processor after it, once one drops the event.
  */
-function runProcessors(event: ErrorEvent, pipeline: Pipeline): ErrorEvent | null {
+function runProcessors(event: ErrorEvent, identity: Identity, pipeline: Pipeline): ErrorEvent | null {
   let current = event;
   for (const processor of pipeline.processors) {
-    const next = applyProcessor(processor, current);
+    const next = applyProcessor(processor, current, identity);
     if (next === null) {
       return null;
     }
@@ -448,25 +456,25 @@ function run(input: CaptureInput, mechanism: Mechanism, id: string, pipeline: Pi
     return;
   }
   // Stage 5: enrich.
-  const enriched = enrich(payload, input, mechanism, id, pipeline);
+  const identity = identityOf(input);
+  const enriched = enrich(payload, input, identity, mechanism, id, pipeline);
   // Stage 6: redaction.
   const policy = pipeline.redaction ?? null;
   const redacted = policy === null ? enriched : redactEvent(enriched, policy);
   // Stage 7: processors.
-  const processed = runProcessors(redacted, pipeline);
+  const processed = runProcessors(redacted, identity, pipeline);
   if (processed === null) {
     return;
   }
   // Stage 8: beforeSend.
-  const sent = pipeline.beforeSend === undefined ? processed : applyProcessor(pipeline.beforeSend, processed);
+  const sent = pipeline.beforeSend === undefined ? processed : applyProcessor(pipeline.beforeSend, processed, identity);
   if (sent === null) {
     return;
   }
-  const checked = validateTrace(sent);
   const bypass = mechanism.handled === false;
   // Stage 9: deduplication. An event that passes here is the one the next event is compared with,
   // whether or not the rate limit then drops it.
-  if (!bypass && state.deduper?.isDuplicate(checked) === true) {
+  if (!bypass && state.deduper?.isDuplicate(sent) === true) {
     return;
   }
   // Stage 10: the rate limit.
@@ -474,7 +482,7 @@ function run(input: CaptureInput, mechanism: Mechanism, id: string, pipeline: Pi
     return;
   }
   // Stage 11: the transport.
-  pipeline.transport?.send(checked, resource);
+  pipeline.transport?.send(sent, resource);
 }
 
 /**
@@ -486,7 +494,7 @@ function run(input: CaptureInput, mechanism: Mechanism, id: string, pipeline: Pi
  * rate limit's bucket belong to the returned function alone, so two capture functions never share
  * them. A stage or a `transport.send` that throws drops the event silently, as does an event outside
  * the sample, one an `ignoreErrors` pattern matches, one a processor or `beforeSend` returns `null`
- * for, a duplicate, or one that finds the bucket empty: the id is returned either way, since a
+ * for, a duplicate, one that finds the bucket empty, or one captured without an Execution Context: the id is returned either way, since a
  * transport is fire-and-forget and the caller learns nothing of delivery (ADR-0010, ADR-0020).
  */
 export function createCapture(pipeline: Pipeline): Capture {

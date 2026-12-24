@@ -218,7 +218,7 @@ function realmTargets(): AutoBreadcrumbsTargets {
 
 /**
  * Creates an {@link Integration} that records Breadcrumbs from the runtime's own globals into the
- * current Unit of Work's trail: console calls, `fetch` and `XMLHttpRequest` requests, `history`
+ * Root Context's trail, since a global has no Execution Context to take: console calls, `fetch` and `XMLHttpRequest` requests, `history`
  * navigations and clicks on the document. Each type is on wherever the runtime has its global and
  * is skipped silently where it does not, so in Node only console and fetch install.
  *

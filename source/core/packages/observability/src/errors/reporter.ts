@@ -1,4 +1,5 @@
 import type { AttributesInput, Level } from "@vipengele/ts-core-common";
+import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { Sink } from "../logger/record";
 import { type Resource, Scope } from "@vipengele/ts-core-common/scope";
 import { ReporterBuilder } from "./builder";
@@ -9,7 +10,7 @@ import { createCapture } from "./pipeline";
 import { detectRuntimeContext } from "./runtime-context";
 
 /** What {@link Reporter.captureException} accepts beside the error itself. */
-export interface CaptureContext {
+export interface CaptureOptions {
   /** Normalized once, at capture, into the event's `attributes`. */
   readonly attributes?: AttributesInput;
   /** Defaults to `"error"`; a value that is not a level becomes `"error"` too. */
@@ -19,25 +20,28 @@ export interface CaptureContext {
 /**
  * Turns captured errors and messages into Error Events and hands them to its transport. No capture
  * method throws, and each returns the event's id whether or not the event was delivered.
+ *
+ * A capture takes the Execution Context it is made under first. The event carries that context's
+ * identity fields, properties, breadcrumb trail and span, and nothing ambient; work with no context
+ * of its own passes `ExecutionContext.root()`. A capture whose context is not one is dropped.
  */
 export interface Reporter {
   /** Captures `error` — an `Error` with its whole `cause`/`errors` chain, or any other thrown value. */
-  captureException(error: unknown, context?: CaptureContext): string;
+  captureException(context: ExecutionContext, error: unknown, options?: CaptureOptions): string;
   /** Captures `message` at `level`, `"error"` by default. */
-  captureMessage(message: string, level?: Level): string;
+  captureMessage(context: ExecutionContext, message: string, level?: Level): string;
   /**
    * A logger Sink that reports each record carrying an `error` at `minLevel` (`"error"` by default)
    * or above through this reporter's pipeline, as a handled event with mechanism source `"logger"`,
-   * the record's level and trace, and its attributes plus `logger.category` and `logger.message`. A
+   * the record's level, context fields and trace, and its attributes plus `logger.category` and `logger.message`. A
    * record without an error is not reported, and neither is a write made while the same sink's
    * capture is still running. Each call returns a new sink.
    *
    * Unless `breadcrumbs` is `false`, every record the sink receives, reported or not, is recorded as
-   * a breadcrumb — its time, message, category and level, no attributes — into the Unit of Work
-   * current when the sink's `write` runs, after the record's own event is captured. A logger sink
-   * wrapped in `createBatchingSink` runs `write` at flush time, so it records, and attaches to its
-   * events, the trail of whichever Unit of Work is current at flush; add it to the logger directly,
-   * or pass `{ breadcrumbs: false }` when wrapping it.
+   * a breadcrumb — its time, message, category and level, no attributes — into the trail of the
+   * Execution Context it was written under, after the record's own event is captured. That holds
+   * wrapped in `createBatchingSink` too, where both happen at flush: an event then carries the trail
+   * as it is at flush, which can hold breadcrumbs recorded after the record was written.
    *
    * @throws {ReporterConfigError} When `minLevel` is given and is not a level.
    */
@@ -129,18 +133,18 @@ export function createReporter(configure?: (builder: ReporterBuilder) => Reporte
   });
   const flush = async (timeoutMs?: number): Promise<boolean> => (transport === undefined ? true : transport.flush(timeoutMs));
   const teardown = setupIntegrations(integrations, {
-    capture(error, { mechanism, level, attributes }) {
-      return capture({ kind: "exception", error, level, attributes }, { ...mechanism });
+    capture(context, error, { mechanism, level, attributes }) {
+      return capture({ kind: "exception", context, error, level, attributes }, { ...mechanism });
     },
     flush,
   });
 
   return {
-    captureException(error, context) {
-      return capture({ kind: "exception", error, level: context?.level, attributes: context?.attributes }, { ...CAPTURED });
+    captureException(context, error, options) {
+      return capture({ kind: "exception", context, error, level: options?.level, attributes: options?.attributes }, { ...CAPTURED });
     },
-    captureMessage(message, level) {
-      return capture({ kind: "message", message, level }, { ...CAPTURED });
+    captureMessage(context, message, level) {
+      return capture({ kind: "message", context, message, level }, { ...CAPTURED });
     },
     loggerSink(options) {
       return createLoggerSink(capture, options);

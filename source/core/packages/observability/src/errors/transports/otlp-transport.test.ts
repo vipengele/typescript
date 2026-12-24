@@ -1,18 +1,16 @@
-import { Scope } from "@vipengele/ts-core-common/scope";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { describe, expect, it, vi } from "vitest";
 import type { DeliveryRequest, DeliveryResponse } from "../../delivery/delivery";
 import { failingIndexedDb, memoryIndexedDb } from "../../delivery/offline/fake-indexed-db.test-support";
 import { isLoggingConfigError } from "../../logger/config-error";
+import { aContext, SPAN, SPAN_ID, TRACE_ID } from "../context.test-support";
 import { type GlobalProcess, globalHandlers } from "../integrations/global-handlers";
 import { createReporter } from "../reporter";
 import { isReporterConfigError } from "../reporter-config-error";
 import { createOtlpTransport, type OtlpTransportDropReason, type OtlpTransportOptions } from "./otlp-transport";
 
-// biome-ignore lint/security/noSecrets: the W3C Trace Context example trace id, flagged only for its entropy
-const TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
-const SPAN_ID = "00f067aa0ba902b7";
-
+const CTX = ExecutionContext.root();
 const URL_OK = "https://collector.example/v1/logs";
 
 interface KeyValue {
@@ -40,21 +38,6 @@ function firstRecord(body: string): Record<string, unknown> {
   return JSON.parse(body).resourceLogs[0].scopeLogs[0].logRecords[0];
 }
 
-/** Runs `fn` with a fake OpenTelemetry registry whose active span is TRACE_ID/SPAN_ID, removed even when `fn` throws. */
-async function withActiveSpan(fn: () => Promise<void>): Promise<void> {
-  const registry = globalThis as unknown as Record<symbol, unknown>;
-  const slot = Symbol.for("opentelemetry.js.api.1");
-  const span = { spanContext: () => ({ traceId: TRACE_ID, spanId: SPAN_ID, traceFlags: 1 }) };
-  registry[slot] = {
-    context: { active: () => ({ getValue: (key: symbol) => (key === Symbol.for("OpenTelemetry Context Key SPAN") ? span : undefined) }) },
-  };
-  try {
-    await fn();
-  } finally {
-    delete registry[slot];
-  }
-}
-
 function thrownBy(create: () => unknown): unknown {
   try {
     create();
@@ -74,7 +57,7 @@ describe("createOtlpTransport", () => {
     const { transport, calls } = setup();
     const reporter = createReporter((b) => b.transport(transport));
 
-    const id = reporter.captureException(new TypeError("bad input"));
+    const id = reporter.captureException(CTX, new TypeError("bad input"));
     expect(await reporter.flush()).toBe(true);
 
     expect(calls).toHaveLength(1);
@@ -88,34 +71,35 @@ describe("createOtlpTransport", () => {
     expect(attributes.get("exception.stacktrace")?.stringValue).toMatch(/^TypeError: bad input/);
   });
 
-  it("exports an exception inside an active span as an exception record carrying the span", async () => {
-    await withActiveSpan(async () => {
-      const { transport, calls } = setup();
-      const reporter = createReporter((b) => b.transport(transport));
+  it("exports an exception captured under a context holding a span as an exception record carrying the span and the context's fields", async () => {
+    const { transport, calls } = setup();
+    const reporter = createReporter((b) => b.transport(transport));
+    const context = aContext().withSpan(SPAN);
 
-      reporter.captureException(new Error("boom"));
-      await reporter.flush();
+    reporter.captureException(context, new Error("boom"));
+    await reporter.flush();
 
-      const record = firstRecord(calls[0]?.init.body ?? "");
-      expect(record.eventName).toBe("exception");
-      expect(record.severityNumber).toBe(17);
-      expect(record.severityText).toBe("ERROR");
-      const keys = (record.attributes as KeyValue[]).map(({ key }) => key);
-      expect(keys).toEqual(expect.arrayContaining(["exception.type", "exception.message", "exception.stacktrace"]));
-      expect(record.traceId).toBe(TRACE_ID);
-      expect(record.spanId).toBe(SPAN_ID);
-      expect(record.flags).toBe(1);
-    });
+    const body = calls[0]?.init.body ?? "";
+    const record = firstRecord(body);
+    expect(record.eventName).toBe("exception");
+    expect(record.severityNumber).toBe(17);
+    expect(record.severityText).toBe("ERROR");
+    expect([...attributesOf(body).keys()]).toEqual(
+      expect.arrayContaining(["exception.type", "exception.message", "exception.stacktrace", "execution_context"]),
+    );
+    expect(attributesOf(body).get("correlation_id")).toEqual({ stringValue: context.correlationId });
+    expect(record.traceId).toBe(TRACE_ID);
+    expect(record.spanId).toBe(SPAN_ID);
+    expect(record.flags).toBe(1);
   });
 
   it("exports the Unit of Work's breadcrumbs as the vipengele.breadcrumbs attribute", async () => {
     const { transport, calls } = setup();
     const reporter = createReporter((b) => b.transport(transport));
 
-    Scope.isolated("request", {}, () => {
-      Scope.addBreadcrumb({ message: "clicked", category: "ui", time: 5 });
-      reporter.captureMessage("hello");
-    });
+    const context = aContext();
+    context.addBreadcrumb({ message: "clicked", category: "ui", time: 5 });
+    reporter.captureMessage(context, "hello");
     await reporter.flush();
 
     expect(attributesOf(calls[0]?.init.body ?? "").get("vipengele.breadcrumbs")).toEqual({
@@ -135,11 +119,11 @@ describe("createOtlpTransport", () => {
     });
   });
 
-  it("exports a fatal message with no active span without an eventName or trace", async () => {
+  it("exports a fatal message captured without a span with neither an eventName nor a trace", async () => {
     const { transport, calls } = setup();
     const reporter = createReporter((b) => b.transport(transport));
 
-    reporter.captureMessage("out of memory", "fatal");
+    reporter.captureMessage(CTX, "out of memory", "fatal");
     await reporter.flush();
 
     const record = firstRecord(calls[0]?.init.body ?? "");
@@ -177,7 +161,7 @@ describe("createOtlpTransport", () => {
     const reporter = createReporter((b) => b.transport(transport));
 
     expect(await reporter.close()).toBe(true);
-    expect(() => reporter.captureException(new Error("late"))).not.toThrow();
+    expect(() => reporter.captureException(CTX, new Error("late"))).not.toThrow();
     await transport.flush();
     await settle();
 
@@ -186,12 +170,12 @@ describe("createOtlpTransport", () => {
 
   it("passes static and thunk headers through", async () => {
     const fixed = setup({ headers: { authorization: "Bearer a" } });
-    createReporter((b) => b.transport(fixed.transport)).captureMessage("m");
+    createReporter((b) => b.transport(fixed.transport)).captureMessage(CTX, "m");
     await fixed.transport.flush();
     expect(fixed.calls[0]?.init.headers).toMatchObject({ authorization: "Bearer a", "content-type": "application/json" });
 
     const thunk = setup({ headers: () => ({ "x-key": "k" }) });
-    createReporter((b) => b.transport(thunk.transport)).captureMessage("m");
+    createReporter((b) => b.transport(thunk.transport)).captureMessage(CTX, "m");
     await thunk.transport.flush();
     expect(thunk.calls[0]?.init.headers).toMatchObject({ "x-key": "k" });
   });
@@ -200,7 +184,7 @@ describe("createOtlpTransport", () => {
     const drops: [OtlpTransportDropReason, number][] = [];
     const { transport } = setup({ onDrop: (reason, count) => drops.push([reason, count]) }, 400);
 
-    createReporter((b) => b.transport(transport)).captureException(new Error("rejected"));
+    createReporter((b) => b.transport(transport)).captureException(CTX, new Error("rejected"));
     await transport.flush();
 
     expect(drops).toEqual([["rejected", 1]]);
@@ -274,7 +258,7 @@ function fixture(overrides: Partial<OtlpTransportOptions> = {}, status = 200) {
   };
   const transport = createOtlpTransport({ url: URL_OK, fetch, clock: time.clock, scheduler: time.scheduler, lifecycle: {}, ...overrides });
   const reporter = createReporter((b) => b.transport(transport).dedupe(false));
-  return { transport, calls, time, emit: () => reporter.captureException(new Error("m")) };
+  return { transport, calls, time, emit: () => reporter.captureException(CTX, new Error("m")) };
 }
 
 describe("createOtlpTransport offline", () => {

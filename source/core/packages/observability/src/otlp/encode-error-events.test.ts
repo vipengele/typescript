@@ -26,6 +26,9 @@ const TRACE_ID = "abcdef0000000000abcdef0000000001";
 const SPAN_ID = "abcdef0000000001";
 const EVENT_ID = "aaaaaaaabbbbbbbbccccccccdddddddd";
 
+/** The OTLP attribute of the `execution_context` every {@link event} carries. */
+const CONTEXT_ATTRIBUTE = { key: "execution_context", value: toAnyValue({ id: "c1", chain: "c1", entry_point: "root" }) };
+
 function event(overrides: Partial<ErrorEvent> = {}): ErrorEvent {
   return {
     id: EVENT_ID,
@@ -34,6 +37,7 @@ function event(overrides: Partial<ErrorEvent> = {}): ErrorEvent {
     message: "hello",
     mechanism: { handled: true, source: "capture" },
     attributes: {},
+    execution_context: { id: "c1", chain: "c1", entry_point: "root" },
     ...overrides,
   };
 }
@@ -120,6 +124,7 @@ describe("encodeErrorEvents", () => {
                       key: "vipengele.fingerprint",
                       value: { arrayValue: { values: [{ stringValue: "checkout" }, { stringValue: "payment" }] } },
                     },
+                    CONTEXT_ATTRIBUTE,
                   ],
                   traceId: TRACE_ID,
                   spanId: SPAN_ID,
@@ -151,6 +156,7 @@ describe("encodeErrorEvents", () => {
       "log.record.uid",
       "vipengele.mechanism.handled",
       "vipengele.mechanism.source",
+      "execution_context",
     ]);
   });
 
@@ -204,6 +210,7 @@ describe("encodeErrorEvents", () => {
       },
       { key: "vipengele.mechanism.handled", value: { boolValue: false } },
       { key: "vipengele.mechanism.source", value: { stringValue: "global.error" } },
+      CONTEXT_ATTRIBUTE,
     ]);
   });
 
@@ -291,6 +298,7 @@ describe("encodeErrorEvents", () => {
       "vipengele.mechanism.source",
       "vipengele.mechanism.data",
       "vipengele.fingerprint",
+      "execution_context",
     ]);
     expect(logRecord.attributes.filter(({ value }) => JSON.stringify(value).includes("mine"))).toEqual([]);
   });

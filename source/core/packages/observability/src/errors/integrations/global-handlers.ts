@@ -1,3 +1,4 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { detectCapability } from "@vipengele/ts-core-common/runtime";
 import type { Level } from "@vipengele/ts-core-common";
 import { suppressBreadcrumbs } from "../../breadcrumb-suppression";
@@ -63,7 +64,8 @@ const DEFAULT_FLUSH_TIMEOUT_MS = 2000;
 
 /**
  * Creates an {@link Integration} that captures what nothing else caught, as `handled: false`
- * events under the `global.error` and `global.rejection` mechanisms.
+ * events under the `global.error` and `global.rejection` mechanisms. Such an error has no Execution
+ * Context to take, so each event is captured under the Root Context.
  *
  * In the browser it listens for the `error` and `unhandledrejection` events on `globalThis`,
  * captures both at level `"error"`, and never calls `preventDefault`, so the browser still reports
@@ -122,10 +124,10 @@ function installBrowserHandlers(target: GlobalEventTarget, host: IntegrationHost
   const onError = (event: GlobalErrorEventLike) => {
     // A cross-origin script's error reaches the page with its `error` withheld; only the message survives.
     const error = event.error ?? new Error(event.message);
-    host.capture(error, { mechanism: { handled: false, source: "global.error" }, level: "error" });
+    host.capture(ExecutionContext.root(), error, { mechanism: { handled: false, source: "global.error" }, level: "error" });
   };
   const onRejection = (event: GlobalRejectionEventLike) => {
-    host.capture(event.reason, { mechanism: { handled: false, source: "global.rejection" }, level: "error" });
+    host.capture(ExecutionContext.root(), event.reason, { mechanism: { handled: false, source: "global.rejection" }, level: "error" });
   };
 
   target.addEventListener("error", onError);
@@ -142,7 +144,7 @@ function installProcessHandlers(process: GlobalProcess, host: IntegrationHost, o
   let exiting = false;
 
   const handle = (error: unknown, level: Level, source: Mechanism["source"], policy: ExitPolicy) => {
-    host.capture(error, { mechanism: { handled: false, source }, level });
+    host.capture(ExecutionContext.root(), error, { mechanism: { handled: false, source }, level });
     if (policy === "continue") {
       return;
     }

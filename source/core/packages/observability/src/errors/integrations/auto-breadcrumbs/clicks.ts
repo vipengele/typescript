@@ -1,5 +1,5 @@
 import { type Clock, systemClock } from "@vipengele/ts-core-common";
-import { Scope } from "@vipengele/ts-core-common/scope";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { breadcrumbsSuppressed } from "../../../breadcrumb-suppression";
 import { install } from "./registry";
 import { DEFAULT_SELECTOR_ATTRIBUTES, renderSelector } from "./selector";
@@ -64,7 +64,7 @@ function record(options: () => ClickInstrumentationOptions | undefined, event: u
       return;
     }
     const clock = typeof active.clock === "function" ? active.clock : systemClock;
-    Scope.addBreadcrumb({ category: "ui.click", level: "info", message: selector, time: clock() });
+    ExecutionContext.root().addBreadcrumb({ category: "ui.click", level: "info", message: selector, time: clock() });
   } catch {
     // The click goes ahead without a breadcrumb.
   }

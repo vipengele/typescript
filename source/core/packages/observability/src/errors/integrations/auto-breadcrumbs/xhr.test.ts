@@ -1,6 +1,6 @@
 // biome-ignore-all lint/security/noSecrets: every fixture is a URL, flagged only for its entropy
-import { breadcrumbs, Scope } from "@vipengele/ts-core-common/scope";
-import { createManualTime } from "@vipengele/ts-core-common/testing";
+import { contextBreadcrumbs, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { createManualTime, resetRootContext } from "@vipengele/ts-core-common/testing";
 import { type RedactionPolicy, secretKeys } from "@vipengele/ts-core-redaction";
 import { afterEach, describe, expect, test } from "vitest";
 import { suppressBreadcrumbs } from "../../../breadcrumb-suppression";
@@ -74,13 +74,11 @@ function installed(options: XhrInstrumentationOptions, target: XhrTarget): () =>
   return uninstall;
 }
 
-/** Runs `fn` in a fresh Unit of Work and returns the trail it left once `fn` settled. */
-function trailOf(fn: () => unknown) {
-  return Scope.isolated("test", {}, async () => {
-    const scope = Scope.current();
-    await fn();
-    return breadcrumbs(scope);
-  });
+/** Runs `fn` under a fresh Root Context and returns the trail it left there once `fn` settled. */
+async function trailOf(fn: () => unknown) {
+  resetRootContext();
+  await fn();
+  return contextBreadcrumbs(ExecutionContext.root());
 }
 
 describe("installXhr", () => {
@@ -273,22 +271,6 @@ describe("installXhr", () => {
     });
 
     expect(trail.map((crumb) => crumb.message)).toEqual(["GET /x"]);
-  });
-
-  test("records into the Unit of Work that sent the request", async () => {
-    const { FakeXhr, target } = fakeXhrClass();
-    installed({ clock: () => 0, redaction: secretKeys }, target);
-    const xhr = new FakeXhr();
-
-    const sender = Scope.isolated("sender", {}, () => {
-      xhr.open("GET", "/x");
-      xhr.send();
-      return Scope.current();
-    });
-    const ender = await trailOf(() => xhr.end(200));
-
-    expect(breadcrumbs(sender).map((crumb) => crumb.message)).toEqual(["GET /x"]);
-    expect(ender).toEqual([]);
   });
 
   test("a request ending after every install is torn down records with its send-time options", async () => {

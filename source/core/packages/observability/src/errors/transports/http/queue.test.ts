@@ -11,6 +11,7 @@ function anEvent(message = "m"): ErrorEvent {
     message,
     mechanism: { handled: true, source: "capture" },
     attributes: {},
+    execution_context: { id: "c1", chain: "c1", entry_point: "root" },
   };
 }
 

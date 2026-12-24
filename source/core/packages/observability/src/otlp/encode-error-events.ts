@@ -1,5 +1,4 @@
 import type { Resource } from "@vipengele/ts-core-common/scope";
-import type { ContextFields } from "../context-fields";
 import type { ErrorEvent, ExceptionRecord } from "../errors/event";
 import { type AnyValue, type KeyValue, toAnyValue, toKeyValues } from "./any-value";
 import { contextFieldAttributes } from "./context-fields";
@@ -8,12 +7,9 @@ import { groupByResource, resourceAttributes, SEMCONV_SCHEMA_URL } from "./resou
 import { severityOf } from "./severity";
 import { millisToNanoString } from "./time";
 
-/** An Error Event, with the fields of the Execution Context it was captured under when it carries them. */
-type ExportedEvent = ErrorEvent & Partial<ContextFields>;
-
 /** One Error Event to export, the Resource the pipeline read for it, and when the exporter observed it. */
 export interface ErrorEventEntry {
-  readonly event: ExportedEvent;
+  readonly event: ErrorEvent;
   readonly resource: Resource;
   /** Epoch milliseconds, sub-millisecond fraction included, at which the event reached the exporter. */
   readonly observedMs: number;
@@ -53,7 +49,7 @@ export function encodeErrorEvents(entries: ReadonlyArray<ErrorEventEntry>): stri
   return JSON.stringify({ resourceLogs });
 }
 
-function encodeEvent(event: ExportedEvent, observedMs: number): Record<string, unknown> {
+function encodeEvent(event: ErrorEvent, observedMs: number): Record<string, unknown> {
   const body: AnyValue = { stringValue: bodyOf(event) };
   const encoded: Record<string, unknown> = {
     timeUnixNano: millisToNanoString(event.time),
@@ -95,7 +91,7 @@ function exceptionBody(exception: ExceptionRecord): string {
  * event attribute of the same name is left out, since OTLP attribute keys are unique. A key it does
  * not write for this event, such as `exception.type` on a captured message, keeps the event's value.
  */
-function eventAttributes(event: ExportedEvent): KeyValue[] {
+function eventAttributes(event: ErrorEvent): KeyValue[] {
   const exception = event.exception === undefined ? [] : exceptionAttributes(event.exception);
   const written: KeyValue[] = [
     { key: RECORD_UID, value: { stringValue: event.id } },

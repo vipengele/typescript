@@ -1,5 +1,5 @@
 import { type Clock, type Level, systemClock } from "@vipengele/ts-core-common";
-import { type BreadcrumbInput, Scope } from "@vipengele/ts-core-common/scope";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { type RedactionPolicy, secretKeys } from "@vipengele/ts-core-redaction";
 import { breadcrumbsSuppressed } from "../../../breadcrumb-suppression";
 import { install, patchProperties } from "./registry";
@@ -46,8 +46,6 @@ interface Started {
   readonly clock: Clock;
   readonly url: string;
   readonly start: number;
-  /** Records into the scope current when the request was sent, wherever it ends. */
-  readonly record: (input: BreadcrumbInput) => void;
 }
 
 interface LoadEndTarget {
@@ -100,7 +98,6 @@ function begin(options: () => XhrInstrumentationOptions | undefined, xhr: unknow
       clock,
       url: redactBreadcrumbUrl(request.url, policy),
       start: clock(),
-      record: Scope.propagate((input: BreadcrumbInput) => Scope.addBreadcrumb(input)),
     };
   } catch {
     return undefined;
@@ -129,7 +126,7 @@ function finish(started: Started, status: number | undefined): void {
     const time = started.clock();
     const { method } = started.opened;
     const failed = status === 0;
-    started.record({
+    ExecutionContext.root().addBreadcrumb({
       category: "http",
       level: failed ? "error" : levelFor(status),
       message: `${method} ${started.url}`,
@@ -188,8 +185,8 @@ function listen(xhr: unknown, started: Started): (() => void) | undefined {
  * or more, `info` otherwise. A status of 0 — a network failure, an abort or a timeout — records at
  * `error` with no `status_code` and {@link XHR_NETWORK_ERROR} as `data.error`.
  *
- * The method and URL are read at `open`; the options, the suppression flag, the start time and the
- * current scope at `send`. A request sent while suppressed records nothing, and one ending after
+ * The method and URL are read at `open`; the options, the suppression flag and the start
+ * time at `send`. A request sent while suppressed records nothing, and one ending after
  * every install is torn down still records, with the options it was sent under. Re-opening an
  * instance drops the breadcrumb of the request it was carrying. The originals are called with the
  * same `this` and arguments and return or throw what they do; a `send` that throws records nothing.

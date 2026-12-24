@@ -1,6 +1,5 @@
 import { isLevel, type Level, SEVERITY_NUMBERS } from "@vipengele/ts-core-common";
-import { Scope } from "@vipengele/ts-core-common/scope";
-import type { LogRecord, Sink } from "../logger/record";
+import type { BreadcrumbTrail, LogRecord, Sink } from "../logger/record";
 import type { Mechanism } from "./event";
 import type { Capture } from "./pipeline";
 import { ReporterConfigError } from "./reporter-config-error";
@@ -10,8 +9,8 @@ export interface LoggerSinkOptions {
   /** The lowest level a record carrying an error is reported at; `"error"` by default. */
   readonly minLevel?: Level;
   /**
-   * Whether every record the sink receives is recorded as a breadcrumb into the current Unit of
-   * Work's trail; on unless `false`.
+   * Whether every record the sink receives is recorded as a breadcrumb into the trail of the
+   * Unit of Work it was written in; on unless `false`.
    */
   readonly breadcrumbs?: boolean;
 }
@@ -26,13 +25,14 @@ function describe(value: unknown): string {
 /**
  * A logger {@link Sink} that reports every record carrying an `error` at `minLevel` or above
  * through `capture`, the record's category and message riding along as the `logger.category` and
- * `logger.message` attributes and its trace standing in for the span active at capture. A record
- * without an error, or below `minLevel`, is not reported.
+ * `logger.message` attributes. The event carries the record's own context fields and trace, and the
+ * trail of the context the record was written under. A record without an error, or below `minLevel`, is not reported.
  *
  * Unless `breadcrumbs` is `false`, every record the sink receives, reported or not, is then recorded
- * through `Scope.addBreadcrumb` into the Unit of Work current when `write` runs, as its `time`,
- * `message`, `category` and `level` and no `data`: the record's attributes already merge the whole
- * Scope chain, which an event carries once. A reported record is captured before it is recorded,
+ * into the trail `write` was handed, which is the writing context's whenever `write` runs, behind a
+ * batching sink included. The breadcrumb is the record's `time`, `message`, `category` and `level`
+ * and no `data`: the record's attributes already hold the context's properties, which an event
+ * carries once. A reported record is captured before it is recorded,
  * so an event never lists its own record in its trail.
  *
  * A `write` made while this sink's own capture is still on the stack — a transport or processor
@@ -50,16 +50,19 @@ export function createLoggerSink(capture: Capture, options?: LoggerSinkOptions):
   const recordsBreadcrumbs = options?.breadcrumbs !== false;
   let capturing = false;
 
-  const report = (record: LogRecord, error: NonNullable<LogRecord["error"]>): void => {
+  const report = (record: LogRecord, error: NonNullable<LogRecord["error"]>, trail: BreadcrumbTrail): void => {
+    const { time: _time, level, category, message, attributes, error: _error, trace, ...fields } = record;
     capturing = true;
     try {
       capture(
         {
           kind: "serialized-exception",
           error,
-          level: record.level,
-          attributes: { ...record.attributes, "logger.category": record.category, "logger.message": record.message },
-          trace: record.trace,
+          level,
+          attributes: { ...attributes, "logger.category": category, "logger.message": message },
+          fields,
+          trace,
+          trail,
         },
         { ...LOGGED },
       );
@@ -69,12 +72,12 @@ export function createLoggerSink(capture: Capture, options?: LoggerSinkOptions):
   };
 
   return {
-    write(record: LogRecord) {
+    write(record, _resource, trail) {
       if (!capturing && record.error !== undefined && SEVERITY_NUMBERS[record.level] >= threshold) {
-        report(record, record.error);
+        report(record, record.error, trail);
       }
       if (recordsBreadcrumbs) {
-        Scope.addBreadcrumb({ time: record.time, message: record.message, category: record.category, level: record.level });
+        trail.addBreadcrumb({ time: record.time, message: record.message, category: record.category, level: record.level });
       }
     },
   };

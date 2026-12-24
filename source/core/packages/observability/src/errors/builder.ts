@@ -1,5 +1,5 @@
 import { type Clock, type SerializeErrorOptions, systemClock } from "@vipengele/ts-core-common";
-import type { Breadcrumb } from "@vipengele/ts-core-common/scope";
+import type { Breadcrumb } from "@vipengele/ts-core-common/execution-context";
 import { secretKeys } from "@vipengele/ts-core-redaction";
 import type { RedactionSetting } from "../redaction";
 import type { Integration } from "./integration";

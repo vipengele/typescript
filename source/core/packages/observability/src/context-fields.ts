@@ -1,4 +1,4 @@
-import type { Attributes } from "@vipengele/ts-core-common";
+import type { Attributes, NormalizeAttributesOptions } from "@vipengele/ts-core-common";
 import {
   contextProperties,
   type ExecutionContext,
@@ -58,15 +58,15 @@ export function readContextFields(context: ExecutionContext): ContextFields {
 }
 
 /**
- * The properties `context` and its ancestors hold, normalized with the default limits, without the
- * three the framework sets itself, which {@link readContextFields} reads.
+ * The properties `context` and its ancestors hold, normalized within `limits`, without the three
+ * the framework sets itself, which {@link readContextFields} reads.
  */
-export function contextAttributes(context: ExecutionContext): Attributes {
+export function contextAttributes(context: ExecutionContext, limits?: NormalizeAttributesOptions): Attributes {
   const {
     [requestIdKey.name]: _requestId,
     [upstreamIdKey.name]: _upstreamId,
     [upstreamServiceKey.name]: _upstreamService,
     ...attributes
-  } = contextProperties(context);
+  } = contextProperties(context, limits);
   return attributes;
 }

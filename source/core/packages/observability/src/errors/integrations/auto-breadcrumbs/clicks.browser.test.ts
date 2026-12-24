@@ -1,5 +1,6 @@
 // biome-ignore-all lint/security/noSecrets: every fixture is a CSS selector, flagged only for its entropy
-import { breadcrumbs, Scope } from "@vipengele/ts-core-common/scope";
+import { contextBreadcrumbs, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { resetRootContext } from "@vipengele/ts-core-common/testing";
 import { afterEach, describe, expect, test } from "vitest";
 import { installClicks } from "./clicks";
 import { DEFAULT_SELECTOR_ATTRIBUTES } from "./selector";
@@ -33,14 +34,13 @@ function mount(html: string): HTMLElement {
 }
 
 /**
- * Runs `fn` in a fresh Unit of Work and returns the trail it left. Dispatching an event runs its
- * listeners synchronously, so they record into the Unit of Work current around `dispatchEvent`.
+ * Runs `fn` under a fresh Root Context and returns the trail it left there. Dispatching an event
+ * runs its listeners synchronously, so the trail is complete once `fn` returns.
  */
 function trailOf(fn: () => void) {
-  return Scope.isolated("test", {}, () => {
-    fn();
-    return breadcrumbs(Scope.current());
-  });
+  resetRootContext();
+  fn();
+  return contextBreadcrumbs(ExecutionContext.root());
 }
 
 function click(target: EventTarget): void {
