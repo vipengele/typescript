@@ -1432,6 +1432,12 @@ const reporter = createReporter((builder) =>
 );
 ```
 
+> **Warning: a server's Root Context trail is shared by every concurrent request.** An event
+> captured under the root, every `globalHandlers` event included, can carry console messages and
+> `fetch`/`XMLHttpRequest` URLs from other requests and tenants. A server that must keep tenants
+> apart passes `autoBreadcrumbs({ console: false, fetch: false, xhr: false })` and records
+> per-request steps with `context.addBreadcrumb`.
+
 - **Toggles** — `console`, `fetch`, `xhr`, `navigation` and `clicks`. Each is on by default wherever
   the runtime has its global and is skipped silently where it does not: in Node only `console` and
   `fetch` install, in the browser all five. `false` turns a type off, `true` or an options object

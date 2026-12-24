@@ -239,7 +239,10 @@ active in OpenTelemetry is not read.
 `addBreadcrumb` records into the trail of the context's Unit of Work, which keeps the newest 100. In a
 browser page or web worker every context shares one trail; elsewhere `newUnitOfWork` and
 `continueFrom` begin a new one. The error reporter attaches the trail of the context it captures
-under. Automatic breadcrumbs record into the Root Context's trail.
+under. Automatic breadcrumbs record into the Root Context's trail. On a server that trail is shared by
+every concurrent request, so a server that must keep tenants apart passes
+`autoBreadcrumbs({ console: false, fetch: false, xhr: false })` and records per-request steps with
+`context.addBreadcrumb`.
 
 ## Recognising a context
 
