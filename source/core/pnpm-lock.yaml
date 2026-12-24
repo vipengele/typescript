@@ -220,6 +220,12 @@ importers:
         specifier: workspace:*
         version: link:../resilience
     devDependencies:
+      '@opentelemetry/api':
+        specifier: 1.10.0
+        version: 1.10.0
+      '@opentelemetry/sdk-trace-web':
+        specifier: 2.12.2
+        version: 2.12.2(@opentelemetry/api@1.10.0)
       '@vipengele/ts-core-observability':
         specifier: workspace:*
         version: link:../observability

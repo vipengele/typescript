@@ -8,6 +8,7 @@ describe("Order", () => {
   test("places the built-in filters from outermost to innermost", () => {
     expect(Order).toEqual({
       OBSERVABILITY: 100,
+      TRACING: 110,
       CORRELATION: 125,
       RESPONSE_CACHE: 150,
       AUTH: 200,
@@ -23,6 +24,13 @@ describe("Order", () => {
   test("places the response cache outside authentication and inside observability", () => {
     expect(Order.OBSERVABILITY).toBeLessThan(Order.RESPONSE_CACHE);
     expect(Order.RESPONSE_CACHE).toBeLessThan(Order.AUTH);
+  });
+
+  test("places the client span inside observability and outside the response cache, authentication and retry", () => {
+    expect(Order.OBSERVABILITY).toBeLessThan(Order.TRACING);
+    expect(Order.TRACING).toBeLessThan(Order.RESPONSE_CACHE);
+    expect(Order.TRACING).toBeLessThan(Order.AUTH);
+    expect(Order.TRACING).toBeLessThan(Order.RETRY);
   });
 
   test("is frozen", () => {

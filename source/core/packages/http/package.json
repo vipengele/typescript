@@ -39,6 +39,10 @@
       "types": "./dist/logging/index.d.ts",
       "default": "./dist/logging/index.js"
     },
+    "./otel": {
+      "types": "./dist/otel/index.d.ts",
+      "default": "./dist/otel/index.js"
+    },
     "./response-cache": {
       "types": "./dist/response-cache/index.d.ts",
       "default": "./dist/response-cache/index.js"
@@ -60,14 +64,20 @@
     "@vipengele/ts-core-resilience": "workspace:*"
   },
   "peerDependencies": {
+    "@opentelemetry/api": "^1.9",
     "@vipengele/ts-core-observability": "workspace:^"
   },
   "peerDependenciesMeta": {
+    "@opentelemetry/api": {
+      "optional": true
+    },
     "@vipengele/ts-core-observability": {
       "optional": true
     }
   },
   "devDependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/sdk-trace-web": "2.12.2",
     "@vipengele/ts-core-observability": "workspace:*",
     "fake-indexeddb": "6.2.9"
   }
