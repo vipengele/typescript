@@ -1,7 +1,7 @@
 import { type Attributes as SpanAttributes, context, type Span, type SpanOptions, SpanStatusCode, trace } from "@opentelemetry/api";
-import { serializeError } from "@vipengele/ts-core-common";
+import { type SerializedError, serializeError } from "@vipengele/ts-core-common";
 import { contextProperties, type ExecutionContext } from "@vipengele/ts-core-common/execution-context";
-import { type RedactionPolicy, secretKeys } from "@vipengele/ts-core-redaction";
+import { type RedactionPolicy, redactUrlsInText, secretKeys } from "@vipengele/ts-core-redaction";
 import { type RedactionSetting, redactAttributes, redactError } from "../redaction";
 
 const TRACER_NAME = "@vipengele/ts-core-observability";
@@ -26,10 +26,26 @@ function propertyAttributes(ctx: ExecutionContext, policy: RedactionSetting): Sp
   return attributes;
 }
 
-/** Records `thrown` on `span` as an exception, redacted as a record's error is, and marks the span failed. */
+/**
+ * `thrown` as it is recorded on a span: redacted as a record's error is, and every URL in its message
+ * and stack redacted too, since a `fetch` error can quote the request's. The strings are serialized
+ * whole and cut by `redactUrlsInText`: a cut made first can hide a URL's password from the scan.
+ */
+function describeFailure(thrown: unknown, policy: RedactionPolicy | null): SerializedError {
+  if (policy === null) {
+    return serializeError(thrown);
+  }
+  const error = redactError(serializeError(thrown, { maxStringLength: Number.POSITIVE_INFINITY }), policy);
+  return {
+    ...error,
+    message: redactUrlsInText(error.message, policy),
+    ...(error.stack === undefined ? {} : { stack: redactUrlsInText(error.stack, policy) }),
+  };
+}
+
+/** Records `thrown` on `span` as an exception and marks the span failed. */
 function recordFailure(span: Span, thrown: unknown, policy: RedactionPolicy | null): void {
-  const serialized = serializeError(thrown);
-  const { type, message, stack, code } = policy === null ? serialized : redactError(serialized, policy);
+  const { type, message, stack, code } = describeFailure(thrown, policy);
   span.recordException({
     name: type,
     message,
@@ -56,7 +72,8 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
  *
  * The span ends when `fn` returns, or, when it returns a promise, when that settles. What `fn` throws
  * or rejects with is recorded on the span, redacted with `options.redaction`, and reaches the caller
- * unchanged.
+ * unchanged. The URLs in an error's message and stack are redacted with it: userinfo, and each query
+ * and fragment parameter whose name it matches. Any other text in them is recorded as it is.
  *
  * `options.redaction` defaults to `secretKeys`, and `null` disables redaction. A policy given to the
  * logger or the reporter is not picked up: pass it here too, or what only it matches is exported in

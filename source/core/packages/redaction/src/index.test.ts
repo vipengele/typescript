@@ -14,6 +14,7 @@ import {
   redactHeaders,
   redactQueryString,
   redactUrl,
+  redactUrlsInText,
   secretKeys,
   stripeKey,
   valueDetectors,
@@ -56,6 +57,10 @@ const MASK = "[REDACTED]";
 
 test("redactUrl redacts userinfo and a matched query parameter", () => {
   expect(redactUrl("//bob:pw@host?token=abc&page=2")).toBe(`//${MASK}:${MASK}@host?token=${MASK}&page=2`);
+});
+
+test("redactUrlsInText redacts the URLs a text quotes", () => {
+  expect(redactUrlsInText("GET https://host/x?token=abc failed", secretKeys)).toBe(`GET https://host/x?token=${MASK} failed`);
 });
 
 test("redactQueryString redacts a matched parameter under a custom policy", () => {
@@ -162,6 +167,7 @@ test("exposes exactly the public value exports", async () => {
     "redactHeaders",
     "redactQueryString",
     "redactUrl",
+    "redactUrlsInText",
     "secretKeys",
     "stripeKey",
     "valueDetectors",

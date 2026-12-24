@@ -1528,6 +1528,9 @@ await runInSpan(ctx, "place order", async (inner) => {
 - The span ends when `fn` returns or, when it returns a promise, when that settles.
 - What `fn` throws or rejects with is recorded on the span as an exception, redacted with
   `options.redaction` as a record's error is, marks the span failed, and reaches the caller unchanged.
+  The URLs in the error's message and stack are redacted with the same policy through
+  `redactUrlsInText`: userinfo, and each query and fragment parameter whose name it matches. Any other
+  text in them is recorded as it is, so keep secrets out of messages.
 - `options.redaction` is a `RedactionPolicy` that replaces the `secretKeys` preset, or `null` to
   disable redaction; the other options are OpenTelemetry's `SpanOptions`. A policy given to the
   logger or the reporter is not picked up by `runInSpan`: pass it here too, or what only it matches

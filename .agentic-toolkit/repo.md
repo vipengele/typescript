@@ -59,7 +59,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `composePolicies`; `secretKeys` is the frozen preset (ADR-0011). `redactUrl`,
     `redactQueryString` and `redactHeaders` redact secrets in transit — they read a URL or query
     string as text and a header list by name, always replace URL userinfo, and replace a matched
-    header's whole value (ADR-0037).
+    header's whole value (ADR-0037); `redactUrlsInText` redacts every URL quoted in free text.
   - `packages/observability` — `@vipengele/ts-core-observability`: the logger (`./logger`), the
     error reporter (`./errors`) and tracing (`./otel`), three entry points of one package. `./logger`'s `Logging` facade
     configures the default `LoggerProvider` through a layered builder or a spec string
@@ -111,7 +111,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     turn it off and an `"unload-budget"` `DropReason` for what does not fit, ADR-0040) included — implements.
     `./otel`'s `runInSpan(ctx, name, fn, options?)` runs `fn` in a child of the span the context holds,
     with the context's primitive properties (redacted with `secretKeys`) and identity as span
-    attributes and a thrown error recorded redacted; `@opentelemetry/api` is an optional peer.
+    attributes and a thrown error recorded redacted, the URLs in its message and stack included; `@opentelemetry/api` is an optional peer.
   - `packages/resilience` — `@vipengele/ts-core-resilience`: resilience policies, each a tree-shakeable
     sub-path (`./retry`, `./timeout`, `./circuit-breaker`, `./rate-limiter` with `createRateLimiter`,
     `./bulkhead` with `createBulkhead`) re-exported from the root. `./compose`'s `compose(...policies)` nests

@@ -1,3 +1,4 @@
+// biome-ignore-all lint/security/noSecrets: the URL fixtures are flagged only for their entropy
 import { context, createContextKey, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 import { StackContextManager } from "@opentelemetry/sdk-trace-web";
 import { contextKey, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
@@ -132,6 +133,78 @@ describe("runInSpan", () => {
     expect(caught).toBe(thrown);
     expect(ended()[0]?.status.message).toContain("[REDACTED]");
     expect(JSON.stringify(ended()[0]?.events)).not.toContain("hunter2");
+  });
+
+  test("redacts the URLs in a thrown error's message and stack", () => {
+    const failure = new TypeError("request to https://api/x?token=secret failed");
+    failure.stack = `TypeError: ${failure.message}\n    at get (https://api/x?token=secret:1:2)`;
+
+    expect(() =>
+      runInSpan(unit(), "save", () => {
+        throw failure;
+      }),
+    ).toThrow(failure);
+
+    expect(ended()[0]?.status.message).toBe("request to https://api/x?token=[REDACTED] failed");
+    expect(ended()[0]?.events[0]?.attributes?.["exception.stacktrace"]).toContain("at get (https://api/x?token=[REDACTED])");
+    expect(JSON.stringify([ended()[0]?.events, ended()[0]?.status])).not.toContain("secret");
+  });
+
+  test("redacts a URL's password that the length limit falls inside", () => {
+    expect(() =>
+      runInSpan(unit(), "save", () => {
+        throw new Error(`${"x".repeat(8170)} https://alice:hunter2@api.test/`);
+      }),
+    ).toThrow();
+
+    expect(ended()[0]?.status.message).toMatch(/…\[truncated\]$/);
+    expect(JSON.stringify([ended()[0]?.events, ended()[0]?.status])).not.toContain("alice");
+  });
+
+  test("records an error that has no stack", () => {
+    const failure = new Error("boom");
+    delete failure.stack;
+
+    expect(() =>
+      runInSpan(unit(), "save", () => {
+        throw failure;
+      }),
+    ).toThrow(failure);
+
+    expect(ended()[0]?.events[0]?.attributes).not.toHaveProperty("exception.stacktrace");
+  });
+
+  test("matches a URL's parameters with the given policy", () => {
+    expect(() =>
+      runInSpan(
+        unit(),
+        "save",
+        () => {
+          throw new Error("https://api/x?email=ada");
+        },
+        { redaction },
+      ),
+    ).toThrow();
+
+    expect(ended()[0]?.status.message).toBe("https://api/x?email=[REDACTED]");
+  });
+
+  test("leaves the URLs in a thrown error as given when redaction is null", () => {
+    const message = "https://api/x?token=secret";
+
+    expect(() =>
+      runInSpan(
+        unit(),
+        "save",
+        () => {
+          throw new Error(message);
+        },
+        { redaction: null },
+      ),
+    ).toThrow();
+
+    expect(ended()[0]?.status.message).toBe(message);
+    expect(ended()[0]?.events[0]?.attributes?.["exception.stacktrace"]).toContain(message);
   });
 
   test("redacts a context property with the given policy", () => {
