@@ -34,7 +34,8 @@ function redactUrlRuns(text: string, cutAtNextScheme: boolean, options: RedactSt
   let scanned = 0;
   for (let separator = text.indexOf("://"); separator !== -1; separator = text.indexOf("://", scanned)) {
     let start = separator;
-    while (start > scanned && SCHEME_CHARACTER.test(text.charAt(start - 1))) {
+    // Stops at or after `scanned`: what precedes it is the text's start, a "/", a terminator or another non-scheme character.
+    while (SCHEME_CHARACTER.test(text.charAt(start - 1))) {
       start--;
     }
     while (start < separator && !ASCII_LETTER.test(text.charAt(start))) {
@@ -57,12 +58,14 @@ function redactUrlRuns(text: string, cutAtNextScheme: boolean, options: RedactSt
       quotes += character === "'" ? 1 : 0;
     }
     if (next !== -1 && end === next) {
-      while (end > separator + 3 && SCHEME_CHARACTER.test(text.charAt(end - 1))) {
+      // Stops at the "/" of "://" at the latest.
+      while (SCHEME_CHARACTER.test(text.charAt(end - 1))) {
         end--;
       }
     }
     let urlEnd = end;
-    while (urlEnd > separator + 3) {
+    // The "/" of "://" reaches the `break`, so the trim never passes it.
+    for (;;) {
       const character = text.charAt(urlEnd - 1);
       if (character === ")" && closes > opens) {
         closes--;
