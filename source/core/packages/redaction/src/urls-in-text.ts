@@ -1,6 +1,6 @@
 import type { RedactionPolicy } from "./key-matcher";
 import { resolveLimits, truncateString } from "./limits";
-import type { RedactStringOptions } from "./query-string";
+import { formDecode, type RedactStringOptions } from "./query-string";
 import { redactUrl } from "./url";
 
 const SCHEME_CHARACTER = /[A-Za-z0-9+.-]/;
@@ -11,6 +11,15 @@ const ASCII_LETTER = /[A-Za-z]/;
 const URL_TERMINATOR = /[\s"<>]/;
 
 const SENTENCE_PUNCTUATION = ".,;:!";
+
+/** A parameter's `=` and its value, up to the next parameter, the fragment or the end of the URL. */
+const PARAMETER_VALUE = /=([^&#\s"<>]*)/g;
+
+/** A `://` with at least one of its characters percent-encoded. */
+const ENCODED_SEPARATOR = /%3a(?:\/|%2f){2}|:%2f(?:\/|%2f)|:\/%2f/i;
+
+/** A surrogate with no pair, which `encodeURIComponent` throws on. */
+const LONE_SURROGATE = /\p{Surrogate}/u;
 
 /**
  * `text` with every URL-shaped run — a scheme starting with a letter, `://`, then everything up to
@@ -72,6 +81,27 @@ function redactUrlRuns(text: string, cutAtNextScheme: boolean, options: RedactSt
   return pieces.join("");
 }
 
+/** `text` read whole, then cut at each next `scheme://`, as {@link redactUrlsInText} describes. */
+function redactLiteralUrls(text: string, options: RedactStringOptions): string {
+  return redactUrlRuns(redactUrlRuns(text, false, options), true, options);
+}
+
+/**
+ * `text` with the URLs in every parameter value that holds a percent-encoded `://` redacted. Such a
+ * value is form-decoded once, redacted as text and percent-encoded again; one in which nothing is
+ * redacted is kept byte-for-byte. A value that cannot be decoded, or encoded again, cannot be checked,
+ * so it is replaced whole.
+ */
+function redactEncodedUrls(text: string, options: RedactStringOptions): string {
+  return text.replace(PARAMETER_VALUE, (parameter: string, value: string) => {
+    if (!ENCODED_SEPARATOR.test(value)) return parameter;
+    const decoded = formDecode(value);
+    if (decoded === undefined || LONE_SURROGATE.test(decoded)) return "=[REDACTED]";
+    const redacted = redactLiteralUrls(decoded, options);
+    return redacted === decoded ? parameter : `=${encodeURIComponent(redacted)}`;
+  });
+}
+
 /**
  * Returns `text`, such as an error's message or stack, with every URL in it that has a `scheme://`
  * redacted as {@link redactUrl} redacts one, and the rest kept as written. The result is cut to 8192
@@ -82,8 +112,13 @@ function redactUrlRuns(text: string, cutAtNextScheme: boolean, options: RedactSt
  * `://` inside a query value or a password, then each run cut at the next `scheme://`, which catches
  * the userinfo of a nested or glued URL. A secret either reading finds is replaced; `[REDACTED]` holds
  * no `://`, so the second reading finds no URL the first one made. A nested URL in a query value whose
- * own password holds an unencoded `://` can still leak, as can a nested URL that is percent-encoded in
- * a query value (it holds no `://`), and text glued before a URL with no path can be redacted with it.
+ * own password holds an unencoded `://` can still leak, and text glued before a URL with no path can be
+ * redacted with it.
+ *
+ * Last, a parameter value holding a percent-encoded `://` is decoded once, redacted as a text of its own
+ * and, when that changes it, percent-encoded again, so its markers read `%5BREDACTED%5D`. One that cannot
+ * be decoded becomes `[REDACTED]`. A URL encoded more than once is not found. Encoding a value turns an
+ * `@` in it into `%40`, so done any earlier this would hide the userinfo of a URL whose password holds a `=`.
  */
 export function redactUrlsInText(text: string, policy: RedactionPolicy): string {
   const options: RedactStringOptions = {
@@ -91,5 +126,5 @@ export function redactUrlsInText(text: string, policy: RedactionPolicy): string 
     maxStringLength: Number.POSITIVE_INFINITY,
     maxBreadth: Number.POSITIVE_INFINITY,
   };
-  return truncateString(redactUrlRuns(redactUrlRuns(text, false, options), true, options), resolveLimits());
+  return truncateString(redactEncodedUrls(redactLiteralUrls(text, options), options), resolveLimits());
 }

@@ -95,6 +95,15 @@ describe("clientSpanFilter", () => {
     expect(url).not.toContain("hunter2");
   });
 
+  test("redacts the credentials of a URL given through query(), which percent-encodes it", async () => {
+    const { fetch } = scriptedFetch(ok);
+
+    // biome-ignore lint/security/noSecrets: a made-up password, there to be redacted
+    await client(fetch).build().get(URL_A).query("target", "https://svc:hunter2@internal.test/").send(execution);
+
+    expect(onlySpan().attributes["url.full"]).toBe(`${URL_A}?target=https%3A%2F%2F%5BREDACTED%5D%3A%5BREDACTED%5D%40internal.test%2F`);
+  });
+
   test("parents the span on the one the ExecutionContext holds", async () => {
     const { fetch, sent } = scriptedFetch(ok);
     const holding = execution.withSpan({ spanContext: () => held });

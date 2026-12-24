@@ -25,8 +25,45 @@ describe("redactUrlsInText", () => {
       "Error: https://a.test/?token=s3cr3t\n    at f (https://b.test/app.js?token=s3cr3t)",
       "Error: https://a.test/?token=[REDACTED]\n    at f (https://b.test/app.js?token=[REDACTED])",
     ],
+    [
+      "an encoded nested URL with userinfo",
+      "https://a.test/?next=https%3A%2F%2Fu%3Apw%40b.test%2F&page=2",
+      "https://a.test/?next=https%3A%2F%2F%5BREDACTED%5D%3A%5BREDACTED%5D%40b.test%2F&page=2",
+    ],
+    [
+      "a nested URL encoded with lower-case hex",
+      "https://a.test/?next=https%3a%2f%2fu%3apw%40b.test%2f",
+      "https://a.test/?next=https%3A%2F%2F%5BREDACTED%5D%3A%5BREDACTED%5D%40b.test%2F",
+    ],
+    [
+      "a nested URL with only its slashes encoded",
+      "https://a.test/?next=https:%2F%2Fu:pw@b.test",
+      "https://a.test/?next=https%3A%2F%2F%5BREDACTED%5D%3A%5BREDACTED%5D%40b.test",
+    ],
+    [
+      "a secret parameter of an encoded nested URL",
+      "https://a.test/#next=https%3A%2F%2Fb.test%2F%3Ftoken%3Ds3cr3t%26page%3D2",
+      "https://a.test/#next=https%3A%2F%2Fb.test%2F%3Ftoken%3D%5BREDACTED%5D%26page%3D2",
+    ],
+    [
+      "an encoded nested URL that cannot be decoded",
+      "https://a.test/?next=https%3A%2F%2Fu%3Apw%40b.test%2F%E0&page=2",
+      "https://a.test/?next=[REDACTED]&page=2",
+    ],
+    [
+      "an encoded nested URL beside a lone surrogate",
+      "https://a.test/?next=https%3A%2F%2Fu%3Apw%40b.test%2F\ud800&page=2",
+      "https://a.test/?next=[REDACTED]&page=2",
+    ],
+    ["a password holding a = and an encoded separator", "https://u:p=x%3A%2F%2Fy@host/", "https://[REDACTED]:[REDACTED]@host/"],
   ])("redacts a text with %s", (_label, text, expected) => {
     expect(redactUrlsInText(text, secretKeys)).toBe(expected);
+  });
+
+  test("keeps an encoded nested URL with nothing to redact as written", () => {
+    const text = "https://a.test/?next=https%3a%2F%2Fb.test%2F~x+y%3Fpage%3D2&bad=%E0";
+
+    expect(redactUrlsInText(text, secretKeys)).toBe(text);
   });
 
   test("matches parameters with the given policy, and always replaces userinfo", () => {

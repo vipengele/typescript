@@ -51,7 +51,7 @@ export function resolveStringOptions(options?: RedactStringOptions): ResolvedStr
  * Form-decodes one name or value: `+` is a space, then percent escapes are decoded. Returns
  * `undefined` when an escape is malformed or decodes to invalid UTF-8.
  */
-function formDecode(text: string): string | undefined {
+export function formDecode(text: string): string | undefined {
   try {
     return decodeURIComponent(text.replaceAll("+", " "));
   } catch {
