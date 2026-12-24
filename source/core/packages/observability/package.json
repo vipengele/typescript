@@ -1,7 +1,7 @@
 {
   "name": "@vipengele/ts-core-observability",
   "version": "0.2.1",
-  "description": "Structured logging and error reporting for the browser and Node — category-scoped loggers, pluggable sinks, and an error reporter with scopes, breadcrumbs and console, HTTP and OTLP transports.",
+  "description": "Structured logging and error reporting for the browser and Node — category-scoped loggers, pluggable sinks, and an error reporter with breadcrumbs and console, HTTP and OTLP transports.",
   "keywords": [
     "vipengele",
     "typescript",

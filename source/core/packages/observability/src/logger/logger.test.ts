@@ -839,12 +839,10 @@ describe("Logger through a provider", () => {
   });
 
   test("delivers a Resource set through Scope.setResource after the Logger exists", () => {
-    // The realm's root is the default scope's parent; its attribute bag is put back afterwards so
-    // the Resource set here never reaches another test.
-    const defaultScope = Scope.current() as unknown as Record<symbol, unknown>;
-    const root = defaultScope[Symbol.for("vipengele:scope:parent")] as Record<symbol, unknown>;
-    const attributes = Symbol.for("vipengele:scope:attributes");
-    const original = root[attributes];
+    // The realm's Resource is put back afterwards, so the one set here never reaches another test.
+    const registry = globalThis as unknown as Record<symbol, unknown>;
+    const slot = Symbol.for("vipengele:scope:resource");
+    const original = registry[slot];
     const resources: Resource[] = [];
     const provider = Logging.createProvider((builder) =>
       builder.addLevels({ "*": "info" }).addSink({
@@ -859,7 +857,7 @@ describe("Logger through a provider", () => {
       Scope.setResource({ "service.name": "checkout", "service.version": "1.2.3" });
       logger.info(CTX, "after");
     } finally {
-      root[attributes] = original;
+      registry[slot] = original;
     }
 
     expect(resources).toHaveLength(1);

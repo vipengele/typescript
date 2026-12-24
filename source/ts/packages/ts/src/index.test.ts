@@ -293,11 +293,13 @@ test("VipengeleError resolves from @vipengele/ts-core-common", () => {
   expect(error.code).toBe("test_error");
 });
 
-test("Scope resolves from @vipengele/ts-core-common/scope and isolates a tagged unit of work", () => {
-  expect(Scope.isolated("t", {}, () => Scope.current().tag)).toBe("t");
+test("Scope resolves from @vipengele/ts-core-common/scope and reads back the Resource it is given", () => {
+  Scope.setResource({ "service.name": "checkout" });
+
+  expect(Scope.resource()["service.name"]).toBe("checkout");
 });
 
-test("Breadcrumb and BreadcrumbInput resolve from @vipengele/ts-core-common/scope and describe a recorded step", () => {
+test("Breadcrumb and BreadcrumbInput resolve from @vipengele/ts-core-common/execution-context and describe a recorded step", () => {
   const input: BreadcrumbInput = { message: "clicked", category: "ui", level: "info", data: { id: 1 }, time: 5 };
 
   const crumb: Breadcrumb = { time: input.time ?? 0, message: input.message, category: input.category, level: input.level };

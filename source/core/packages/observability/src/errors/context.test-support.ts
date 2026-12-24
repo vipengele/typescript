@@ -31,5 +31,5 @@ export function aContext(properties: Readonly<Record<string, unknown>> = {}): Ex
 
 /** Leaves the realm with a Resource whose every key is unset, so one a test sets never reaches the next. */
 export function clearResource(): void {
-  delete (globalThis as unknown as Record<symbol, unknown>)[Symbol.for("vipengele:scope:tree")];
+  delete (globalThis as unknown as Record<symbol, unknown>)[Symbol.for("vipengele:scope:resource")];
 }

@@ -2,6 +2,8 @@ export { VipengeleError } from "@vipengele/ts-core-common";
 export type { Attributes, AttributesInput, AttributeValue, NormalizeAttributesOptions } from "@vipengele/ts-core-common/attributes";
 export { normalizeAttributes } from "@vipengele/ts-core-common/attributes";
 export type {
+  Breadcrumb,
+  BreadcrumbInput,
   ContextKey,
   DeriveOptions,
   Principal,
@@ -33,7 +35,6 @@ export {
 } from "@vipengele/ts-core-common/execution-context";
 export type { HourCycle, IsoWeekday, NameStyle } from "@vipengele/ts-core-common/locale";
 export { Locale } from "@vipengele/ts-core-common/locale";
-export type { Breadcrumb, BreadcrumbInput } from "@vipengele/ts-core-common/scope";
 export { Scope } from "@vipengele/ts-core-common/scope";
 export type {
   DateSegment,
