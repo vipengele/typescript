@@ -18,7 +18,7 @@ export type CapturedBody = { readonly bytes?: Uint8Array; readonly size?: number
 
 /** The policies a body is redacted with. */
 export type BodyRedaction = {
-  /** Applied to every URL quoted in a string value. */
+  /** Applied to every URL quoted in a string value or a key. */
   readonly urls: RedactionPolicy;
   /** Applied to the parsed body: `urls` with `valueDetectors` added. */
   readonly content: RedactionPolicy;
@@ -66,6 +66,41 @@ function parseForm(text: string, redactValue: (value: string) => string): unknow
 }
 
 /**
+ * `value`, a redacted body, with every object key redacted as text: its URLs, then the detectors.
+ * It takes the redacted copy so that key rules and `except` match the names the body holds. A
+ * redacted name another key holds is suffixed `#2`, `#3` and so on, so no entry is lost.
+ */
+function redactKeys(value: unknown, redaction: BodyRedaction): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item: unknown) => redactKeys(item, redaction));
+  }
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+  const entries = Object.entries(value);
+  const taken = new Set(entries.map(([key]) => key));
+  // The last suffix tried per name, so that colliding keys do not probe the same names again.
+  const suffixes = new Map<string, number>();
+  return Object.fromEntries(
+    entries.map(([key, entry]) => {
+      const name = redact(redactUrls(key, redaction.urls), redaction.content, {
+        maxStringLength: Number.POSITIVE_INFINITY,
+      }) as string;
+      let unique = name;
+      if (name !== key) {
+        let suffix = suffixes.get(name) ?? 1;
+        while (taken.has(unique)) {
+          unique = `${name}#${++suffix}`;
+        }
+        suffixes.set(name, suffix);
+        taken.add(unique);
+      }
+      return [unique, redactKeys(entry, redaction)];
+    }),
+  );
+}
+
+/**
  * The attributes describing `body` under `name`: its parsed and redacted content, or its size alone
  * under `<name>_size`, or nothing when neither is known. Never throws: a body that does not decode,
  * parse or redact is described by its size.
@@ -90,7 +125,8 @@ export function bodyAttributes(
         parser === "form"
           ? parseForm(text, redactValue)
           : JSON.parse(text, (_key, value: unknown) => (typeof value === "string" ? redactValue(value) : value));
-      return { [name]: redact(parsed, redaction.content, { maxBreadth: Number.POSITIVE_INFINITY }) };
+      const redacted = redact(parsed, redaction.content, { maxBreadth: Number.POSITIVE_INFINITY });
+      return { [name]: redactKeys(redacted, redaction) };
     } catch {
       // Described by its size.
     }

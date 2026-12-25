@@ -166,8 +166,10 @@ function thrownLevel(error: unknown, signal: AbortSignal | undefined, record: Di
  *   `application/x-www-form-urlencoded`, when the body is at most 64 KiB, is valid UTF-8, parses and
  *   redacts. It is a structured value, a form being an object of names to values with an array for a
  *   repeated name, so the Logger's depth and breadth limits apply. It is redacted with the policy
- *   above, `valueDetectors` and, in string values, `redactUrlsInText`. Keys are written as they are,
- *   and JSON quoted inside a string value is redacted as text, not by its keys.
+ *   above, `valueDetectors` and, in string values and keys, `redactUrlsInText`. A key is redacted as
+ *   text, after the key rules match the name the body holds, and takes a `#2`, `#3` suffix when its
+ *   redacted name is another's. JSON quoted inside a string value is redacted as text, not by its
+ *   keys.
  * - A request body is the one the filter received. A stream, an async iterable, a `Blob` and
  *   `FormData` are never read, and only a `Blob` among them has a known size.
  * - A response body is read from a clone, so the caller's stays unread, and only when the Logger is

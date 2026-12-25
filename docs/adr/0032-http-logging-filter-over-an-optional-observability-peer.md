@@ -97,7 +97,8 @@ who never logs must not install observability or pay for it in a bundle.
    `application/x-www-form-urlencoded`, up to 64 KiB, as a structured value; a body that is not
    recorded as content gives `http.request.body_size` or `http.response.body_size` when its size is
    known. The content is redacted with the filter's policy, `valueDetectors` and `redactUrlsInText`
-   over string values, and the Logger's redaction applies after. A request body that can only be
+   over string values and object keys, a key after the policy's key rules have matched it, and the
+   Logger's redaction applies after. A request body that can only be
    consumed once, a `Blob` and `FormData` are never read. A response body is read from a clone, only
    when the Logger is enabled at the call's level, and for at most one second; the call resolves
    once that read ends. Bodies are what a failed exchange is diagnosed from, and they are also where

@@ -445,9 +445,10 @@ const client = HttpClient.builder().filter(loggingFilter({ bodies: true })).buil
   the size from `Content-Length`, absent under a `Content-Encoding`. The read changes neither the
   outcome nor the level, and `http.elapsed` leaves it out.
 - A body is redacted with the composed policy, `valueDetectors` and the policy's own `detectors`,
-  and `redactUrlsInText` over string values; detectors scan strings only. Keys are written as they
-  are, and JSON quoted inside a string value is scanned as text, not redacted by its keys. A secret
-  under an unlisted key that no detector recognises is written.
+  and `redactUrlsInText` over string values and keys; numbers are not scanned. A key is scanned after
+  the key rules match the name the body holds, and takes a `#2`, `#3` suffix when its redacted name
+  is another's. JSON quoted inside a string value is scanned as text, not redacted by its keys. A
+  secret under an unlisted key that no detector recognises is written.
 - `except` in the policy exempts a matching key in a body too. The Logger's own redaction still
   applies after the filter's, so a key both redact needs the exemption in both.
 

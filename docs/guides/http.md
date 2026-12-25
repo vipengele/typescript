@@ -296,9 +296,10 @@ resolves, when the logger is enabled at the call's level. A stream, an async ite
 `loggingFilter({ redaction: { policy } })` adds `policy` to `secretKeys` for URLs, headers and bodies.
 URLs and headers are redacted by `keys` and `except` alone, so list a sensitive query parameter or
 header by name in `keys`. A body is also scanned by `valueDetectors`, the policy's `detectors` and, for
-URLs in strings, `redactUrlsInText`; detectors scan strings only, keys are written as they are, and
-JSON quoted within a string is scanned as text. An `except` exempts a body key too, but the Logger's
-own redaction still applies after the filter's.
+URLs, `redactUrlsInText`. String values and keys are scanned, numbers are not. A key is scanned after
+the key rules match the name the body holds, and takes a `#2`, `#3` suffix when its redacted name is
+another's. JSON quoted within a string is scanned as text. An `except` exempts a body key too, but the
+Logger's own redaction still applies after the filter's.
 
 `logCircuitTransitions(registry.events)` writes a `warn` record for each circuit breaker state
 change.

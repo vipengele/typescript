@@ -199,6 +199,44 @@ describe("body redaction", () => {
     });
   });
 
+  test("redacts a token or an e-mail address used as a key, at any level, both ways", async () => {
+    const text = JSON.stringify({ sessions: { [JWT]: { created: 1 } }, list: [[{ "ada@example.com": 2 }]] });
+    const body = { sessions: { "[REDACTED]": { created: 1 } }, list: [[{ "[REDACTED]": 2 }]] };
+
+    expect(await loggedRequest(text, JSON_TYPE)).toEqual({ "http.request.body": body });
+    expect(await loggedResponse(new Response(text, { headers: JSON_TYPE }), text)).toEqual({ "http.response.body": body });
+  });
+
+  test("redacts a URL with userinfo used as a key, and replaces whole a run too long to scan", async () => {
+    const long = `https://b.test/${"y".repeat(8192)}/${JWT}`;
+    const text = JSON.stringify({ "https://alice:hunter2@b.test/x": 1, [long]: 2 });
+
+    expect(await loggedRequest(text, JSON_TYPE)).toEqual({
+      "http.request.body": { "https://[REDACTED]:[REDACTED]@b.test/x": 1, "[REDACTED]": 2 },
+    });
+  });
+
+  test("redacts a token used as a form field name", async () => {
+    expect(await loggedRequest(new URLSearchParams({ [JWT]: "1" }))).toEqual({ "http.request.body": { "[REDACTED]": "1" } });
+  });
+
+  test("keeps every entry whose redacted key collides with another, earlier or later", async () => {
+    const text = JSON.stringify({ "a@example.com": 1, "b@example.com": 2, "[REDACTED]": 3, "[REDACTED]#2": 4, "c@example.com": 5 });
+
+    expect(await loggedRequest(text, JSON_TYPE)).toEqual({
+      "http.request.body": { "[REDACTED]#3": 1, "[REDACTED]#4": 2, "[REDACTED]": 3, "[REDACTED]#2": 4, "[REDACTED]#5": 5 },
+    });
+  });
+
+  test("matches key rules against the names the body holds, not the redacted ones", async () => {
+    const redaction = { policy: { keys: ["acct-1"], detectors: [{ pattern: /acct-\d+|password/ }] } };
+    const body = '{"acct-1":"a","password":"hunter2"}';
+
+    expect(await loggedRequest(body, JSON_TYPE, { redaction })).toEqual({
+      "http.request.body": { "[REDACTED]": "[REDACTED]", "[REDACTED]#2": "[REDACTED]" },
+    });
+  });
+
   test("applies the given policy's keys, except and detectors", async () => {
     const redaction = { policy: { keys: ["ssn"], except: ["session_count"], detectors: [{ pattern: /acct-\d+/ }] } };
     const body = '{"ssn":"1","session_count":3,"note":"acct-42 paid","password":"p"}';
