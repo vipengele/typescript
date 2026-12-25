@@ -31,8 +31,10 @@ It holds no secret: the browser attaches the cookie, and the endpoint answers wi
    token response is parsed by the helper `clientCredentials` also uses, so the two sources cannot
    drift on what a valid response is.
 
-5. **Redirects are errors.** Both POSTs use `redirect: "error"`, so no host the origin check did
-   not see can receive the request or answer it. A redirect surfaces as `OAuth2TokenError`.
+5. **Redirects are errors.** Both POSTs use `redirect: "manual"`, which follows nothing, so no
+   host the origin check did not see can receive the request or answer it. A redirect surfaces as
+   `OAuth2TokenError` and is not `unreachable`: `"manual"` tells a redirect from a network failure,
+   which `"error"` does not allow, since it rejects both with a `TypeError`.
 
 6. **`headers` is a static map sent on both POSTs, beside `accept: application/json`.** A
    cookie-authenticated endpoint commonly requires a CSRF header. Header values are configuration

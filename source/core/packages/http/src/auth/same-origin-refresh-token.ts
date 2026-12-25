@@ -70,7 +70,8 @@ async function discard(response: Response): Promise<void> {
  * attaches the cookie, and the endpoint answers with an OAuth2 token response that must carry an
  * `expires_in` above zero.
  *
- * Both POSTs use `redirect: "error"`, carry no body, honour the request's `signal` and send
+ * Both POSTs use `redirect: "manual"`, which follows nothing and, unlike `"error"`, tells a
+ * redirect from a network failure. They carry no body, honour the request's `signal` and send
  * `accept: application/json` with the given `headers`. Only a 401 from `url` is an
  * {@link OAuth2TokenRefusedError}, its body never read; any other non-2xx status, a redirect, a
  * failed request or an invalid response is an {@link OAuth2TokenError}, and only a failed request
@@ -101,16 +102,17 @@ export function sameOriginRefreshTokenSource(options: SameOriginRefreshTokenSour
       response = await request.fetch(target.href, {
         method: "POST",
         credentials: "same-origin",
-        redirect: "error",
+        redirect: "manual",
         headers: new Headers(headers),
         signal: request.signal,
       });
     } catch (cause) {
       throw new OAuth2TokenError({ tokenUrl: target, reason: "the request failed", unreachable: cause instanceof TypeError }, { cause });
     }
-    if (response.redirected) {
+    // A browser hides a redirect behind an opaque response of status 0; elsewhere the 3xx itself arrives.
+    if (response.type === "opaqueredirect" || response.redirected) {
       await discard(response);
-      throw new OAuth2TokenError({ tokenUrl: target, reason: "the response was redirected", status: response.status });
+      throw new OAuth2TokenError({ tokenUrl: target, reason: "the response was redirected", status: response.status || undefined });
     }
     return response;
   };
