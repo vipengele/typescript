@@ -132,7 +132,7 @@ function thrownLevel(error: unknown, signal: AbortSignal | undefined, record: Di
  * | `OAuth2TokenError` | `warn` when `timedOut` or `unreachable`; else `error` |
  * | `OperationTimeoutError` | `warn` |
  * | circuit open, rate limit exceeded, bulkhead full | `error` when a send of the call got a 5xx, else `warn` |
- * | the value `fetch` threw | `warn` |
+ * | the value `fetch` threw, for a request it refuses to send too | `warn` |
  * | anything else | `error` |
  *
  * The thrown value is rethrown as it is.

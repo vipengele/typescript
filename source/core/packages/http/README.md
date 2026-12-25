@@ -392,7 +392,7 @@ rethrown as it is:
 | `OAuth2TokenError` | `warn` when `timedOut` or `unreachable`; else `error` |
 | `OperationTimeoutError` | `warn` |
 | `CircuitOpenError`, `RateLimitExceededError`, `BulkheadFullError` | `error` when a send of the call got a 5xx, else `warn` |
-| the value `fetch` threw | `warn` |
+| the value `fetch` threw, for a request it refuses to send too | `warn` |
 | anything else | `error` |
 
 A 4xx is an `info` record, so the default `warn` threshold writes none: set `vipengele.http` to
