@@ -77,7 +77,7 @@ export function clientCredentials(options: ClientCredentialsOptions): OAuth2Toke
       try {
         response = await request.fetch(tokenUrl.href, buildInit(request));
       } catch (cause) {
-        throw new OAuth2TokenError({ tokenUrl, reason: "the request failed" }, { cause });
+        throw new OAuth2TokenError({ tokenUrl, reason: "the request failed", unreachable: cause instanceof TypeError }, { cause });
       }
 
       if (REFUSAL_STATUSES.has(response.status)) {

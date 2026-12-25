@@ -703,10 +703,10 @@ describe("loggingFilter OAuth2 failures", () => {
   const source = clientCredentials({ tokenUrl: TOKEN_URL, clientId: "id", clientSecret: "s3cr3t" });
 
   /** Sends once through the logging filter and an `oauth2Filter` whose token endpoint is `token`. */
-  async function refusedBy(token: HttpFetch) {
+  async function refusedBy(token: HttpFetch, from = source) {
     const { sink, logging } = setup();
     const fetch: HttpFetch = (input, init) => (String(input) === TOKEN_URL ? token(input, init) : answering(200)(input, init));
-    const error = await failureOf(() => chainOf(fetch, logging, oauth2Filter({ source, authorize: () => true }))());
+    const error = await failureOf(() => chainOf(fetch, logging, oauth2Filter({ source: from, authorize: () => true }))());
     return { error, record: only(sink), sink };
   }
 
@@ -742,6 +742,40 @@ describe("loggingFilter OAuth2 failures", () => {
 
     expect(isOAuth2TokenError(error)).toBe(true);
     expect(record.level).toBe("warn");
+  });
+
+  test("writes a custom source's own TypeError after a successful token fetch at error", async () => {
+    const { record } = await refusedBy(json(200), {
+      async getToken(request) {
+        await request.fetch(TOKEN_URL, { signal: request.signal });
+        throw new TypeError("x is not a function");
+      },
+    });
+
+    expect(record.level).toBe("error");
+  });
+
+  test("writes a fetch failure a custom source lets through at warn", async () => {
+    const unreachable: HttpFetch = async () => {
+      throw new TypeError("fetch failed");
+    };
+    const { error, record } = await refusedBy(unreachable, {
+      async getToken(request) {
+        await request.fetch(TOKEN_URL, { signal: request.signal });
+        return { accessToken: "unused" };
+      },
+    });
+
+    expect(isOAuth2TokenError(error) && error.unreachable).toBe(true);
+    expect(record.level).toBe("warn");
+  });
+
+  test("writes a token fetch rejected with something other than a TypeError at error", async () => {
+    const { record } = await refusedBy(async () => {
+      throw new DOMException("aborted", "AbortError");
+    });
+
+    expect(record.level).toBe("error");
   });
 
   test("writes a token refresh that ran past its deadline at warn", async () => {

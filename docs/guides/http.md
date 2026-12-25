@@ -191,7 +191,8 @@ const client = HttpClient.builder()
 ```
 
 Only requests to the `baseUrl`'s origin get a token unless `authorize` says otherwise. A refresh or a
-wait that runs out of time fails with an `OAuth2TokenError` whose `timedOut` is `true`. Across tabs,
+wait that runs out of time fails with an `OAuth2TokenError` whose `timedOut` is `true`, and a token
+request that could not reach its endpoint with one whose `unreachable` is `true`. Across tabs,
 `createTokenCoordinator({ scope, source })` shares one token over Web Locks and a `BroadcastChannel`;
 pass it as `coordinator` in place of `source`. A browser app whose refresh token is an `HttpOnly`
 cookie uses `sameOriginRefreshTokenSource({ url })` as that source:
@@ -274,7 +275,7 @@ The final outcome decides the level:
 | a response of 500 or above | `error` |
 | signed out (`OAuth2SignedOutError`) | `error` for reason `"refused"`, else `info` |
 | `OAuth2TokenRefusedError` | `error` |
-| `OAuth2TokenError` | `warn` when `timedOut` or the token endpoint was unreachable, else `error` |
+| `OAuth2TokenError` | `warn` when `timedOut` or `unreachable`, else `error` |
 | `OperationTimeoutError`, a `fetch` failure | `warn` |
 | circuit open, rate limit exceeded, bulkhead full | `error` when a send of the call got a 5xx, else `warn` |
 | any other throw | `error` |

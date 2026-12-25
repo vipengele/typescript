@@ -120,7 +120,7 @@ describe("createTokenCoordinator tokens", () => {
     expect(coordinator.current()).toEqual(first);
     expect(reasons(source)).toEqual(["initial"]);
     const sent = source.requests[0] as OAuth2TokenRequest;
-    expect(sent.fetch).toBe(rawFetch);
+    expect(await (await sent.fetch(TOKEN_URL, {})).text()).toBe("unused");
     expect(sent.clock).toBe(time.clock);
     expect(sent.signal.aborted).toBe(false);
     expect(time.pendingSleeps).toBe(0);

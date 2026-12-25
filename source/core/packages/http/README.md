@@ -83,7 +83,8 @@ from a token the server rejects. The decisions are in
   request. One refresh runs at a time and every request that needs a token waits for it; a request
   whose own signal aborts stops waiting without cancelling the refresh. A refresh is aborted after
   `refreshTimeoutMs` (30 000 by default) and fails with an `OAuth2TokenError` whose `timedOut` is
-  `true`; the next request starts a new one. The `clock` and `scheduler` options replace `systemClock` and `systemScheduler`.
+  `true`; the next request starts a new one. One whose token request's `fetch` threw a `TypeError`,
+  as for a network failure, has `unreachable` `true`. The `clock` and `scheduler` options replace `systemClock` and `systemScheduler`.
 - A 401 marks its token as rejected, cancels the response body, obtains a token (refreshing only
   when the store still holds the rejected one) and sends the request again, once. A 401 to that
   second request is returned as it is. A request whose body can be sent only once is not sent again:
@@ -388,7 +389,7 @@ rethrown as it is:
 | anything, with the caller's signal aborted | `info` |
 | `OAuth2SignedOutError` | `error` for reason `"refused"`, else `info` |
 | `OAuth2TokenRefusedError` | `error` |
-| `OAuth2TokenError` | `warn` when `timedOut`, or with no status and a `TypeError` cause; else `error` |
+| `OAuth2TokenError` | `warn` when `timedOut` or `unreachable`; else `error` |
 | `OperationTimeoutError` | `warn` |
 | `CircuitOpenError`, `RateLimitExceededError`, `BulkheadFullError` | `error` when a send of the call got a 5xx, else `warn` |
 | the value `fetch` threw | `warn` |
@@ -455,7 +456,7 @@ const client = HttpClient.builder().filter(loggingFilter({ bodies: true })).buil
   in any other body is written unless a detector matches it.
 - A JSON integer of 14 to 19 digits that a detector matches is redacted. A 13-digit one is not
   scanned, so as not to redact epoch-millisecond timestamps: a 13-digit card number sent as a number
-  is written.
+  is written. About one in ten long numeric IDs passes the card check and is redacted too.
 - `except` in the policy exempts a matching key in a body too. The Logger's own redaction still
   applies after the filter's, so a key both redact needs the exemption in both.
 
@@ -558,7 +559,7 @@ try {
 | `HttpStatusError` (`method`, `url`, `status`, `response`) | `http.status` | `isHttpStatusError` |
 | `HttpConfigError` | `http.config` | `isHttpConfigError` |
 | `OAuth2TokenRefusedError` (`status`, `error`) | `http.oauth2-token-refused` | `isOAuth2TokenRefusedError` |
-| `OAuth2TokenError` (`status`, `timedOut`) | `http.oauth2-token` | `isOAuth2TokenError` |
+| `OAuth2TokenError` (`status`, `timedOut`, `unreachable`) | `http.oauth2-token` | `isOAuth2TokenError` |
 | `OAuth2SignedOutError` (`reason`: `"refused"` or `"requested"`) | `http.oauth2-signed-out` | `isOAuth2SignedOutError` |
 | `HttpError` (the base) | any `http.*` | `isHttpError` |
 

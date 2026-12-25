@@ -103,8 +103,7 @@ function thrownLevel(error: unknown, signal: AbortSignal | undefined, record: Di
     return "error";
   }
   if (isOAuth2TokenError(error)) {
-    // No status and a TypeError cause is a token endpoint that `fetch` could not reach.
-    return error.timedOut || (error.status === undefined && error.cause instanceof TypeError) ? "warn" : "error";
+    return error.timedOut || error.unreachable ? "warn" : "error";
   }
   if (isOperationTimeoutError(error)) {
     return "warn";
@@ -130,7 +129,7 @@ function thrownLevel(error: unknown, signal: AbortSignal | undefined, record: Di
  * | anything, with the caller's signal (as the filter received it) aborted | `info` |
  * | `OAuth2SignedOutError` | `error` for reason `"refused"`, else `info` |
  * | `OAuth2TokenRefusedError` | `error` |
- * | `OAuth2TokenError` | `warn` when timed out, or with no status and a `TypeError` cause; else `error` |
+ * | `OAuth2TokenError` | `warn` when `timedOut` or `unreachable`; else `error` |
  * | `OperationTimeoutError` | `warn` |
  * | circuit open, rate limit exceeded, bulkhead full | `error` when a send of the call got a 5xx, else `warn` |
  * | the value `fetch` threw | `warn` |

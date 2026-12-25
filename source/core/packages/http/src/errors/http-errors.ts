@@ -108,6 +108,8 @@ export type OAuth2TokenErrorDetails = {
   readonly status?: number;
   /** Whether a deadline ran out before the token arrived; `false` when omitted. */
   readonly timedOut?: boolean;
+  /** Whether the token request's `fetch` threw a `TypeError`, as it does for a network failure; `false` when omitted. */
+  readonly unreachable?: boolean;
 };
 
 /**
@@ -128,6 +130,9 @@ export class OAuth2TokenError extends HttpError {
   /** Whether a deadline ran out before the token arrived. */
   readonly timedOut: boolean;
 
+  /** Whether the token request's `fetch` threw a `TypeError`, as it does for a network failure. */
+  readonly unreachable: boolean;
+
   constructor(details: OAuth2TokenErrorDetails, options?: ErrorOptions) {
     const tokenUrl = redactTokenUrl(details.tokenUrl);
     const status = details.status === undefined ? "" : ` → ${details.status}`;
@@ -135,6 +140,7 @@ export class OAuth2TokenError extends HttpError {
     this.tokenUrl = tokenUrl;
     this.status = details.status;
     this.timedOut = details.timedOut ?? false;
+    this.unreachable = details.unreachable ?? false;
   }
 }
 

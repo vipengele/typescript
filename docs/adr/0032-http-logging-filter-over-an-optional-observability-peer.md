@@ -66,7 +66,7 @@ who never logs must not install observability or pay for it in a bundle.
    | anything, with the caller's signal aborted | `info` |
    | `OAuth2SignedOutError` | `error` for reason `"refused"`, else `info` |
    | `OAuth2TokenRefusedError` | `error` |
-   | `OAuth2TokenError` | `warn` when `timedOut`, or with no status and a `TypeError` cause; else `error` |
+   | `OAuth2TokenError` | `warn` when `timedOut` or `unreachable`; else `error` |
    | `OperationTimeoutError` | `warn` |
    | circuit open, rate limit exceeded, bulkhead full | `error` when a send of the call got a 5xx, else `warn` |
    | the value `fetch` threw | `warn` |
@@ -75,7 +75,8 @@ who never logs must not install observability or pay for it in a bundle.
    `error` is left for what points at a fault to act on: a server failure, refused credentials, or a
    throw that is not an expected condition of the network or of a resilience policy. An
    `OAuth2TokenError` carries `timedOut` so a deadline is told apart from a bad answer without
-   reading its message. The message is `"http request"`, or `"http request not sent"` when `fetch`
+   reading its message, and `unreachable` so a token request whose `fetch` threw a `TypeError` is
+   told apart from a `TypeError` a token source threw itself. The message is `"http request"`, or `"http request not sent"` when `fetch`
    was never called.
    *Rejected: `warn` for a 4xx.* A 4xx is an answer the caller asked for and handles, and a warning
    for each one is noise at the default threshold. *Rejected: a level taken from any attempt's

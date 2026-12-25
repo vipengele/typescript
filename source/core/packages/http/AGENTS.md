@@ -71,7 +71,7 @@ ADR-0035 (`0035-response-cache-revalidates-every-read-and-never-substitutes-a-st
   `filter(oauth2Filter(options))` when `authorize` is given; without it the builder holds a `DeferredOAuth2`
   in the filter list and `build()` binds it to the `baseUrl` origin, one filter per origin, throwing
   `HttpConfigError` without a `baseUrl`). `OAuth2FilterOptions.authorize` is required on the bare filter. `OAuth2TokenRefusedError`
-  (`http.oauth2-token-refused`) and `OAuth2TokenError` (`http.oauth2-token`, with `timedOut` for a deadline that ran out) live in `errors/http-errors.ts`, as does `OAuth2SignedOutError`
+  (`http.oauth2-token-refused`) and `OAuth2TokenError` (`http.oauth2-token`, with `timedOut` for a deadline that ran out and `unreachable` for a token request whose `fetch` threw a `TypeError`) live in `errors/http-errors.ts`, as does `OAuth2SignedOutError`
   (`http.oauth2-signed-out`, with a `reason` of `"refused"` or `"requested"`). `OAuth2TokenSource.signOut` is optional and takes an `OAuth2SignOutRequest` (`fetch`, `signal`).
   `coordinator.ts` holds `createTokenCoordinator` (ADR-0033, `0033-cross-tab-token-coordination-is-a-standalone-coordinator.md`),
   whose state per scope lives behind the `Symbol.for("vipengele.http.token-coordinator.v1")` slot in

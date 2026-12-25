@@ -106,7 +106,7 @@ export function sameOriginRefreshTokenSource(options: SameOriginRefreshTokenSour
         signal: request.signal,
       });
     } catch (cause) {
-      throw new OAuth2TokenError({ tokenUrl: target, reason: "the request failed" }, { cause });
+      throw new OAuth2TokenError({ tokenUrl: target, reason: "the request failed", unreachable: cause instanceof TypeError }, { cause });
     }
     if (response.redirected) {
       await discard(response);
