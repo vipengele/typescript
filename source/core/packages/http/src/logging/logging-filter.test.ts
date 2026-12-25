@@ -1,14 +1,32 @@
 import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
 import { createTestSink, Logging, type LogRecord, type TestSink } from "@vipengele/ts-core-observability/logger";
-import { createCircuitBreaker, createRetry, fixedBackoff, isCircuitOpenError } from "@vipengele/ts-core-resilience";
+import {
+  createBulkhead,
+  createCircuitBreaker,
+  createRateLimiter,
+  createRetry,
+  createTimeout,
+  fixedBackoff,
+  isBulkheadFullError,
+  isCircuitOpenError,
+  isOperationTimeoutError,
+  isRateLimitExceededError,
+} from "@vipengele/ts-core-resilience";
 import { afterEach, describe, expect, test } from "vitest";
+import { clientCredentials } from "../auth/client-credentials";
+import { createTokenCoordinator } from "../auth/coordinator";
+import { oauth2Filter } from "../auth/oauth2-filter";
 import { compose } from "../chain";
 import { createRootContext, type HttpFetch, type HttpRequest } from "../context";
 import { dispatch } from "../dispatch";
+import { HttpConfigError, isOAuth2SignedOutError, isOAuth2TokenError, isOAuth2TokenRefusedError } from "../errors/http-errors";
 import { type Filter, filter, Order } from "../filter";
+import { bulkheadFilter } from "../resilience/bulkhead-filter";
 import { circuitBreakerFilter } from "../resilience/circuit-breaker-filter";
+import { rateLimiterFilter } from "../resilience/rate-limiter-filter";
 import { retryFilter } from "../resilience/retry-filter";
+import { timeoutFilter } from "../resilience/timeout-filter";
 import * as barrel from "./index";
 import { type LoggingFilterOptions, loggingFilter } from "./logging-filter";
 
@@ -59,6 +77,20 @@ async function failureOf(run: () => Promise<unknown>): Promise<unknown> {
     return error;
   }
   throw new Error("expected a rejection");
+}
+
+/** A retry filter on a clock of its own; `run` advances it past each of `waits` backoffs and resolves with `pending`. */
+function retrying(maxAttempts: number) {
+  const time: ManualTime = createManualTime(START);
+  const retry = retryFilter(createRetry("http", { maxAttempts, backoff: fixedBackoff(100) }, time));
+  const run = async <T>(pending: Promise<T>, waits: number): Promise<T> => {
+    for (let wait = 0; wait < waits; wait++) {
+      await until(() => time.pendingSleeps === 1);
+      await time.advance(100);
+    }
+    return pending;
+  };
+  return { retry, run };
 }
 
 function only(sink: TestSink): LogRecord {
@@ -113,16 +145,16 @@ describe("loggingFilter", () => {
     releases[0]?.();
     await sends[0];
 
-    expect(sink.records.map((r) => [r.attributes["url.full"], r.execution_context.id, r.correlation_id])).toEqual([
-      ["https://api.test/two", two.id, two.correlationId],
-      ["https://api.test/one", one.id, one.correlationId],
+    expect(sink.records.map((r) => [r.attributes["http.path"], r.execution_context.id, r.correlation_id])).toEqual([
+      ["/two", two.id, two.correlationId],
+      ["/one", one.id, one.correlationId],
     ]);
   });
 
-  test("writes one info record with the call's attributes", async () => {
+  test("writes one info record with the call's fields and no others", async () => {
     const { sink, time, logging } = setup();
     const fetch: HttpFetch = async () => {
-      await time.advance(25);
+      await time.advance(25.5);
       return new Response("ok");
     };
 
@@ -134,61 +166,109 @@ describe("loggingFilter", () => {
     expect(record.message).toBe("http request");
     expect(record.error).toBeUndefined();
     expect(record.attributes).toEqual({
-      "http.request.method": "POST",
-      "url.full": API_URL,
-      "http.response.status_code": 200,
-      "http.duration_ms": 25,
-      "http.attempts": 1,
+      "http.method": "POST",
+      "http.host": "api.test",
+      "http.path": "/things",
+      "http.status": 200,
+      "http.elapsed": 25_500_000,
+      "http.sends": 1,
     });
+  });
+
+  test("writes http.elapsed as an integer for a fraction of a nanosecond", async () => {
+    const readings = [0, 0.1234567891];
+    const { sink, logging } = setup({ clock: () => readings.shift() ?? 0 });
+
+    await chainOf(answering(200), logging)();
+
+    expect(only(sink).attributes["http.elapsed"]).toBe(123_457);
+  });
+
+  test.each([
+    ["https://api.test:8443/a", "api.test:8443", "/a"],
+    ["https://api.test:443/a", "api.test", "/a"],
+    // biome-ignore lint/security/noSecrets: a fake credential the test asserts never reaches a record
+    ["https://alice:hunter2@api.test:8443/a/b?token=s3cr3t#frag", "api.test:8443", "/a/b"],
+  ])("splits %s into a host and a path", async (url, host, path) => {
+    const { sink, logging } = setup();
+
+    await chainOf(answering(200), logging)({ url: new URL(url) });
+
+    expect(only(sink).attributes["http.host"]).toBe(host);
+    expect(only(sink).attributes["http.path"]).toBe(path);
+    expectNoSecrets(sink);
+  });
+
+  test("redacts the userinfo of a URL embedded in the path", async () => {
+    const { sink, logging } = setup();
+    // biome-ignore lint/security/noSecrets: a fake credential the test asserts never reaches a record
+    const nested = "https://a.test/proxy/https://alice:hunter2@b.test/x";
+
+    await chainOf(answering(200), logging)({ url: new URL(nested) });
+
+    // biome-ignore lint/security/noSecrets: the redacted form of the nested URL, flagged only for its shape
+    expect(only(sink).attributes["http.path"]).toBe("/proxy/https://[REDACTED]:[REDACTED]@b.test/x");
+    expectNoSecrets(sink);
   });
 
   test.each([
     [202, "info"],
     [399, "info"],
-    [400, "warn"],
-    [404, "warn"],
-    [499, "warn"],
+    [400, "info"],
+    [404, "info"],
+    [499, "info"],
     [500, "error"],
     [503, "error"],
-  ])("logs status %i at %s", async (status, level) => {
+  ])("logs a response with status %i at %s", async (status, level) => {
     const { sink, logging } = setup();
 
     const response = await chainOf(answering(status), logging)();
 
     expect(response.status).toBe(status);
     expect(only(sink).level).toBe(level);
-    expect(only(sink).attributes["http.response.status_code"]).toBe(status);
+    expect(only(sink).attributes["http.status"]).toBe(status);
   });
 
-  test("writes one record for a retried call, with the attempts the retry filter made", async () => {
+  test("writes a 200 that followed a 503 at info, with every send counted", async () => {
     const { sink, logging } = setup();
-    const retryTime: ManualTime = createManualTime(START);
-    const retry = retryFilter(createRetry("http", { maxAttempts: 3, backoff: fixedBackoff(100) }, retryTime));
+    const { retry, run } = retrying(3);
 
-    const pending = chainOf(answering(503, 503, 200), logging, retry)();
-    for (let wait = 0; wait < 2; wait++) {
-      await until(() => retryTime.pendingSleeps === 1);
-      await retryTime.advance(100);
-    }
-    await pending;
+    await run(chainOf(answering(503, 200), logging, retry)(), 1);
 
     const record = only(sink);
     expect(record.level).toBe("info");
-    expect(record.attributes["http.attempts"]).toBe(3);
-    expect(record.attributes["http.circuit_state"]).toBeUndefined();
+    expect(record.message).toBe("http request");
+    expect(record.attributes["http.status"]).toBe(200);
+    expect(record.attributes["http.sends"]).toBe(2);
   });
 
-  test("records the circuit state behind a circuit breaker filter", async () => {
+  test.each([
+    ["a 503", [503], 503],
+    ["a 503 then a 429", [503, 429], 429],
+  ])("writes a circuit refusal after %s at error, keeping the last status", async (_label, statuses, status) => {
     const { sink, logging } = setup();
-    const policy = createCircuitBreaker("http", CIRCUIT_CONFIG);
+    const policy = createCircuitBreaker("http", {
+      ...CIRCUIT_CONFIG,
+      minimumCalls: statuses.length,
+      slidingWindow: { type: "count", size: statuses.length },
+    });
+    const { retry, run } = retrying(3);
 
-    await chainOf(answering(200), logging, circuitBreakerFilter(policy))();
+    const error = await run(
+      failureOf(() => chainOf(answering(...statuses), logging, retry, circuitBreakerFilter(policy))()),
+      statuses.length,
+    );
 
-    expect(only(sink).attributes["http.circuit_state"]).toBe("closed");
-    expect(only(sink).attributes["http.attempts"]).toBe(1);
+    expect(isCircuitOpenError(error)).toBe(true);
+    const record = only(sink);
+    expect(record.level).toBe("error");
+    expect(record.message).toBe("http request");
+    expect(record.attributes["http.status"]).toBe(status);
+    expect(record.attributes["http.sends"]).toBe(statuses.length);
+    expect(record.attributes["error.code"]).toBe((error as { code: string }).code);
   });
 
-  test("logs a circuit refusal at error with its code, and rethrows it", async () => {
+  test("writes a circuit refusal with no send at warn as not sent, and rethrows it", async () => {
     const { sink, logging } = setup();
     const policy = createCircuitBreaker("http", CIRCUIT_CONFIG);
     policy.forceOpen();
@@ -197,24 +277,138 @@ describe("loggingFilter", () => {
 
     expect(isCircuitOpenError(error)).toBe(true);
     const record = only(sink);
-    expect(record.level).toBe("error");
+    expect(record.level).toBe("warn");
+    expect(record.message).toBe("http request not sent");
     expect(record.error).toBeUndefined();
-    expect(record.attributes["http.circuit_state"]).toBe(policy.state);
+    expect(record.attributes["http.sends"]).toBe(0);
     expect(record.attributes["error.type"]).toBe((error as Error).name);
     expect(record.attributes["error.code"]).toBe((error as { code: string }).code);
-    expect(record.attributes["http.response.status_code"]).toBeUndefined();
+    expect(Object.keys(record.attributes)).not.toContain("http.status");
   });
 
-  test("falls back to the context's attempt without a resilience filter", async () => {
+  test("writes a rate limiter refusal with no 5xx at warn", async () => {
     const { sink, logging } = setup();
+    const time = createManualTime(START);
+    const limiter = rateLimiterFilter(createRateLimiter("http", { limitForPeriod: 1, refreshPeriodMs: 1000, maxWaitMs: 0 }, time));
+    const send = chainOf(answering(200, 200), logging, limiter);
+    await send();
 
-    await chainOf(answering(200), logging)();
+    const error = await failureOf(() => send());
 
-    expect(only(sink).attributes["http.attempts"]).toBe(1);
-    expect(Object.keys(only(sink).attributes)).not.toContain("http.circuit_state");
+    expect(isRateLimitExceededError(error)).toBe(true);
+    expect(sink.records[1]?.level).toBe("warn");
+    expect(sink.records[1]?.message).toBe("http request not sent");
   });
 
-  test("logs a throw at error, scrubs the URL from its message and rethrows the original", async () => {
+  test("writes a bulkhead refusal with no 5xx at warn", async () => {
+    const { sink, logging } = setup();
+    const releases: (() => void)[] = [];
+    const fetch: HttpFetch = async () => {
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return new Response("ok");
+    };
+    const send = chainOf(fetch, logging, bulkheadFilter(createBulkhead("http", { maxConcurrent: 1 })));
+    const held = send();
+    await until(() => releases.length === 1);
+
+    const error = await failureOf(() => send());
+    releases[0]?.();
+    await held;
+
+    expect(isBulkheadFullError(error)).toBe(true);
+    expect(sink.records[0]?.level).toBe("warn");
+    expect(sink.records[0]?.message).toBe("http request not sent");
+  });
+
+  test("writes a response served without a send as not sent, with no status", async () => {
+    const { sink, logging } = setup();
+    const cache = filter({ name: "cache", order: Order.RESPONSE_CACHE, handle: async () => new Response("cached") });
+
+    await chainOf(answering(200), logging, cache)();
+
+    const record = only(sink);
+    expect(record.level).toBe("info");
+    expect(record.message).toBe("http request not sent");
+    expect(record.attributes["http.sends"]).toBe(0);
+    expect(Object.keys(record.attributes)).not.toContain("http.status");
+  });
+
+  test("writes a deadline that ran out at warn", async () => {
+    const { sink, logging } = setup();
+    const time = createManualTime(START);
+    const timeout = timeoutFilter(createTimeout("http", { durationMs: 100 }, time));
+    let sent = false;
+    const fetch: HttpFetch = async (_input, init) => {
+      sent = true;
+      return new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason)));
+    };
+
+    const pending = failureOf(() => chainOf(fetch, logging, timeout)());
+    await until(() => sent);
+    await time.advance(100);
+
+    expect(isOperationTimeoutError(await pending)).toBe(true);
+    expect(only(sink).level).toBe("warn");
+  });
+
+  test("writes a network failure at warn", async () => {
+    const { sink, logging } = setup();
+    const thrown = new TypeError("fetch failed");
+
+    const error = await failureOf(() =>
+      chainOf(async () => {
+        throw thrown;
+      }, logging)(),
+    );
+
+    expect(error).toBe(thrown);
+    expect(only(sink).level).toBe("warn");
+    expect(only(sink).message).toBe("http request");
+  });
+
+  test.each([
+    ["a filter's own TypeError", new TypeError("x is not a function")],
+    ["a configuration error", new HttpConfigError("bad")],
+  ])("writes %s at error", async (_label, thrown) => {
+    const { sink, logging } = setup();
+    const failing = filter({
+      name: "failing",
+      order: Order.AUTH,
+      handle: async () => {
+        throw thrown;
+      },
+    });
+
+    await failureOf(() => chainOf(answering(200), logging, failing)());
+
+    expect(only(sink).level).toBe("error");
+  });
+
+  test("writes at error a filter's error that replaces the one fetch threw", async () => {
+    const { sink, logging } = setup();
+    const wrap = filter({
+      name: "wrap",
+      order: Order.AUTH,
+      handle: (ctx, next) =>
+        next(ctx).catch((cause) => {
+          throw new TypeError("fetch failed", { cause });
+        }),
+    });
+
+    await failureOf(() =>
+      chainOf(
+        async () => {
+          throw new TypeError("fetch failed");
+        },
+        logging,
+        wrap,
+      )(),
+    );
+
+    expect(only(sink).level).toBe("error");
+  });
+
+  test("scrubs the URL from a thrown message and rethrows the original", async () => {
     const { sink, logging } = setup();
     const thrown = new TypeError(`fetch failed for ${new URL(SECRET_URL).href}`);
     const fetch: HttpFetch = async () => {
@@ -225,13 +419,14 @@ describe("loggingFilter", () => {
 
     expect(error).toBe(thrown);
     const record = only(sink);
-    expect(record.level).toBe("error");
+    expect(record.level).toBe("warn");
     expect(record.error).toBeUndefined();
     expect(record.attributes).toEqual({
-      "http.request.method": "GET",
-      "url.full": REDACTED_SECRET_URL,
-      "http.duration_ms": 0,
-      "http.attempts": 1,
+      "http.method": "GET",
+      "http.host": "api.test",
+      "http.path": "/things",
+      "http.elapsed": 0,
+      "http.sends": 1,
       "error.type": "TypeError",
       "error.message": `fetch failed for ${REDACTED_SECRET_URL}`,
     });
@@ -252,6 +447,7 @@ describe("loggingFilter", () => {
     await failureOf(() => chainOf(answering(200), logging, rewrite)());
 
     expect(only(sink).attributes["error.message"]).toBe(`cannot reach ${REDACTED_SECRET_URL}`);
+    expect(only(sink).attributes["http.path"]).toBe(new URL(API_URL).pathname);
     expectNoSecrets(sink);
   });
 
@@ -426,23 +622,25 @@ describe("loggingFilter", () => {
     expect(Object.keys(only(sink).attributes)).not.toContain("error.code");
   });
 
-  test("logs a caller abort at warn and rethrows its reason", async () => {
+  test.each([
+    ["the platform's own reason", undefined],
+    ["a custom reason", new Error("navigated away")],
+    ["a reason that reads as a deadline", new TypeError("fetch failed")],
+  ])("writes a caller cancel with %s at info and rethrows the reason", async (_label, reason) => {
     const { sink, logging } = setup();
     const controller = new AbortController();
     const fetch: HttpFetch = async (_input, init) => {
-      controller.abort();
+      controller.abort(reason);
       throw (init.signal as AbortSignal).reason;
     };
 
     const error = await failureOf(() => chainOf(fetch, logging)({ signal: controller.signal }));
 
     expect(error).toBe(controller.signal.reason);
-    const record = only(sink);
-    expect(record.level).toBe("warn");
-    expect(record.attributes["error.type"]).toBe("AbortError");
+    expect(only(sink).level).toBe("info");
   });
 
-  test("logs at error an abort of a signal a filter further in set, the caller's own still live", async () => {
+  test("writes at warn an abort of a signal a filter further in set, the caller's own still live", async () => {
     const { sink, logging } = setup();
     const caller = new AbortController();
     const inner = filter({
@@ -461,7 +659,7 @@ describe("loggingFilter", () => {
 
     await failureOf(() => chainOf(fetch, logging, inner)({ signal: caller.signal }));
 
-    expect(only(sink).level).toBe("error");
+    expect(only(sink).level).toBe("warn");
   });
 
   test("writes no URL userinfo or secret parameter on success", async () => {
@@ -469,21 +667,21 @@ describe("loggingFilter", () => {
 
     await chainOf(answering(200), logging)({ url: new URL(SECRET_URL) });
 
-    expect(only(sink).attributes["url.full"]).toBe(REDACTED_SECRET_URL);
+    expect(only(sink).attributes["http.path"]).toBe("/things");
     expectNoSecrets(sink);
   });
 
-  test("writes no nested URL userinfo in a query value under a non-secret key", async () => {
+  test("writes no nested URL userinfo from a message's query value under a non-secret key", async () => {
     const { sink, logging } = setup();
-    // biome-ignore lint/security/noSecrets: a fake credential the test asserts never reaches a record
-    const nested = "https://a.test/cb?next=https://alice:hunter2@b.test/";
+    const fetch: HttpFetch = async () => {
+      // biome-ignore lint/security/noSecrets: a fake credential the test asserts never reaches a record
+      throw new Error("at https://a.test/cb?next=https%3A%2F%2Falice%3Ahunter2%40b.test%2F");
+    };
 
-    await chainOf(answering(200), logging)({ url: new URL(nested) });
+    await failureOf(() => chainOf(fetch, logging)());
 
-    const full = String(only(sink).attributes["url.full"]);
-    expect(full).toMatch(/^https:\/\/a\.test\/cb\?next=/);
-    expect(full).not.toContain("alice");
-    expect(full).not.toContain("hunter2");
+    expect(only(sink).attributes["error.message"]).toContain("https://a.test/cb?next=");
+    expectNoSecrets(sink);
   });
 
   test("writes no body and no Response, and leaves the response unread", async () => {
@@ -497,6 +695,92 @@ describe("loggingFilter", () => {
       expect(value).not.toBeInstanceOf(Response);
     }
     expectNoSecrets(sink);
+  });
+});
+
+describe("loggingFilter OAuth2 failures", () => {
+  const TOKEN_URL = "https://auth.test/token";
+  const source = clientCredentials({ tokenUrl: TOKEN_URL, clientId: "id", clientSecret: "s3cr3t" });
+
+  /** Sends once through the logging filter and an `oauth2Filter` whose token endpoint is `token`. */
+  async function refusedBy(token: HttpFetch) {
+    const { sink, logging } = setup();
+    const fetch: HttpFetch = (input, init) => (String(input) === TOKEN_URL ? token(input, init) : answering(200)(input, init));
+    const error = await failureOf(() => chainOf(fetch, logging, oauth2Filter({ source, authorize: () => true }))());
+    return { error, record: only(sink), sink };
+  }
+
+  const json =
+    (status: number, body = "{}"): HttpFetch =>
+    async () =>
+      new Response(body, { status });
+
+  test("writes a refused token request at error", async () => {
+    const { error, record } = await refusedBy(json(401));
+
+    expect(isOAuth2TokenRefusedError(error)).toBe(true);
+    expect(record.level).toBe("error");
+    expect(record.message).toBe("http request not sent");
+  });
+
+  test.each([
+    ["a 4xx status", json(403)],
+    ["a 5xx status", json(503)],
+    ["a bad payload", json(200)],
+  ])("writes a token request failed by %s at error", async (_label, token) => {
+    const { error, record, sink } = await refusedBy(token);
+
+    expect(isOAuth2TokenError(error)).toBe(true);
+    expect(record.level).toBe("error");
+    expectNoSecrets(sink);
+  });
+
+  test("writes an unreachable token endpoint at warn", async () => {
+    const { error, record } = await refusedBy(async () => {
+      throw new TypeError("fetch failed");
+    });
+
+    expect(isOAuth2TokenError(error)).toBe(true);
+    expect(record.level).toBe("warn");
+  });
+
+  test("writes a token refresh that ran past its deadline at warn", async () => {
+    const { sink, logging } = setup();
+    const time = createManualTime(START);
+    const oauth2 = oauth2Filter({ source, scheduler: time.scheduler, refreshTimeoutMs: 100, authorize: () => true });
+    let asked = false;
+    const fetch: HttpFetch = () => {
+      asked = true;
+      return new Promise<Response>(() => {});
+    };
+
+    const pending = failureOf(() => chainOf(fetch, logging, oauth2)());
+    await until(() => asked);
+    await time.advance(100);
+
+    expect(isOAuth2TokenError(await pending)).toBe(true);
+    expect(only(sink).level).toBe("warn");
+  });
+
+  test.each([
+    ["refused", "error"],
+    ["requested", "info"],
+  ])("writes a session signed out as %s at %s", async (reason, level) => {
+    const { sink, logging } = setup();
+    const fetch: HttpFetch = async () => new Response("{}", { status: 401 });
+    const coordinator = createTokenCoordinator({ scope: `logging-${reason}`, source, fetch, locks: null, channel: null });
+    if (reason === "requested") {
+      await coordinator.signOut();
+    } else {
+      await failureOf(() => coordinator.token({ fetch }));
+    }
+
+    const error = await failureOf(() => chainOf(fetch, logging, oauth2Filter({ coordinator, authorize: () => true }))());
+    coordinator.close();
+
+    expect(isOAuth2SignedOutError(error)).toBe(true);
+    expect((error as { reason: string }).reason).toBe(reason);
+    expect(only(sink).level).toBe(level);
   });
 });
 
@@ -592,15 +876,6 @@ describe("loggingFilter redaction", () => {
   const redaction = { policy: { keys: [{ segments: "key" }, { segments: "sig" }] } };
   const KEYED_URL = "https://api.test/things?key=k-123&sig=s-456&page=2";
 
-  test("redacts url.full with the given policy", async () => {
-    const { sink, logging } = setup({ redaction });
-
-    await chainOf(answering(200), logging)({ url: new URL(KEYED_URL) });
-
-    // biome-ignore lint/security/noSecrets: the redacted form of KEYED_URL, flagged only for its shape
-    expect(only(sink).attributes["url.full"]).toBe("https://api.test/things?key=[REDACTED]&sig=[REDACTED]&page=2");
-  });
-
   test("redacts a thrown message with the given policy", async () => {
     const { sink, logging } = setup({ redaction });
     const fetch: HttpFetch = async () => {
@@ -629,17 +904,23 @@ describe("loggingFilter redaction", () => {
   test("adds the given policy to secretKeys rather than replacing it", async () => {
     const { sink, logging } = setup({ headers: true, redaction: { policy: { keys: ["sig"] } } });
 
-    await chainOf(
-      answering(200),
-      logging,
-    )({
-      url: new URL("https://api.test/things?token=s3cr3t&sig=s-456"),
-      headers: new Headers({ Authorization: "Bearer abc" }),
-    });
+    const fetch: HttpFetch = async (input) => {
+      throw new TypeError(`cannot reach ${String(input)}`);
+    };
+
+    await failureOf(() =>
+      chainOf(
+        fetch,
+        logging,
+      )({
+        url: new URL("https://api.test/things?token=s3cr3t&sig=s-456"),
+        headers: new Headers({ Authorization: "Bearer abc" }),
+      }),
+    );
 
     const { attributes } = only(sink);
     // biome-ignore lint/security/noSecrets: the redacted form of the request URL, flagged only for its shape
-    expect(attributes["url.full"]).toBe("https://api.test/things?token=[REDACTED]&sig=[REDACTED]");
+    expect(attributes["error.message"]).toBe("cannot reach https://api.test/things?token=[REDACTED]&sig=[REDACTED]");
     expect(attributes["http.request.headers"]).toEqual({ authorization: "[REDACTED]" });
     expectNoSecrets(sink);
   });
@@ -654,23 +935,27 @@ describe("loggingFilter length limits", () => {
   test("writes every parameter of a URL with more than a hundred of them", async () => {
     const { sink, logging } = setup();
     const url = `https://api.test/things?${Array.from({ length: 105 }, (_, i) => `p${i}=${i}`).join("&")}`;
+    const fetch: HttpFetch = async () => {
+      throw new TypeError(url);
+    };
 
-    await chainOf(answering(200), logging)({ url: new URL(url) });
+    await failureOf(() => chainOf(fetch, logging)({ url: new URL(url) }));
 
-    const full = String(only(sink).attributes["url.full"]);
-    expect(full).toBe(url);
-    expect(full).not.toContain("[Truncated:");
+    const message = String(only(sink).attributes["error.message"]);
+    expect(message).toBe(url);
+    expect(message).not.toContain("[Truncated:");
   });
 
-  test("writes no nested userinfo the length cut falls inside in url.full", async () => {
+  test("writes no nested userinfo the length cut falls inside in http.path", async () => {
     const { sink, logging } = setup();
 
-    await chainOf(answering(200), logging)({ url: new URL(STRADDLING) });
+    // The nested URL starts at offset 8176 of the path.
+    await chainOf(answering(200), logging)({ url: new URL(`https://a.test/p/${"x".repeat(8176 - 3)}${NESTED}`) });
 
-    const full = String(only(sink).attributes["url.full"]);
-    expect(full).toMatch(/…\[truncated\]$/);
-    expect(full).not.toContain("alice");
-    expect(full).not.toContain("hunter2");
+    const path = String(only(sink).attributes["http.path"]);
+    expect(path).toMatch(/…\[truncated\]$/);
+    expect(path).not.toContain("alice");
+    expect(path).not.toContain("hunter2");
   });
 
   test("writes no nested userinfo the length cut falls inside in error.message", async () => {
@@ -689,40 +974,55 @@ describe("loggingFilter length limits", () => {
 });
 
 describe("loggingFilter laziness", () => {
-  /** Attributes counting every read, so a run of the filter's thunk shows. */
-  class CountingAttributes extends Map<string | symbol, unknown> {
-    reads = 0;
-    override get(key: string | symbol): unknown {
-      if (key !== Symbol.for("vipengele:http:fetch-count")) {
-        this.reads++;
-      }
-      return super.get(key);
-    }
+  /** A fetch whose response counts the header reads, which only the attribute thunk makes. */
+  function counting(status: number) {
+    const reads = { count: 0 };
+    const fetch: HttpFetch = async () => {
+      const response = new Response("ok", { status });
+      const get = response.headers.get.bind(response.headers);
+      response.headers.get = (name) => {
+        reads.count++;
+        return get(name);
+      };
+      return response;
+    };
+    return { reads, fetch };
   }
+
+  test("runs the attribute thunk for a record let through", async () => {
+    const { logging } = setup();
+    const { reads, fetch } = counting(200);
+
+    await chainOf(fetch, logging)();
+
+    expect(reads.count).toBe(1);
+  });
 
   test("runs no attribute thunk when the provider has no sink", async () => {
     const time = createManualTime(START);
     const provider = Logging.createProvider((b) => b.ignoreEnvironment().addLevels({ "vipengele.http": "info" }));
     const logging = loggingFilter({ logger: provider.logger("vipengele.http"), clock: time.clock });
-    const attributes = new CountingAttributes();
+    const { reads, fetch } = counting(500);
+    let described = 0;
 
-    await chainOf(answering(500), logging)({}, attributes);
+    await chainOf(fetch, logging)();
     await failureOf(() =>
       chainOf(async () => {
-        throw new TypeError("fetch failed");
-      }, logging)({}, attributes),
+        throw Object.defineProperty(new TypeError(), "message", { get: () => String(++described) });
+      }, logging)(),
     );
 
-    expect(attributes.reads).toBe(0);
+    expect(reads.count).toBe(0);
+    expect(described).toBe(0);
   });
 
   test("runs no attribute thunk below the category's level", async () => {
     const { sink, logging } = setup({}, { "vipengele.http": "warn" });
-    const attributes = new CountingAttributes();
+    const { reads, fetch } = counting(200);
 
-    await chainOf(answering(200), logging)({}, attributes);
+    await chainOf(fetch, logging)();
 
-    expect(attributes.reads).toBe(0);
+    expect(reads.count).toBe(0);
     expect(sink.records).toEqual([]);
   });
 });
@@ -739,7 +1039,7 @@ describe("loggingFilter default logger", () => {
     await chainOf(answering(200), loggingFilter())();
 
     expect(only(sink).category).toBe("vipengele.http");
-    expect(only(sink).attributes["url.full"]).toBe(API_URL);
+    expect(only(sink).attributes["http.path"]).toBe("/things");
   });
 
   test("is a no-op on an unconfigured default provider", async () => {

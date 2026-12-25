@@ -10,15 +10,22 @@ import {
   redactUrlsInText,
   secretKeys,
 } from "@vipengele/ts-core-redaction";
+import {
+  isBulkheadFullError,
+  isCircuitOpenError,
+  isOperationTimeoutError,
+  isRateLimitExceededError,
+} from "@vipengele/ts-core-resilience/errors";
 import type { HttpContext } from "../context";
+import { type DispatchRecord, readDispatchRecord } from "../dispatch-record";
+import { isOAuth2SignedOutError, isOAuth2TokenError, isOAuth2TokenRefusedError } from "../errors/http-errors";
 import { type Filter, filter, Order } from "../filter";
-import { HttpResilienceAttributes } from "../resilience/predicates";
 
 /** Options for {@link loggingFilter}. */
 export type LoggingFilterOptions = {
   /** The Logger every record is written through. Defaults to `Logging.logger("vipengele.http")`. */
   readonly logger?: Logger;
-  /** The clock `http.duration_ms` is measured on. Defaults to `systemClock`. */
+  /** The clock `http.elapsed` is measured on. Defaults to `systemClock`. */
   readonly clock?: Clock;
   /** Whether a record carries the redacted request and response headers. Defaults to `false`. */
   readonly headers?: boolean;
@@ -33,6 +40,7 @@ export type LoggingFilterOptions = {
 };
 
 const MESSAGE = "http request";
+const NOT_SENT_MESSAGE = "http request not sent";
 
 /** The options every single URL is redacted with. */
 type UrlRedaction = RedactStringOptions & { readonly policy: RedactionPolicy };
@@ -72,18 +80,59 @@ function describeThrown(error: unknown, rawUrls: readonly string[], redaction: U
   };
 }
 
+/** The level of a call that threw `error`; the first condition that holds decides. */
+function thrownLevel(error: unknown, signal: AbortSignal | undefined, record: DispatchRecord): "info" | "warn" | "error" {
+  if (signal?.aborted === true) {
+    return "info";
+  }
+  if (isOAuth2SignedOutError(error)) {
+    return error.reason === "refused" ? "error" : "info";
+  }
+  if (isOAuth2TokenRefusedError(error)) {
+    return "error";
+  }
+  if (isOAuth2TokenError(error)) {
+    // No status and a TypeError cause is a token endpoint that `fetch` could not reach.
+    return error.timedOut || (error.status === undefined && error.cause instanceof TypeError) ? "warn" : "error";
+  }
+  if (isOperationTimeoutError(error)) {
+    return "warn";
+  }
+  if (isCircuitOpenError(error) || isRateLimitExceededError(error) || isBulkheadFullError(error)) {
+    return record.sawServerError ? "error" : "warn";
+  }
+  // Identity tells a network failure from a TypeError a filter threw.
+  return record.fetchError !== undefined && record.fetchError.thrown === error ? "warn" : "error";
+}
+
 /**
- * A filter, named `"logging"` at {@link Order.OBSERVABILITY}, that writes one record, `"http request"`,
- * per logical call through `options.logger`, under the Execution Context the send was given, once the rest of the chain has returned or thrown.
+ * A filter, named `"logging"` at {@link Order.OBSERVABILITY}, that writes one record per logical call
+ * through `options.logger`, under the Execution Context the send was given, once the rest of the chain
+ * has returned or thrown. The message is `"http request"`, or `"http request not sent"` when `fetch`
+ * was never called (a refusal, or a response served without a send).
  *
- * The record carries `http.request.method`, `url.full` (the URL redacted like a URL in a message, as a string),
- * `http.response.status_code` (absent when the call threw), `http.duration_ms` on `options.clock`,
- * `http.attempts` (the retry filter's count under `HttpResilienceAttributes.attempts`, else the
- * context's `attempt`) and `http.circuit_state` (the circuit breaker filter's state, absent without
- * one). A response with exactly one valid `X-Request-Id`, checked as a correlation ID is, gives
- * `downstream_request_id`, which the Logger writes at the top level of the record. A status below 400 logs at `info`, a 4xx at `warn`, a 5xx at `error`. A throw logs at `error`,
- * or at `warn` when the caller's own signal, as the filter received it, has aborted, and the thrown
- * value is rethrown as it is.
+ * The level follows the final outcome, whatever earlier attempts met. A resolved response logs at
+ * `info`, or at `error` from status 500. A thrown value logs at the level of the first line that holds:
+ *
+ * | thrown | level |
+ * | --- | --- |
+ * | anything, with the caller's signal (as the filter received it) aborted | `info` |
+ * | `OAuth2SignedOutError` | `error` for reason `"refused"`, else `info` |
+ * | `OAuth2TokenRefusedError` | `error` |
+ * | `OAuth2TokenError` | `warn` when timed out, or with no status and a `TypeError` cause; else `error` |
+ * | `OperationTimeoutError` | `warn` |
+ * | circuit open, rate limit exceeded, bulkhead full | `error` when a send of the call got a 5xx, else `warn` |
+ * | the value `fetch` threw | `warn` |
+ * | anything else | `error` |
+ *
+ * The thrown value is rethrown as it is.
+ *
+ * The record carries `http.method`; `http.host` (the URL's host, with a port only when the URL names
+ * one, never userinfo); `http.path` (no query or fragment, URLs inside it redacted); `http.status`,
+ * the last status `fetch` resolved with, absent when none, and kept beside a later error;
+ * `http.elapsed`, the whole call on `options.clock` in integer nanoseconds; and `http.sends`, the
+ * number of `fetch` calls. A response with exactly one valid `X-Request-Id`, checked as a correlation
+ * ID is, gives `downstream_request_id`, which the Logger writes at the top level of the record.
  *
  * A thrown value is never handed to the Logger as an error: a `fetch` failure quotes the whole URL,
  * userinfo and secret parameters included, and the Logger's redaction matches keys, not text inside
@@ -95,7 +144,7 @@ function describeThrown(error: unknown, rawUrls: readonly string[], redaction: U
  * `http.response.headers`, each through `redactHeaders`. Every URL and header is redacted with
  * `secretKeys`, composed once with `options.redaction.policy` when one is given. Every URL pass runs
  * with no length or breadth limit, so no pass cuts a secret or writes a `[Truncated: N more]` marker
- * for a later pass to read; `url.full` and `error.message` are cut to 8192 UTF-16 code units, with
+ * for a later pass to read; `http.path` and `error.message` are cut to 8192 UTF-16 code units, with
  * `"…[truncated]"` appended, once, after every pass. A body or a `Response` never reaches a record,
  * and the response body is never read or cloned.
  *
@@ -128,40 +177,30 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
         error = caught;
         throw caught;
       } finally {
-        const duration = clock() - started;
+        const elapsed = Math.round((clock() - started) * 1e6);
+        const record = readDispatchRecord(ctx.attributes);
+        const message = record.fetchCount === 0 ? NOT_SENT_MESSAGE : MESSAGE;
         const attributes = (): AttributesInput => {
-          const url = redactUrlsInText(redactUrl(href, redaction), policy);
-          const attempts = ctx.attributes.get(HttpResilienceAttributes.attempts);
+          const { host, pathname } = new URL(href);
           const requestId = response?.headers.get("x-request-id");
-          const circuitState = ctx.attributes.get(HttpResilienceAttributes.circuitState);
           return {
-            "http.request.method": request.method,
-            "url.full": url,
-            ...(response === undefined ? {} : { "http.response.status_code": response.status }),
-            "http.duration_ms": duration,
-            "http.attempts": typeof attempts === "number" ? attempts : ctx.attempt,
-            ...(circuitState === undefined ? {} : { "http.circuit_state": circuitState }),
+            "http.method": request.method,
+            "http.host": host,
+            "http.path": redactUrlsInText(pathname, policy),
+            ...(record.lastStatus === undefined ? {} : { "http.status": record.lastStatus }),
+            "http.elapsed": elapsed,
+            "http.sends": record.fetchCount,
             ...(isValidCorrelationId(requestId) ? { downstream_request_id: requestId } : {}),
             ...(withHeaders ? { "http.request.headers": headerRecord(request.headers, policy) } : {}),
             ...(withHeaders && response !== undefined ? { "http.response.headers": headerRecord(response.headers, policy) } : {}),
             ...(thrown ? describeThrown(error, [href, request.url.href], redaction) : {}),
           };
         };
-        if (thrown) {
-          if (signal?.aborted === true) {
-            logger.warn(ctx.execution, MESSAGE, undefined, attributes);
-          } else {
-            logger.error(ctx.execution, MESSAGE, undefined, attributes);
-          }
+        const level = thrown ? thrownLevel(error, signal, record) : (response as Response).status >= 500 ? "error" : "info";
+        if (level === "info") {
+          logger.info(ctx.execution, message, attributes);
         } else {
-          const status = (response as Response).status;
-          if (status >= 500) {
-            logger.error(ctx.execution, MESSAGE, undefined, attributes);
-          } else if (status >= 400) {
-            logger.warn(ctx.execution, MESSAGE, undefined, attributes);
-          } else {
-            logger.info(ctx.execution, MESSAGE, attributes);
-          }
+          logger[level](ctx.execution, message, undefined, attributes);
         }
       }
     },
