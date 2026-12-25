@@ -83,13 +83,20 @@ function parseForm(text: string, redactValue: (value: string) => string): unknow
 }
 
 /**
- * `value`, a parsed JSON number, or its digits as a string when a detector matches them, for the
- * redaction of the parsed body to replace. `source` is the number as the body writes it, where the
- * runtime tells: a parsed integer past 2^53 has lost digits.
+ * `text`, a JSON body, with every number a detector matches written as a string of its digits, for
+ * the redaction of the parsed body to replace. The digits are scanned as the body writes them: a
+ * parsed integer past 2^53 has lost digits.
  */
-function scannedNumber(value: number, source: string | undefined, policy: RedactionPolicy): number | string {
-  const digits = source !== undefined && /^-?\d+$/.test(source) ? source : String(value);
-  return CARD_LENGTH_INTEGER.test(digits) && redact(digits, policy) !== digits ? digits : value;
+function quoteCardNumbers(text: string, policy: RedactionPolicy): string {
+  // Strings are consumed whole so that their digits are left alone. The closing quote is optional:
+  // were it required, a 64 KiB body of unterminated quotes would be rescanned from each one.
+  return text.replace(/"(?:[^"\\]+|\\.)*"?|-?\d[\d.eE+-]*/gs, (token) => {
+    if (token.startsWith('"')) {
+      return token;
+    }
+    const digits = /^-?\d+$/.test(token) ? token : String(Number(token));
+    return CARD_LENGTH_INTEGER.test(digits) && redact(digits, policy) !== digits ? `"${digits}"` : token;
+  });
 }
 
 /**
@@ -148,13 +155,9 @@ export function bodyAttributes(
     try {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       const redactValue = (value: string): string => redactUrls(value, redaction.urls);
-      const revive = (_key: string, value: unknown, context?: { readonly source?: string }): unknown => {
-        if (typeof value === "string") {
-          return redactValue(value);
-        }
-        return typeof value === "number" ? scannedNumber(value, context?.source, redaction.content) : value;
-      };
-      const parsed: unknown = parser === "form" ? parseForm(text, redactValue) : JSON.parse(text, revive);
+      const revive = (_key: string, value: unknown): unknown => (typeof value === "string" ? redactValue(value) : value);
+      const parsed: unknown =
+        parser === "form" ? parseForm(text, redactValue) : JSON.parse(quoteCardNumbers(text, redaction.content), revive);
       const oauth = parsed !== null && OAUTH_REQUEST_KEYS.some((key) => Object.hasOwn(parsed as object, key));
       const policy = oauth ? redaction.oauthContent : redaction.content;
       const redacted = redact(parsed, policy, { maxBreadth: Number.POSITIVE_INFINITY });

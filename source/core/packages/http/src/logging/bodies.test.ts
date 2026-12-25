@@ -297,6 +297,42 @@ describe("body redaction", () => {
     expect(await loggedRequest(JSON.stringify(numbers), JSON_TYPE)).toEqual({ "http.request.body": numbers });
   });
 
+  test("redacts a 19-digit card number where JSON.parse gives the reviver no source text", async () => {
+    const parse = JSON.parse;
+    vi.spyOn(JSON, "parse").mockImplementation((text, reviver) =>
+      parse(text, function (this: unknown, key, value) {
+        return reviver === undefined ? value : reviver.call(this, key, value);
+      }),
+    );
+    const number = ["411111111", "1111111110"].join("");
+
+    expect(await loggedRequest(`{"card":${number}}`, JSON_TYPE)).toEqual({ "http.request.body": { card: "[REDACTED]" } });
+  });
+
+  test("keeps a 19-digit integer failing Luhn a number", async () => {
+    const number = ["411111111", "1111111111"].join("");
+
+    expect(await loggedRequest(`[${number}]`, JSON_TYPE)).toEqual({ "http.request.body": [Number(number)] });
+  });
+
+  test("parses intact a string holding escaped quotes or ending in a backslash, beside card digits", async () => {
+    const number = ["41111111", "11111111"].join("");
+    const text = JSON.stringify({ note: `say "${number}" now`, dir: "c:\\", after: "x" }).replace(/}$/, `,"n":${number}}`);
+
+    expect(await loggedRequest(text, JSON_TYPE)).toEqual({
+      "http.request.body": { note: 'say "[REDACTED]" now', dir: "c:\\", after: "x", n: "[REDACTED]" },
+    });
+  });
+
+  test.each([
+    ["quotes", '"'],
+    ["escaped quotes", '\\"'],
+  ])("gives the size of an invalid JSON body of 64 KiB of %s", async (_label, unit) => {
+    const text = unit.repeat(LIMIT / unit.length);
+
+    expect(await loggedRequest(text, JSON_TYPE)).toEqual({ "http.request.body_size": LIMIT });
+  });
+
   test("leaves breadth and depth to the Logger, whose marker counts every entry", async () => {
     const wide = (await loggedRequest(JSON.stringify(Array(150).fill(1)), JSON_TYPE))["http.request.body"] as unknown[];
     const deep = await loggedRequest('{"a":{"b":{"c":{"d":{"e":{"password":"hunter2"}}}}}}', JSON_TYPE);
