@@ -298,9 +298,14 @@ resolves, when the logger is enabled at the call's level. A stream, an async ite
 URLs and headers are redacted by `keys` and `except` alone, so list a sensitive query parameter or
 header by name in `keys`. A body is also scanned by `valueDetectors`, the policy's `detectors` and, for
 URLs, `redactUrlsInText`. String values and keys are scanned. A key is scanned after the key rules
-match the name the body holds, and takes a `#2`, `#3` suffix when its redacted name is another's. JSON
-quoted within a string is scanned as text. An `except` exempts a body key too, but the Logger's own
-redaction still applies after the filter's.
+match the name the body holds, and takes a `#2`, `#3` suffix when its redacted name is another's. An
+`except` exempts a body key too, but the Logger's own redaction still applies after the filter's.
+
+A string value or key that carries a document of its own, such as stringified JSON or a form
+(`name=value`), is replaced whole by `[REDACTED]`, because no key rule sees the keys inside it. A
+percent-encoded piece of any other string is decoded once and replaced when that shows a document or
+a secret, does not decode or leaves another escape. Any other encoding, such as base64, is read as
+text, so a secret inside it is written.
 
 A body also redacts the keys holding `code verifier`, `assertion`, `otp`, `passcode`, `passphrase`,
 `pin`, `cvv`, `cvc` or `ssn` as words. The exact key `code` is redacted only in an OAuth request, a

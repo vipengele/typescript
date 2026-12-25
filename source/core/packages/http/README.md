@@ -448,8 +448,13 @@ const client = HttpClient.builder().filter(loggingFilter({ bodies: true })).buil
 - A body is redacted with the composed policy, `valueDetectors` and the policy's own `detectors`,
   and `redactUrlsInText` over string values and keys. A key is scanned after
   the key rules match the name the body holds, and takes a `#2`, `#3` suffix when its redacted name
-  is another's. JSON quoted inside a string value is scanned as text, not redacted by its keys. A
-  secret under an unlisted key that no detector recognises is written.
+  is another's. A secret under an unlisted key that no detector recognises is written.
+- A string value or key that carries a document is replaced whole by `[REDACTED]`, since no key rule
+  sees the document's keys: one that holds a JSON key (a `"` then a `:`) or starts with
+  `name=value`. A percent-encoded piece of any other is decoded once and replaced when that shows a
+  document or a secret, does not decode or leaves another escape. A form that
+  starts amid other text, JSON written with single quotes and any other encoding, such as base64, are
+  read as text, so a secret inside one is written unless a detector knows it.
 - A body also redacts the keys holding `code verifier`, `assertion`, `otp`, `passcode`,
   `passphrase`, `pin`, `cvv`, `cvc` or `ssn` as words. The exact key `code` is redacted only in an
   OAuth request, a body whose top level has `grant_type`, `client_id` or `code_verifier`; a `code`

@@ -99,7 +99,11 @@ who never logs must not install observability or pay for it in a bundle.
    recorded as content gives `http.request.body_size` or `http.response.body_size` when its size is
    known. The content is redacted with the filter's policy, `valueDetectors` and `redactUrlsInText`
    over string values and object keys, a key after the policy's key rules have matched it, and the
-   Logger's redaction applies after. A body also redacts the keys holding `code verifier`,
+   Logger's redaction applies after. A string value or key that carries a document, one that holds a
+   JSON key (a `"` then a `:`) or starts with `name=value`, is replaced whole, since no key rule sees
+   the document's keys. A percent-encoded piece of any other is decoded once and replaced when that
+   shows a document or a secret, does not decode or leaves another escape. Any other encoding, such
+   as base64, is read as text. A body also redacts the keys holding `code verifier`,
    `assertion`, `otp`, `passcode`, `passphrase`, `pin`, `cvv`, `cvc` or `ssn` as words, which the
    shared `secretKeys` leaves out. The exact key `code` is redacted only when the body's top level
    has `grant_type`, `client_id` or `code_verifier`, since error bodies use `code`; a `code` outside
@@ -116,7 +120,9 @@ who never logs must not install observability or pay for it in a bundle.
    short-lived runtime has no place to keep that work alive. The wait is bounded and only paid by a
    caller who asks. *Rejected: never logging bodies*, which leaves a caller to write its own filter,
    with its own redaction and bounds. *Rejected: logging the raw text*, since redaction matches keys
-   and cannot find one in unparsed text.
+   and cannot find one in unparsed text. *Rejected: parsing nested documents layer by layer* to
+   redact them by key: the shapes (cut, doubly stringified, encoded, amid prose) and the cost are
+   unbounded, for a log line.
 
 ## Consequences
 

@@ -1,5 +1,5 @@
 import type { AttributesInput } from "@vipengele/ts-core-common";
-import { composePolicies, type RedactionPolicy, redact, redactUrlsInText, valueDetectors } from "@vipengele/ts-core-redaction";
+import { composePolicies, type RedactionPolicy, redact, redactUrl, redactUrlsInText, valueDetectors } from "@vipengele/ts-core-redaction";
 import type { HttpBody } from "../body";
 
 /** The most bytes of a body a record carries as content. */
@@ -10,6 +10,22 @@ const MAX_READ_MS = 1_000;
 
 /** The length `redactUrlsInText` cuts its result to; a longer result is one it cut. */
 const URL_PASS_LENGTH = 8_192;
+
+const REDACTED = "[REDACTED]";
+
+/** Leaves a text whole, for the pass that follows. */
+const UNCUT = { maxStringLength: Number.POSITIVE_INFINITY, maxBreadth: Number.POSITIVE_INFINITY };
+
+/** The end of a JSON key, its quote written plainly or as the `\u0022` some serialisers put in a stringified document. */
+const JSON_KEY = /(?:"|\\u0022)\s*:/;
+
+/**
+ * A text starting with `name=value`. A URL's own `=` comes after a `:`, `/`, `?` or `#`, which a name
+ * cannot hold, and an `=` or `==` ending the text is base64 padding.
+ */
+const FORM_START = /^\s*[^\s=:/?#]+=(?!=?\s*$)/;
+
+const PERCENT_ESCAPE = /%[0-9a-f]{2}/i;
 
 const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
 
@@ -58,17 +74,57 @@ function parserFor(contentType: string | null): "json" | "form" | undefined {
 /**
  * `text` with every URL in it redacted, at its full length. `redactUrlsInText` cuts its result, and
  * a cut here would hide a secret from the detectors that run next, so each run between the
- * characters that end a URL goes through it alone. A run it cuts even so is replaced whole. A run
- * with neither `://` nor a percent escape holds no URL it would find.
+ * characters that end a URL goes through it alone. A run it cuts even so is replaced whole. It
+ * finds a URL by its `://` or by a percent escape, so a relative URL goes through `redactUrl`.
  */
 function redactUrls(text: string, policy: RedactionPolicy): string {
-  return text.replace(/[^\s"<>]+/g, (run) => {
+  return text.replace(/[^\s"<>]+/g, (written) => {
+    const run = written.includes("://") || !/[?#]|\/\//.test(written) ? written : redactUrl(written, { policy, ...UNCUT });
     if (!run.includes("://") && !run.includes("%")) {
       return run;
     }
     const redacted = redactUrlsInText(run, policy);
-    return redacted.length > URL_PASS_LENGTH ? "[REDACTED]" : redacted;
+    return redacted.length > URL_PASS_LENGTH ? REDACTED : redacted;
   });
+}
+
+/** Whether `text` holds a JSON or form document, whose keys no key rule is matched against. */
+function carriesDocument(text: string): boolean {
+  return JSON_KEY.test(text) || FORM_START.test(text);
+}
+
+/**
+ * `piece`, or the marker when it holds a percent escape and decoding it once shows a secret or
+ * leaves it unread: it does not decode, is encoded again, carries a document, or redacts to
+ * something else. The decoded text is also read as one URL, since a decoded space would split it.
+ */
+function redactEscaped(piece: string, redaction: BodyRedaction): string {
+  if (!PERCENT_ESCAPE.test(piece)) {
+    return piece;
+  }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(piece.replaceAll("+", " "));
+  } catch {
+    return REDACTED;
+  }
+  if (PERCENT_ESCAPE.test(decoded) || carriesDocument(decoded)) {
+    return REDACTED;
+  }
+  const urlsRedacted = redactUrls(redactUrl(decoded, { policy: redaction.urls }), redaction.urls);
+  return redact(urlsRedacted, redaction.content) === decoded ? piece : REDACTED;
+}
+
+/**
+ * `text`, a string value or a key, without the secrets the detectors cannot see: replaced whole when
+ * it carries a document, or else with its URLs and then its percent-encoded pieces redacted. Nothing
+ * nested is parsed, so the cost stays linear whatever the nesting.
+ */
+function redactText(text: string, redaction: BodyRedaction): string {
+  if (carriesDocument(text)) {
+    return REDACTED;
+  }
+  return redactUrls(text, redaction.urls).replace(/[^\s"'<>&=?#]+/g, (piece) => redactEscaped(piece, redaction));
 }
 
 /** A form as an object of names to values, a repeated name holding an array. `fromEntries` keeps a `__proto__` name an own key. */
@@ -100,7 +156,7 @@ function quoteCardNumbers(text: string, policy: RedactionPolicy): string {
 }
 
 /**
- * `value`, a redacted body, with every object key redacted as text: its URLs, then the detectors.
+ * `value`, a redacted body, with every object key redacted as text: `redactText`, then the detectors.
  * It takes the redacted copy so that key rules and `except` match the names the body holds. A
  * redacted name another key holds is suffixed `#2`, `#3` and so on, so no entry is lost.
  */
@@ -117,7 +173,7 @@ function redactKeys(value: unknown, redaction: BodyRedaction): unknown {
   const suffixes = new Map<string, number>();
   return Object.fromEntries(
     entries.map(([key, entry]) => {
-      const name = redact(redactUrls(key, redaction.urls), redaction.content, {
+      const name = redact(redactText(key, redaction), redaction.content, {
         maxStringLength: Number.POSITIVE_INFINITY,
       }) as string;
       let unique = name;
@@ -154,7 +210,7 @@ export function bodyAttributes(
   if (bytes !== undefined && bytes.byteLength <= MAX_BODY_BYTES && parser !== undefined) {
     try {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      const redactValue = (value: string): string => redactUrls(value, redaction.urls);
+      const redactValue = (value: string): string => redactText(value, redaction);
       const revive = (_key: string, value: unknown): unknown => (typeof value === "string" ? redactValue(value) : value);
       const parsed: unknown =
         parser === "form" ? parseForm(text, redactValue) : JSON.parse(quoteCardNumbers(text, redaction.content), revive);

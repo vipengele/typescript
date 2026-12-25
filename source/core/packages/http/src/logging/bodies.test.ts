@@ -190,6 +190,28 @@ describe("body redaction", () => {
     }
   });
 
+  test.each([
+    ["see /cb?token=", "abc", "&page=2"],
+    ["?token=", "abc", ""],
+    ["see /cb?q=a%20b and ?token=", "abc", " now"],
+    ["//b.test/#access_token=", "abc", ""],
+  ])("redacts a parameter of a URL without a scheme: %s", async (before, secret, after) => {
+    const note = `${before}${secret}${after}`;
+
+    expect(await loggedRequest(JSON.stringify({ note }), JSON_TYPE)).toEqual({
+      "http.request.body": { note: `${before}[REDACTED]${after}` },
+    });
+  });
+
+  test("redacts the userinfo of a URL without a scheme, and keeps text that only looks like one", async () => {
+    const { note, text } = (await loggedRequest('{"note":"//alice:hunter2@b.test/x","text":"really? yes // no #1"}', JSON_TYPE))[
+      "http.request.body"
+    ] as Record<string, string>;
+
+    expect(note).not.toMatch(/alice|hunter2/);
+    expect(text).toBe("really? yes // no #1");
+  });
+
   test("replaces whole a run holding a URL too long to scan uncut, and keeps the text around it", async () => {
     const run = `https://b.test/${"y".repeat(8192 - 20)}/${JWT}`;
 
@@ -331,6 +353,100 @@ describe("body redaction", () => {
     const text = unit.repeat(LIMIT / unit.length);
 
     expect(await loggedRequest(text, JSON_TYPE)).toEqual({ "http.request.body_size": LIMIT });
+  });
+
+  const R = "[REDACTED]";
+  const SECRET_FIELD = ["password", "hunter2"].join("=");
+  const SECRET_URL = `https://${["alice", "hunter2"].join(":")}@b.test/`;
+  const NESTED_JSON = JSON.stringify({ password: "hunter2" });
+
+  /** `value` logged as a JSON value, a form value and a JSON key. */
+  async function loggedText(value: string): Promise<unknown[]> {
+    const json = await loggedRequest(JSON.stringify({ v: value }), JSON_TYPE);
+    const form = await loggedRequest(new URLSearchParams({ v: value }));
+    const key = await loggedRequest(JSON.stringify({ [value]: 1 }), JSON_TYPE);
+    return [
+      (json["http.request.body"] as { v: string }).v,
+      (form["http.request.body"] as { v: string }).v,
+      Object.keys(key["http.request.body"] as object)[0],
+    ];
+  }
+
+  test.each([
+    ["JSON", NESTED_JSON],
+    ["JSON holding an OAuth code", JSON.stringify({ grant_type: "x", code: "abc" })],
+    ["JSON stringified twice", JSON.stringify(NESTED_JSON)],
+    ["JSON stringified twice, its quotes as \\u0022", JSON.stringify(NESTED_JSON).replaceAll('\\"', "\\u0022")],
+    ["JSON cut short", NESTED_JSON.slice(0, -4)],
+    ["JSON amid prose", `sent ${NESTED_JSON} twice`],
+    ["JSON with a space before the colon", NESTED_JSON.replace(":", " : ")],
+    ["a form", ["grant_type=refresh_token", "refresh_token=abc"].join("&")],
+    ["a form whose first value is empty", `a=&${SECRET_FIELD}`],
+    ["a form whose first value is an equals sign", `a==&${SECRET_FIELD}`],
+    ["a form after whitespace", `\n ${SECRET_FIELD}`],
+  ])("replaces whole a value or key carrying %s", async (_label, text) => {
+    expect(await loggedText(text)).toEqual([R, R, R]);
+  });
+
+  test.each([
+    ["a URL with userinfo", encodeURIComponent(SECRET_URL)],
+    ["a URL with userinfo holding a plus", encodeURIComponent("https://alice:hun ter2@localhost/").replace("%20", "+")],
+    ["a URL with a secret parameter", encodeURIComponent("https://b.test/?token=s3cr3t")],
+    ["an e-mail address", encodeURIComponent("ada@example.com")],
+    ["a URL encoded twice", encodeURIComponent(encodeURIComponent(SECRET_URL))],
+    ["bytes that are not UTF-8", "a%FFb"],
+    ["a malformed escape beside a valid one", "a%20b%zz"],
+    ["JSON", encodeURIComponent(NESTED_JSON)],
+    ["a form", encodeURIComponent(SECRET_FIELD)],
+  ])("replaces a percent-encoded piece holding %s, and keeps the text around it", async (_label, piece) => {
+    expect(await loggedText(piece)).toEqual([R, R, R]);
+    expect(await loggedText(`go ${piece} now`)).toEqual([`go ${R} now`, `go ${R} now`, `go ${R} now`]);
+  });
+
+  test("replaces percent-encoded JSON in a URL parameter, and keeps the parameter after it", async () => {
+    const url = `https://b.test/?filter=${encodeURIComponent(NESTED_JSON)}&page=2`;
+    const logged = `https://b.test/?filter=${R}&page=2`;
+
+    expect(await loggedText(url)).toEqual([logged, logged, logged]);
+  });
+
+  test.each([
+    "[info] started",
+    "100%",
+    "a%20b",
+    `${encodeURIComponent("café")}+noir`,
+    btoa("four"),
+    btoa("fives"),
+    "total = 3, count = 4",
+    'the "name" field: missing',
+    "at 10:30",
+    `https://b.test/a%20b?${["page=2", "sort=name"].join("&")}#top`,
+    `https://b.test/?next=${encodeURIComponent("https://c.test/x")}`,
+  ])("keeps %j byte for byte", async (text) => {
+    expect(await loggedText(text)).toEqual([text, text, text]);
+  });
+
+  test.each([
+    "%25",
+    "%25 ",
+    "%2525 ",
+    "a%20b ",
+    "a%40",
+    '"',
+    '" ',
+    " ",
+    "a=",
+    "=",
+    "a%3D&",
+    "://a%20",
+    `${encodeURIComponent("https://a@b")} `,
+  ])("logs a 64 KiB body of %j promptly", async (unit) => {
+    const text = JSON.stringify({ v: unit.repeat(Math.floor((LIMIT - 8) / (JSON.stringify(unit).length - 2))) });
+    const start = performance.now();
+
+    expect(Object.keys(await loggedRequest(text, JSON_TYPE))).toEqual(["http.request.body"]);
+    // Far above the linear cost, far below a quadratic one.
+    expect(performance.now() - start).toBeLessThan(2_000);
   });
 
   test("leaves breadth and depth to the Logger, whose marker counts every entry", async () => {
