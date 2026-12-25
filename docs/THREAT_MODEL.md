@@ -1,0 +1,130 @@
+# Threat model
+
+Read this before writing, reviewing or triaging code that touches access, secrets, personal data,
+logging, untrusted input or network exposure. To report a vulnerability, see
+[SECURITY.md](../SECURITY.md).
+
+Package paths are under `source/core/packages/`. ADR numbers refer to [adr/](adr/).
+
+## What this is and where it runs
+
+A set of TypeScript libraries published to the public npm registry. They run inside somebody else's
+application, in a browser page or worker, in Node and in workerd, with whatever that process or page
+can already do. Nothing here is deployed and nothing listens on a network. The repository also holds the
+workflow that publishes the packages.
+
+## What we protect
+
+1. The published packages: a release runs in every application that installs it.
+2. The access decision of `@vipengele/ts-core-auth`, which can be an application's whole access control.
+3. The credentials applications hand to the HTTP client: OAuth2 client secrets, access tokens and
+   refresh cookies.
+4. Secrets and personal data in what the logger, the reporter and the tracing helpers write or send.
+5. The separation of one user's stored responses, and one request's log context, from another's.
+
+## Who is trusted
+
+- **The application that uses a package**, with everything it configures: options, policies, processors,
+  detectors, an injected `fetch`. So is every script on its page and all code in its process, which share
+  the global object, the browser storage and the channel between tabs with these packages.
+- **The application, to choose which hosts are called.** The HTTP client sends a request to the address it
+  is given. What it guarantees is that a bearer token stays on the configured origin.
+- **The repository's maintainers, and the operator** who runs and configures the application.
+- **The owner's own tools** in CI: `gt`, `toleo`, `lydite` and `agentic-toolkit`.
+
+Pull request content, forks, issue text and anything fetched from the network are not trusted. Trust in a
+party does not extend to the content of a change under review. That is untrusted whoever wrote it.
+
+## Untrusted input
+
+| Input | Enters at | Before it is used |
+|---|---|---|
+| An identity token a caller presents | `auth/src/google/id-token-verifier.ts` | accepted only when every check passes; no option skips one (ADR 0042) |
+| Correlation and upstream IDs from a caller | `common/src/execution-context/validation.ts` | a malformed value is ignored; they are labels a caller claims and never decide access (ADR 0043) |
+| Text and values an application logs, reports or redacts | `observability/src/logger/emit.ts`, `observability/src/errors/pipeline.ts`, `redaction/src/` | bounded, made JSON-safe and redacted; a string cannot make a built-in detector backtrack without limit (ADRs 0007, 0014) |
+| Log text on its way to a console | `observability/src/logger/formatters/` | never placed in the console's format string (ADR 0018) |
+| A token endpoint's answer | `http/src/auth/token-support.ts` | shape and lifetime checked, and the token checked against the bearer charset before it is stored or sent (ADR 0031) |
+| Artifacts of the release build, which runs third-party install scripts | `.github/workflows/release.yml` | only files under a package's `dist/` are taken, unpacked apart from the checkout |
+
+## Logs, errors and telemetry
+
+- Opaque internal IDs may be logged. A request or user object may be logged only when redacted.
+  Credentials, session and reset tokens, and contact details, email addresses included, never are. An IP
+  address may appear in a server log or an audit record.
+- **Every API method that takes an ID assumes it receives an opaque ID, so that ID is safe to log.**
+  Passing an email address, a name or another contact detail as an ID is the caller's error. The user ID
+  given to `userPrincipal` is one such ID: it is on every record and event of its execution, unredacted
+  (`observability/src/context-fields.ts`).
+- Attributes and an error's structured data are redacted by key with `secretKeys` before any processor,
+  sink or transport sees them, and an error event's breadcrumbs before any processor or transport does
+  (ADRs 0007, 0011, 0017, 0027). An application can replace the policy or switch it off.
+- A processor that throws, or returns something malformed, drops the log record. It never lets the
+  record through (ADR 0017).
+- No error message, `cause` or log line of the HTTP client carries a token, a client secret or a token
+  endpoint's response, and a URL in one passes through `redactUrl` (ADRs 0031, 0034).
+- A request or response body is logged only when the application asks for bodies, and is reduced to its
+  size when it cannot be parsed and redacted (ADR 0032).
+- URLs in free text are redacted before the text is truncated and before value detectors run over it. A
+  cut or a detector that comes first can hide a password from the scan.
+- A verifier's refusal reason is for the application's log, never for the caller.
+
+## Mechanisms to reuse
+
+- **Redaction**: `@vipengele/ts-core-redaction`. `redact` for structured values, `redactUrl`,
+  `redactQueryString` and `redactHeaders` for text in transit, `redactUrlsInText` for free text. The
+  observability package applies them through `observability/src/redaction.ts`.
+- **Request URLs**: `resolveUrl` (`http/src/url.ts`) refuses a URL that carries credentials.
+- **Tokens**: `http/src/auth/token-support.ts` parses a token response and checks the token. A bearer
+  token goes only to the origin of the client's `baseUrl` unless the application passes `authorize`
+  (ADR 0031).
+- **A cookie-bound endpoint** is held to the page's origin and follows no redirect
+  (`http/src/auth/same-origin-refresh-token.ts`, ADR 0034).
+- **Values copied under a key somebody else chose** are defined as own properties or kept in an object
+  without a prototype, so a key named `__proto__` stays data (`redaction/src/redact.ts`,
+  `observability/src/logger/settings.ts`).
+- **Publishing** holds no npm secret. The job that installs and builds has no publishing credential, and
+  the job that has one runs no install script (`.github/workflows/release.yml`).
+- **Dependencies** wait seven days after publication, may not lose provenance, and run an install script
+  only when it is listed (`pnpm-workspace.yaml` of each project).
+
+## Secrets and releases
+
+- **A stored secret is allowed only through a GitHub environment, and only when that environment is
+  protected to the `main` branch.** A tag is no exception. The per-job `GITHUB_TOKEN` is not a stored
+  secret.
+- **Every repository releases through toleo**: merging the release pull request on `main` is the release,
+  and no workflow releases from a pushed tag. This repository does not meet the rule yet, since
+  `.github/workflows/release.yml` starts from a tag.
+  [Issue #273](https://github.com/vipengele/typescript/issues/273) tracks it, and a
+  finding about it defers to that issue.
+
+## Accepted risks
+
+| Risk | Why it is accepted | Holds as long as |
+|---|---|---|
+| A secret written into a log message, or into the message or stack of an `Error`, reaches the sink as written | redaction works on keys and structure, and keeping secrets out of free text is the caller's (ADRs 0007, 0014) | the package README says so |
+| `secretKeys` misses plurals and run-together names such as `apikey` | whole-word matching gives the default a meaning that can be stated; an application adds its own spellings (ADR 0011) | an application can add to the policy |
+| With body logging on, a secret under an unlisted key and in no known shape is written | bodies are what a failed exchange is diagnosed from (ADR 0032) | body logging is off by default |
+| A console breadcrumb holds the logged text unredacted in memory, where a `beforeBreadcrumb` hook sees it | the text is redacted when an event attaches it (ADR 0028) | redaction runs before any transport |
+| On a server, correlation IDs and the service name go to every host the client calls, third parties included | one ID follows an operation across services (ADR 0043) | the values grant no access, and a client can switch them off |
+| `..` in a request path can climb above the path of `baseUrl` | the path comes from the caller's own code, and the client cannot tell which part of the base is a boundary (ADR 0029) | the behaviour is documented |
+| Concurrent token verifications without a usable key each fetch Google's keys, and a long outage there refuses everybody | workerd cannot share a fetch between requests, and an expired key may have been withdrawn (ADR 0042) | verification fails closed |
+| `@vipengele/*` packages skip the seven-day wait | they are published from this organisation's repositories, with provenance, by trusted publishing (`pnpm-workspace.yaml`) | they are published that way |
+| The owner's own tools, such as the `gt` workflows, run in CI at a moving version | their owner is this repository's owner | the owner is the same, and every third-party action or download is pinned |
+| Dependabot's minor and patch updates merge without a person reading them | the waiting period gives a bad release time to be found | the waiting period and passing checks stay, and a major update needs a person |
+
+## Out of scope
+
+- A hostile script on the application's own page, or other code in its process. It can read or change what
+  the packages keep in memory, in browser storage and between tabs. One user's data reaching another user
+  is still a finding.
+- Which hosts an application lets its users make it call.
+
+## Judging a finding
+
+1. Does the attacker it needs already hold a trusted position above, without going through a change
+   under review? Then it is a correctness bug at most, not a vulnerability.
+2. Does untrusted input reach something it can harm, without the handling stated above? Then it is a
+   vulnerability.
+3. Is its whole harm an accepted risk, under the stated condition? Then it is settled.
+4. Is it not covered here? Say so, and judge it on its own.
