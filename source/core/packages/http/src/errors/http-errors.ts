@@ -106,6 +106,8 @@ export type OAuth2TokenErrorDetails = {
   readonly reason: string;
   /** The status the token endpoint answered with, when it answered. */
   readonly status?: number;
+  /** Whether a deadline ran out before the token arrived; `false` when omitted. */
+  readonly timedOut?: boolean;
 };
 
 /**
@@ -123,12 +125,16 @@ export class OAuth2TokenError extends HttpError {
   /** The response status code, when the endpoint answered. */
   readonly status: number | undefined;
 
+  /** Whether a deadline ran out before the token arrived. */
+  readonly timedOut: boolean;
+
   constructor(details: OAuth2TokenErrorDetails, options?: ErrorOptions) {
     const tokenUrl = redactTokenUrl(details.tokenUrl);
     const status = details.status === undefined ? "" : ` → ${details.status}`;
     super(`OAuth2 token request to ${tokenUrl} failed: ${details.reason}${status}`, options);
     this.tokenUrl = tokenUrl;
     this.status = details.status;
+    this.timedOut = details.timedOut ?? false;
   }
 }
 

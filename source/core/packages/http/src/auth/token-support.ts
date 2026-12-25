@@ -25,6 +25,10 @@ export function noop(): void {}
 export const tokenError = (reason: string, options?: ErrorOptions): OAuth2TokenError =>
   new OAuth2TokenError({ tokenUrl: TOKEN_SOURCE_LABEL, reason }, options);
 
+/** The {@link tokenError} of a deadline that ran out: `timedOut`, and without a cause. */
+export const deadlineError = (reason: string): OAuth2TokenError =>
+  new OAuth2TokenError({ tokenUrl: TOKEN_SOURCE_LABEL, reason, timedOut: true });
+
 /** Fails, without the token's value, when `token`'s access token is not a `b64token`. */
 export function assertBearer(token: OAuth2Token): void {
   if (!B64TOKEN.test(token.accessToken)) {
@@ -82,7 +86,7 @@ export async function withDeadline<T>(
   const timer = new AbortController();
   const deadline = new Promise<never>((_resolve, reject) => {
     scheduler.sleep(timeoutMs, timer.signal).then(() => {
-      const error = tokenError(timeoutReason);
+      const error = deadlineError(timeoutReason);
       controller.abort(error);
       reject(error);
     }, noop);

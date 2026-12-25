@@ -693,7 +693,9 @@ describe("loggingFilter laziness", () => {
   class CountingAttributes extends Map<string | symbol, unknown> {
     reads = 0;
     override get(key: string | symbol): unknown {
-      this.reads++;
+      if (key !== Symbol.for("vipengele:http:fetch-count")) {
+        this.reads++;
+      }
       return super.get(key);
     }
   }

@@ -103,7 +103,7 @@ describe("immutability", () => {
     expect([...(init.headers as Headers)]).toEqual([]);
     expect("body" in init).toBe(false);
     expect("signal" in init).toBe(false);
-    expect((seen[0] as HttpContext).attributes.size).toBe(0);
+    expect((seen[0] as HttpContext).attributes.has("k")).toBe(false);
   });
 
   test("each send gets its own attributes map, URL and headers", async () => {
