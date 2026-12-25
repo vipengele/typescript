@@ -267,13 +267,16 @@ describe("body redaction", () => {
     });
   });
 
-  test.each(["grant_type", "client_id", "code_verifier"])("redacts `code` in an OAuth request marked by %s", async (marker) => {
-    const fields = { [marker]: "x", code: "abc123" };
-    const logged = { [marker]: marker === "code_verifier" ? "[REDACTED]" : "x", code: "[REDACTED]" };
+  test.each(["grant_type", "grantType", "client_id", "code_verifier", "codeVerifier", "redirect_uri", "redirectUri"])(
+    "redacts `code` in an OAuth request marked by %s",
+    async (marker) => {
+      const fields = { [marker]: "x", code: "abc123" };
+      const logged = { [marker]: /^code_?verifier$/i.test(marker) ? "[REDACTED]" : "x", code: "[REDACTED]" };
 
-    expect(await loggedRequest(new URLSearchParams(fields))).toEqual({ "http.request.body": logged });
-    expect(await loggedRequest(JSON.stringify(fields), JSON_TYPE)).toEqual({ "http.request.body": logged });
-  });
+      expect(await loggedRequest(new URLSearchParams(fields))).toEqual({ "http.request.body": logged });
+      expect(await loggedRequest(JSON.stringify(fields), JSON_TYPE)).toEqual({ "http.request.body": logged });
+    },
+  );
 
   test("keeps `code` outside an OAuth request, and `error_code` inside one", async () => {
     expect(await loggedRequest('{"code":"NOT_FOUND"}', JSON_TYPE)).toEqual({ "http.request.body": { code: "NOT_FOUND" } });
@@ -284,12 +287,89 @@ describe("body redaction", () => {
   });
 
   test("replaces the keys that hold a secret in a body, a number included", async () => {
-    const names = ["code_verifier", "client_assertion", "otp", "passcode", "passphrase", "pin", "cvv", "cvc", "ssn"];
+    const names = [
+      "code_verifier",
+      "client_assertion",
+      "otp",
+      "passcode",
+      "passphrase",
+      "pin",
+      "cvv",
+      "cvc",
+      "ssn",
+      "device_code",
+      "user_code",
+      "verification_uri_complete",
+      "auth_req_id",
+      "auth_code",
+      "saml_response",
+      "totp",
+      "mfa_code",
+      "2fa_code",
+      "two_factor_code",
+      "one_time_code",
+      "sms_code",
+      "verification_code",
+      "confirmation_code",
+      "login_code",
+      "reset_code",
+      "recovery_code",
+      "recovery_codes",
+      "backup_code",
+      "backup_codes",
+      "security_answer",
+      "security_code",
+      "card_code",
+      "card_verification",
+      "csc",
+      "deviceCode",
+      "authReqId",
+      "SAMLResponse",
+      "twoFactorCode",
+      "2faCode",
+      "mfaCode",
+      "smsCode",
+      "verificationUriComplete",
+    ];
     const text = JSON.stringify(Object.fromEntries(names.map((name) => [name, 1234])));
 
     expect(await loggedRequest(text, JSON_TYPE)).toEqual({
       "http.request.body": Object.fromEntries(names.map((name) => [name, "[REDACTED]"])),
     });
+  });
+
+  test("redacts only the device code in a device-grant token request", async () => {
+    const fields = { grant_type: "device", device_code: "abc123", client_id: "app" };
+
+    expect(await loggedRequest(new URLSearchParams(fields))).toEqual({
+      "http.request.body": { ...fields, device_code: "[REDACTED]" },
+    });
+  });
+
+  test("redacts the codes of a device-authorization response, and keeps the rest", async () => {
+    const kept = { verification_uri: "https://a.test/device", expires_in: 1800, interval: 5 };
+    const text = JSON.stringify({
+      device_code: "abc123",
+      user_code: "WDJB-MJHT",
+      verification_uri_complete: "https://a.test/device?user_code=WDJB-MJHT",
+      ...kept,
+    });
+
+    expect(await loggedResponse(new Response(text, { headers: JSON_TYPE }), text)).toEqual({
+      "http.response.body": {
+        device_code: "[REDACTED]",
+        user_code: "[REDACTED]",
+        verification_uri_complete: "[REDACTED]",
+        ...kept,
+      },
+    });
+  });
+
+  test("keeps the names that hold `code` or `state` without holding a secret", async () => {
+    const names = ["error_code", "status_code", "reason_code", "response_code", "country_code", "postal_code", "currency_code", "state"];
+    const fields = Object.fromEntries(names.map((name) => [name, "x1"]));
+
+    expect(await loggedRequest(JSON.stringify(fields), JSON_TYPE)).toEqual({ "http.request.body": fields });
   });
 
   test("lets `except` exempt a body-only key and `code`", async () => {

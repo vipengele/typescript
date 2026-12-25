@@ -173,10 +173,10 @@ function thrownLevel(error: unknown, signal: AbortSignal | undefined, record: Di
  *   percent-encoded piece of any other is decoded once and replaced when that shows a document or a
  *   secret, does not decode or leaves another escape. Any other encoding, such as base64, is read as
  *   text.
- * - A body also redacts the keys holding `code verifier`, `assertion`, `otp`, `passcode`,
- *   `passphrase`, `pin`, `cvv`, `cvc` or `ssn` as words. The exact key `code` is redacted only in an
- *   OAuth request, a body whose top level has `grant_type`, `client_id` or `code_verifier`; a `code`
- *   in any other body is written unless a detector matches it.
+ * - A body also redacts the keys that name OAuth and device-grant codes, one-time and recovery
+ *   codes, PINs, card security codes and SSNs; the package README lists them under "Bodies". The
+ *   exact key `code` is redacted only in an OAuth request, which the README's list of top-level
+ *   markers identifies; a `code` in any other body is written unless a detector matches it.
  * - A JSON integer of 14 to 19 digits that a detector matches is redacted. A 13-digit one is not
  *   scanned, so as not to redact epoch-millisecond timestamps: a 13-digit card number sent as a
  *   number is written.

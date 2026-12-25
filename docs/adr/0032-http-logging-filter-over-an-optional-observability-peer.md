@@ -103,26 +103,25 @@ who never logs must not install observability or pay for it in a bundle.
    JSON key (a `"` then a `:`) or starts with `name=value`, is replaced whole, since no key rule sees
    the document's keys. A percent-encoded piece of any other is decoded once and replaced when that
    shows a document or a secret, does not decode or leaves another escape. Any other encoding, such
-   as base64, is read as text. A body also redacts the keys holding `code verifier`,
-   `assertion`, `otp`, `passcode`, `passphrase`, `pin`, `cvv`, `cvc` or `ssn` as words, which the
-   shared `secretKeys` leaves out. The exact key `code` is redacted only when the body's top level
-   has `grant_type`, `client_id` or `code_verifier`, since error bodies use `code`; a `code` outside
-   such an OAuth request is not covered. A JSON integer of 14 to 19 digits that a detector matches is
-   redacted; a 13-digit one is not scanned, because epoch-millisecond timestamps have 13 digits and
-   about one in ten passes the Luhn check, so a 13-digit card sent as a number is written. A request body that can only be
-   consumed once, a `Blob` and `FormData` are never read. A response body is read from a clone, only
-   when the Logger is enabled at the call's level, and for at most one second; the call resolves
-   once that read ends. Bodies are what a failed exchange is diagnosed from, and they are also where
-   personal data and secrets sit, which is why they are opt-in and why anything that does not parse
-   and redact is reduced to its size.
-   *Rejected: reading after the call has returned*, so no caller waits. The record would be written
-   out of order with the caller's own records, possibly after the process or page is gone, and a
-   short-lived runtime has no place to keep that work alive. The wait is bounded and only paid by a
-   caller who asks. *Rejected: never logging bodies*, which leaves a caller to write its own filter,
-   with its own redaction and bounds. *Rejected: logging the raw text*, since redaction matches keys
-   and cannot find one in unparsed text. *Rejected: parsing nested documents layer by layer* to
-   redact them by key: the shapes (cut, doubly stringified, encoded, amid prose) and the cost are
-   unbounded, for a log line.
+   as base64, is read as text. A body also redacts the keys that name OAuth and device-grant codes,
+   one-time and recovery codes, PINs, card security codes and SSNs, which the shared `secretKeys`
+   leaves out. The exact key `code` is redacted only in an OAuth request, known by its top-level
+   names, since error bodies use `code`; a `code` outside such a request is not covered. A JSON
+   integer of 14 to 19 digits that a detector matches is redacted; a 13-digit one is not scanned,
+   because epoch-millisecond timestamps have 13 digits and about one in ten passes the Luhn check,
+   so a 13-digit card sent as a number is written. A request body that can only be consumed once, a
+   `Blob` and `FormData` are never read. A response body is read from a clone, only when the Logger
+   is enabled at the call's level, and for at most one second; the call resolves once that read
+   ends. Bodies are what a failed exchange is diagnosed from, and they are also where personal data
+   and secrets sit, which is why they are opt-in and why anything that does not parse and redact is
+   reduced to its size. *Rejected: reading after the call has returned*, so no caller waits. The
+   record would be written out of order with the caller's own records, possibly after the process or
+   page is gone, and a short-lived runtime has no place to keep that work alive. The wait is bounded
+   and only paid by a caller who asks. *Rejected: never logging bodies*, which leaves a caller to
+   write its own filter, with its own redaction and bounds. *Rejected: logging the raw text*, since
+   redaction matches keys and cannot find one in unparsed text. *Rejected: parsing nested documents
+   layer by layer* to redact them by key: the shapes (cut, doubly stringified, encoded, amid prose)
+   and the cost are unbounded, for a log line.
 
 ## Consequences
 

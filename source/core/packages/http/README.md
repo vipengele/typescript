@@ -456,9 +456,15 @@ const client = HttpClient.builder().filter(loggingFilter({ bodies: true })).buil
   starts amid other text, JSON written with single quotes and any other encoding, such as base64, are
   read as text, so a secret inside one is written unless a detector knows it.
 - A body also redacts the keys holding `code verifier`, `assertion`, `otp`, `passcode`,
-  `passphrase`, `pin`, `cvv`, `cvc` or `ssn` as words. The exact key `code` is redacted only in an
-  OAuth request, a body whose top level has `grant_type`, `client_id` or `code_verifier`; a `code`
-  in any other body is written unless a detector matches it.
+  `passphrase`, `pin`, `cvv`, `cvc`, `ssn`, `device code`, `user code`, `verification uri complete`,
+  `auth req id`, `auth code`, `saml response`, `totp`, `mfa code`, `2fa code`, `two factor code`,
+  `one time code`, `sms code`, `verification code`, `confirmation code`, `login code`, `reset code`,
+  `recovery code`, `recovery codes`, `backup code`, `backup codes`, `security answer`,
+  `security code`, `card code`, `card verification` or `csc` as words: `deviceCode` and
+  `device_code` both hold `device code`, and `devicecode` does not.
+- The exact key `code` is redacted only in an OAuth request, a body whose top level has
+  `grant_type`, `grantType`, `client_id`, `code_verifier`, `codeVerifier`, `redirect_uri` or
+  `redirectUri`; a `code` in any other body is written unless a detector matches it.
 - A JSON integer of 14 to 19 digits that a detector matches is redacted. A 13-digit one is not
   scanned, so as not to redact epoch-millisecond timestamps: a 13-digit card number sent as a number
   is written. About one in ten long numeric IDs passes the card check and is redacted too.

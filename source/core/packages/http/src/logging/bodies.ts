@@ -30,12 +30,45 @@ const PERCENT_ESCAPE = /%[0-9a-f]{2}/i;
 const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
 
 /** Keys that hold a secret in a body, beyond `secretKeys`, which also matches headers and query parameters. */
-const BODY_SECRET_KEYS = ["code verifier", "assertion", "otp", "passcode", "passphrase", "pin", "cvv", "cvc", "ssn"].map((segments) => ({
-  segments,
-}));
+const BODY_SECRET_KEYS = [
+  "code verifier",
+  "assertion",
+  "otp",
+  "passcode",
+  "passphrase",
+  "pin",
+  "cvv",
+  "cvc",
+  "ssn",
+  "device code",
+  "user code",
+  "verification uri complete",
+  "auth req id",
+  "auth code",
+  "saml response",
+  "totp",
+  "mfa code",
+  "2fa code",
+  "two factor code",
+  "one time code",
+  "sms code",
+  "verification code",
+  "confirmation code",
+  "login code",
+  "reset code",
+  "recovery code",
+  "recovery codes",
+  "backup code",
+  "backup codes",
+  "security answer",
+  "security code",
+  "card code",
+  "card verification",
+  "csc",
+].map((segments) => ({ segments }));
 
 /** The top-level names that mark a body as an OAuth request, whose `code` is an authorization code. */
-const OAUTH_REQUEST_KEYS = ["grant_type", "client_id", "code_verifier"];
+const OAUTH_REQUEST_KEYS = ["grant_type", "grantType", "client_id", "code_verifier", "codeVerifier", "redirect_uri", "redirectUri"];
 
 /**
  * An integer long enough to be a card number. 13 digits are left out: epoch-millisecond timestamps
