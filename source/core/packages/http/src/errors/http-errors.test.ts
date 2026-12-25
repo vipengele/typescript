@@ -262,6 +262,16 @@ describe("OAuth2TokenError", () => {
     expect("cause" in makeToken()).toBe(false);
   });
 
+  test("is not timed out unless told so", () => {
+    expect(makeToken().timedOut).toBe(false);
+    expect(new OAuth2TokenError({ tokenUrl, reason: "x", timedOut: true }).timedOut).toBe(true);
+  });
+
+  test("is unreachable only when built so", () => {
+    expect(makeToken().unreachable).toBe(false);
+    expect(new OAuth2TokenError({ tokenUrl, reason: "x", unreachable: true }).unreachable).toBe(true);
+  });
+
   test("serializes without secrets", () => {
     const text = JSON.stringify(serializeError(makeToken()));
 

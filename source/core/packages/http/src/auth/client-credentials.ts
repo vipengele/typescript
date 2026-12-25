@@ -73,11 +73,12 @@ export function clientCredentials(options: ClientCredentialsOptions): OAuth2Toke
 
   return {
     async getToken(request) {
+      const init = buildInit(request);
       let response: Response;
       try {
-        response = await request.fetch(tokenUrl.href, buildInit(request));
+        response = await request.fetch(tokenUrl.href, init);
       } catch (cause) {
-        throw new OAuth2TokenError({ tokenUrl, reason: "the request failed" }, { cause });
+        throw new OAuth2TokenError({ tokenUrl, reason: "the request failed", unreachable: cause instanceof TypeError }, { cause });
       }
 
       if (REFUSAL_STATUSES.has(response.status)) {

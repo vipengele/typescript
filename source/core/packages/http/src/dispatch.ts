@@ -1,6 +1,7 @@
 import { type HttpBody, isOneShotBody, toReadableStream } from "./body";
 import type { Terminal } from "./chain";
 import { type HttpContext, type HttpFetch, type HttpRequest, markSent, wasSent } from "./context";
+import { recordFetch, recordFetchError, recordStatus } from "./dispatch-record";
 import { HttpConfigError } from "./errors/http-errors";
 
 /** `RequestInit` with the `duplex` member a streaming request body needs, absent from the DOM lib. */
@@ -50,6 +51,9 @@ export function resolveFetch(injected?: HttpFetch): HttpFetch {
  * the same builder, a derived builder or another client. A rejection from `fetch` propagates
  * unchanged; nothing throws synchronously. The response is recorded against `ctx.request`, read
  * back through {@link dispatchedRequest}.
+ *
+ * Each call of `fetch`, the status it answered with or the value it threw are written to the call's
+ * dispatch record on `ctx.attributes`.
  */
 export const dispatch: Terminal = async (ctx: HttpContext): Promise<Response> => {
   const { url, method, headers, body, signal } = ctx.request;
@@ -72,7 +76,15 @@ export const dispatch: Terminal = async (ctx: HttpContext): Promise<Response> =>
       init.body = body as Exclude<HttpBody, AsyncIterable<Uint8Array>>;
     }
   }
-  const response = await ctx.fetch(url.href, init);
+  recordFetch(ctx.attributes);
+  let response: Response;
+  try {
+    response = await ctx.fetch(url.href, init);
+  } catch (error) {
+    recordFetchError(ctx.attributes, error);
+    throw error;
+  }
+  recordStatus(ctx.attributes, response.status);
   dispatchedRequests.set(response, ctx.request);
   return response;
 };
