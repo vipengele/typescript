@@ -1,0 +1,102 @@
+# Architecture
+
+Read this before moving a module boundary, adding a dependency between packages or adding a package.
+Terms in bold are defined in [CONTEXT.md](../CONTEXT.md), and the reasons are in [adr/](adr/).
+
+## Overview
+
+A framework of small libraries that behave the same in the browser and in Node. Each **Project** is a
+pnpm workspace under `source/`, and all of them are released together at one version. `source/core`
+holds the libraries; `source/ts` holds `@vipengele/ts`, the umbrella most applications import. An
+application passes an **Execution Context** to whatever logs, reports or calls out, and that value is
+where records and requests get their identity.
+
+## Code map
+
+```mermaid
+flowchart LR
+  ts["ts (umbrella)"] --> http & resilience & redaction & common
+  http --> resilience & redaction & common
+  http -. "./logging only" .-> observability
+  observability --> resilience & redaction & common
+  resilience --> common
+  auth --> common
+```
+
+| Where | Purpose | Depends on |
+|---|---|---|
+| `source/core/packages/common` | errors, levels, clock and scheduler, runtime detection, **Execution Context**, **Resource**, serialization, dates, numbers and locales | nothing |
+| `source/core/packages/redaction` | **Redaction Policy**, **Detector**s, and helpers for URLs, headers and free text | nothing |
+| `source/core/packages/resilience` | retry, timeout, circuit breaker, rate limiter, bulkhead, and their **Resilience Registry** | `common` |
+| `source/core/packages/observability` | `./logger`, `./errors` and `./otel`; `src/delivery` and `src/otlp` are internal and shared by the first two | `common`, `redaction`, `resilience` |
+| `source/core/packages/http` | the client and its **Filter Chain**, OAuth2 in `src/auth`, `./response-cache`, `./logging` and `./otel` | `common`, `redaction`, `resilience`; `observability` as an optional peer |
+| `source/core/packages/auth` | verification of incoming identity tokens, one sub-path per provider | `common` |
+| `source/ts/packages/ts` | re-exports, and no code of its own | `common`, `redaction`, `resilience`, `http` |
+
+`@opentelemetry/api` is an optional peer of `http` and `observability`. No package has another
+third-party runtime dependency.
+
+A log call goes from `observability/src/logger/logger.ts` (level, sinks, sampling, rate limit) to
+`emit.ts`, which builds, redacts and freezes the **Log Record** and hands it to each **Sink**. A captured
+error goes through the stages of `observability/src/errors/pipeline.ts` to a **Transport**. A request
+goes from `http/src/request-builder.ts` through the sorted filters of `chain.ts` to `dispatch.ts`, the
+only place that sends it.
+
+## Invariants
+
+- **Invariant:** everything that builds, tests or ships is in a project under `source/`; the root holds
+  only what crosses projects. (`.agentic-toolkit/definitions/rules/all-code-lives-under-source.md`)
+- **Invariant:** a dependency on another project's package is an exact pin and a matching `link:`
+  override. (ADR 0009, `.github/actions/verify-cross-project-deps`)
+- **Invariant:** shipped source imports a `node:` specifier only with `import type`, and an `exports`
+  target has no `node` or `browser` condition. Runtime differences are detected when first needed.
+  (ADR 0004, `biome/no-node-imports.grit`)
+- **Invariant:** an optional peer is imported only by the entry point that exists for it, and the root
+  does not re-export that entry point.
+  (`.agentic-toolkit/definitions/rules/optional-peer-is-imported-only-by-its-own-entry-point.md`, the
+  `isolation.node.test.ts` suites)
+- **Invariant:** `redaction` has no dependency, `common` included. (ADR 0039)
+- **Invariant:** `observability` never depends on `http`. Its transports call `fetch` themselves.
+  (ADR 0032)
+- **Invariant:** `./logger` never imports from `./errors`, and `./errors` takes only types from
+  `./logger`. (`no-errors-import.node.test.ts` holds the first half)
+- **Invariant:** `auth` depends only on `common`, and the umbrella does not re-export it. (ADR 0042)
+- **Invariant:** the umbrella lists each name it re-exports, never `export *`. (ADR 0036)
+- **Invariant:** state every copy of a package must share is behind a `Symbol.for` slot on
+  `globalThis`, and an object another copy may touch keeps its state under `Symbol.for` keys.
+  (`.agentic-toolkit/definitions/rules/shared-realm-state-lives-behind-a-globalthis-symbol-slot.md`,
+  `.agentic-toolkit/definitions/rules/cross-copy-object-state-lives-under-symbol-for-keys.md`)
+- **Invariant:** there is no ambient scope. A logger call, an error capture and a request each require an
+  Execution Context argument, and trace IDs come only from the span it holds. (ADRs 0043 and 0045)
+- **Invariant:** redaction is the first stage a finished log record goes through, ahead of every
+  processor. (ADR 0017)
+- **Invariant:** a transport's `send` returns at once and never throws. The reporter decides whether an
+  event is sent, and the transport whether it can be delivered. (ADRs 0010 and 0020)
+
+## Boundaries
+
+The libraries meet the outside at `fetch` (`http/src/dispatch.ts`, the token sources in `http/src/auth`,
+the transports and `delivery` of `observability`, and Google's signing keys in `auth`), at the console,
+at IndexedDB (the **Offline Queue** and the **Response Store**), at `localStorage`, the page URL and
+`VPG_LOG` for log levels, at `BroadcastChannel` and Web Locks between tabs, and at the globals that
+automatic breadcrumbs wrap. What crosses each is in the [threat model](THREAT_MODEL.md).
+
+## Cross-cutting concerns
+
+- **Errors** extend `VipengeleError`, carry a `code` and ship with a type guard. A caller never checks
+  the class, because two copies of a package have two classes. (ADR 0002)
+- **Time** is read through an injected `Clock` and waited on through an injected `Scheduler` where code
+  is tested against time; `common`'s `./testing` has a virtual pair.
+- **Entry points** are declared twice, in `tsup.config.ts` and in `package.json`. Each package with
+  sub-paths has a `package-exports.test.ts` that fails when they differ.
+- **Tests** run in Node and in Chromium unless the file is named `*.node.test.ts` or
+  `*.browser.test.ts`. A package resolves its siblings through their built `dist/`, so they build first.
+- **Releases** publish every project at one version, dependencies first. (ADR 0001,
+  `.github/workflows/release.yml`) The rule is to release through toleo, by merging a release pull request
+  on `main`. The workflow starts from a pushed tag instead, which [issue #273](https://github.com/vipengele/typescript/issues/273) tracks.
+
+## What this is not
+
+- Not an OpenTelemetry SDK: it reads a span the application gives it and can export over OTLP.
+- Not an HTTP cache: the **Response Cache** asks the server on every normal read. (ADR 0035)
+- Not an authorisation layer: `auth` says who a caller is and grants nothing.
