@@ -190,7 +190,9 @@ const client = HttpClient.builder()
   .build();
 ```
 
-Only requests to the `baseUrl`'s origin get a token unless `authorize` says otherwise. Across tabs,
+Only requests to the `baseUrl`'s origin get a token unless `authorize` says otherwise. A refresh or a
+wait that runs out of time fails with an `OAuth2TokenError` whose `timedOut` is `true`, and a token
+request that could not reach its endpoint with one whose `unreachable` is `true`. Across tabs,
 `createTokenCoordinator({ scope, source })` shares one token over Web Locks and a `BroadcastChannel`;
 pass it as `coordinator` in place of `source`. A browser app whose refresh token is an `HttpOnly`
 cookie uses `sameOriginRefreshTokenSource({ url })` as that source:
@@ -248,7 +250,7 @@ an `Idempotency-Key` header. `Retry-After` replaces the backoff for that wait, u
 ## Logging
 
 `loggingFilter()` from `@vipengele/ts-core-http/logging` sits at `Order.OBSERVABILITY` and writes one
-`"http request"` record per call, with the URL redacted. It needs the optional peer
+record per call, `"http request"`, or `"http request not sent"` when `fetch` was never called. It needs the optional peer
 `@vipengele/ts-core-observability`.
 
 ```ts
@@ -258,10 +260,60 @@ import { loggingFilter } from "@vipengele/ts-core-http/logging";
 const client = HttpClient.builder().filter(loggingFilter()).build();
 ```
 
-The record is written at `info` for a success, so a category with nothing configured (`warn`) shows
-only failures until `vipengele.http` is raised. `loggingFilter({ redaction: { policy } })` adds
-`policy` to `secretKeys` for URLs and, with `headers: true`, for headers. Only its `keys` and `except`
-apply: `detectors` are ignored, so list a sensitive query parameter or header by name in `keys`.
+The record carries `http.method`, `http.host`, `http.path` (no query or fragment), `http.status` (the
+last status `fetch` got, so a `304` where the response cache handed the caller a `200`),
+`http.elapsed` (integer nanoseconds), `http.sends` (`fetch` calls), `downstream_request_id` and, for
+a thrown value, `error.type`, `error.code` and a redacted `error.message`. These are the names the
+platform's Go HTTP client writes.
+
+The final outcome decides the level:
+
+| Outcome | Level |
+|---------|-------|
+| any throw after the caller's signal aborted | `info` |
+| a response below 500, 4xx included | `info` |
+| a response of 500 or above | `error` |
+| signed out (`OAuth2SignedOutError`) | `error` for reason `"refused"`, else `info` |
+| `OAuth2TokenRefusedError` | `error` |
+| `OAuth2TokenError` | `warn` when `timedOut` or `unreachable`, else `error` |
+| `OperationTimeoutError`, a `fetch` failure | `warn` |
+| circuit open, rate limit exceeded, bulkhead full | `error` when a send of the call got a 5xx, else `warn` |
+| any other throw | `error` |
+
+A category with nothing configured resolves to `warn`, which writes no 4xx record and no success:
+raise `vipengele.http` to `info` to see them.
+
+`headers: true` adds the request and response headers. `bodies: true`, off by default, adds JSON and
+form bodies of at most 64 KiB, redacted, and the size in bytes of any other body whose size is known:
+
+```ts
+const client = HttpClient.builder().filter(loggingFilter({ bodies: true })).build();
+```
+
+A call whose response has a JSON or form body then waits for that body, at most one second, before it
+resolves, when the logger is enabled at the call's level. A stream, an async iterable, a `Blob` and
+`FormData` sent as a request body are never read. The package README lists every limit.
+
+`loggingFilter({ redaction: { policy } })` adds `policy` to `secretKeys` for URLs, headers and bodies.
+URLs and headers are redacted by `keys` and `except` alone, so list a sensitive query parameter or
+header by name in `keys`. A body is also scanned by `valueDetectors`, the policy's `detectors` and, for
+URLs, `redactUrlsInText`. String values and keys are scanned. A key is scanned after the key rules
+match the name the body holds, and takes a `#2`, `#3` suffix when its redacted name is another's. An
+`except` exempts a body key too, but the Logger's own redaction still applies after the filter's.
+
+A string value or key that carries a document of its own, such as stringified JSON or a form
+(`name=value`), is replaced whole by `[REDACTED]`, because no key rule sees the keys inside it. A
+percent-encoded piece of any other string is decoded once and replaced when that shows a document or
+a secret, does not decode or leaves another escape. Any other encoding, such as base64, is read as
+text, so a secret inside it is written.
+
+A body also redacts the keys that name OAuth and device-grant codes, one-time and recovery codes,
+PINs, card security codes and SSNs; the [package
+README](../../source/core/packages/http/README.md#bodies) lists them. The exact key `code` is
+redacted only in an OAuth request, which the README's list of top-level markers identifies; a `code`
+in any other body is written unless a detector matches it. A JSON integer of 14 to 19 digits that a
+detector matches is redacted. A 13-digit one is not scanned, so as not to redact epoch-millisecond
+timestamps: a 13-digit card number sent as a number is written.
 
 `logCircuitTransitions(registry.events)` writes a `warn` record for each circuit breaker state
 change.

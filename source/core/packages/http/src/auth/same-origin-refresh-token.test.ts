@@ -78,6 +78,13 @@ const redirected = (reply: () => Response) => () => {
   return response;
 };
 
+/** What a browser resolves a redirect to under `redirect: "manual"`. */
+const opaqueRedirect = () => {
+  const response = new Response(null);
+  Object.defineProperties(response, { type: { value: "opaqueredirect" }, status: { value: 0 }, ok: { value: false } });
+  return response;
+};
+
 const headersOf = (init: RequestInit): Record<string, string> => Object.fromEntries(new Headers(init.headers));
 
 function requestOf(fetch: HttpFetch, signal: AbortSignal = new AbortController().signal): OAuth2TokenRequest {
@@ -204,7 +211,7 @@ describe("sameOriginRefreshTokenSource requests", () => {
     const { init } = calls[0] as Call;
     expect(init.method).toBe("POST");
     expect(init.credentials).toBe("same-origin");
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     expect(init.signal).toBe(controller.signal);
     expect(init.body).toBeUndefined();
     expect(headersOf(init)).toEqual({ accept: "application/json", "x-csrf-token": csrf });
@@ -277,6 +284,19 @@ describe("sameOriginRefreshTokenSource failures", () => {
 
     expect(isOAuth2TokenError(error)).toBe(true);
     expect((error as OAuth2TokenError).status).toBe(302);
+    expect((error as OAuth2TokenError).unreachable).toBe(false);
+  });
+
+  test("fails on an opaque redirect as a redirect, not as a network failure", async () => {
+    const { fetch } = scriptedFetch(opaqueRedirect);
+    const error = await failureOf(() => source().getToken(requestOf(fetch)));
+
+    expect(isOAuth2TokenError(error)).toBe(true);
+    expect((error as Error).message).toContain("redirected");
+    expect((error as OAuth2TokenError).unreachable).toBe(false);
+    expect((error as OAuth2TokenError).status).toBeUndefined();
+    expect((error as Error).cause).toBeUndefined();
+    expectNoLeak(error);
   });
 
   test("fails on a redirected response, even a 200 or a 401, without reading it", async () => {
@@ -293,7 +313,7 @@ describe("sameOriginRefreshTokenSource failures", () => {
     }
   });
 
-  test("wraps a thrown fetch error, such as a refused redirect, as the cause", async () => {
+  test("marks a fetch TypeError unreachable and keeps it as the cause", async () => {
     const thrown = new TypeError("Failed to fetch");
     const fetch: HttpFetch = async () => {
       throw thrown;
@@ -302,6 +322,7 @@ describe("sameOriginRefreshTokenSource failures", () => {
 
     expect(isOAuth2TokenError(error)).toBe(true);
     expect((error as OAuth2TokenError).status).toBeUndefined();
+    expect((error as OAuth2TokenError).unreachable).toBe(true);
     expect((error as Error).cause).toBe(thrown);
     expectNoLeak(error);
   });
@@ -349,7 +370,7 @@ describe("sameOriginRefreshTokenSource signOut", () => {
     expect(input).toBe(`${ORIGIN}/auth/logout`);
     expect(init.method).toBe("POST");
     expect(init.credentials).toBe("same-origin");
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     expect(init.signal).toBe(controller.signal);
     expect(init.body).toBeUndefined();
     expect(headersOf(init)).toEqual({ accept: "application/json", "x-csrf-token": csrf });
@@ -376,6 +397,20 @@ describe("sameOriginRefreshTokenSource signOut", () => {
 
     expect(isOAuth2TokenError(error)).toBe(true);
     expect((error as OAuth2TokenError).tokenUrl).toBe(`${ORIGIN}/auth/logout`);
+  });
+
+  test.each([
+    ["an opaque redirect", opaqueRedirect, undefined],
+    ["a 302", () => new Response(null, { status: 302 }), 302],
+  ])("fails on %s without marking it unreachable", async (_name, reply, status) => {
+    const { fetch } = scriptedFetch(reply);
+    const error = await failureOf(async () => source({ logoutUrl: "/auth/logout" }).signOut?.(signOutOf(fetch)));
+
+    expect(isOAuth2TokenError(error)).toBe(true);
+    expect((error as OAuth2TokenError).tokenUrl).toBe(`${ORIGIN}/auth/logout`);
+    expect((error as OAuth2TokenError).unreachable).toBe(false);
+    expect((error as OAuth2TokenError).status).toBe(status);
+    expect((error as Error).cause).toBeUndefined();
   });
 
   test("wraps a thrown fetch error as the cause", async () => {

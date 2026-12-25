@@ -10,6 +10,7 @@ import {
   assertBearer,
   DEFAULT_REFRESH_SKEW_MS,
   DEFAULT_REFRESH_TIMEOUT_MS,
+  deadlineError,
   noop,
   obtainToken,
   raceSignal,
@@ -497,7 +498,7 @@ function createScopeCoordinator(options: TokenCoordinatorOptions): ScopeCoordina
     }
     const timer = new AbortController();
     const gaveUp = new AbortController();
-    scheduler.sleep(refreshTimeoutMs, timer.signal).then(() => gaveUp.abort(tokenError("waiting for the token lock timed out")), noop);
+    scheduler.sleep(refreshTimeoutMs, timer.signal).then(() => gaveUp.abort(deadlineError("waiting for the token lock timed out")), noop);
     try {
       return await locks.request(name, { signal: gaveUp.signal }, () => {
         timer.abort();

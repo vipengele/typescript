@@ -87,7 +87,7 @@ filter chain already has bands (`Order`) placed to nest them.
 10. **The filters record their state on the shared attributes.** `HttpResilienceAttributes.attempts`
     holds the number of attempts made and `HttpResilienceAttributes.circuitState` the circuit's state
     once the call settled or was refused. The keys are `Symbol.for` symbols, so every resolved copy
-    of the package agrees on them, and a filter further out, such as logging, reads them.
+    of the package agrees on them, and a filter further out can read them.
 
 11. **Everything is exported from the package root; there is no `./resilience` sub-path.** The
     package is `sideEffects: false`, so a consumer that imports no filter pays for none.

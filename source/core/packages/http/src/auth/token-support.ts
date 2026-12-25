@@ -22,8 +22,12 @@ const B64TOKEN = /^[A-Za-z0-9\-._~+/]+=*$/;
 export function noop(): void {}
 
 /** An {@link OAuth2TokenError} naming the token source, with a fixed `reason` that never carries a token. */
-export const tokenError = (reason: string, options?: ErrorOptions): OAuth2TokenError =>
-  new OAuth2TokenError({ tokenUrl: TOKEN_SOURCE_LABEL, reason }, options);
+export const tokenError = (reason: string, options?: ErrorOptions, unreachable = false): OAuth2TokenError =>
+  new OAuth2TokenError({ tokenUrl: TOKEN_SOURCE_LABEL, reason, unreachable }, options);
+
+/** The {@link tokenError} of a deadline that ran out: `timedOut`, and without a cause. */
+export const deadlineError = (reason: string): OAuth2TokenError =>
+  new OAuth2TokenError({ tokenUrl: TOKEN_SOURCE_LABEL, reason, timedOut: true });
 
 /** Fails, without the token's value, when `token`'s access token is not a `b64token`. */
 export function assertBearer(token: OAuth2Token): void {
@@ -50,17 +54,28 @@ export function refreshAtOf(token: OAuth2Token, now: number, skewMs: number): nu
 /**
  * Calls `source.getToken`. An error passing `isOAuth2TokenError` or `isOAuth2TokenRefusedError`
  * propagates as it is, any other rejection becomes an {@link OAuth2TokenError} with that cause, and
- * a result without a string `accessToken` fails without one.
+ * a result without a string `accessToken` fails without one. That error is `unreachable` only when
+ * the rejection is the very `TypeError` the request's `fetch` threw: one the source throws itself
+ * says nothing about the network.
  */
 export async function obtainToken(source: OAuth2TokenSource, request: OAuth2TokenRequest): Promise<OAuth2Token> {
+  const fetchThrew = new Set<unknown>();
+  const fetch: HttpFetch = async (input, init) => {
+    try {
+      return await request.fetch(input, init);
+    } catch (error) {
+      fetchThrew.add(error);
+      throw error;
+    }
+  };
   let token: OAuth2Token;
   try {
-    token = await source.getToken(request);
+    token = await source.getToken({ ...request, fetch });
   } catch (error) {
     if (isOAuth2TokenError(error) || isOAuth2TokenRefusedError(error)) {
       throw error;
     }
-    throw tokenError("the token source failed", { cause: error });
+    throw tokenError("the token source failed", { cause: error }, error instanceof TypeError && fetchThrew.has(error));
   }
   if (typeof token?.accessToken !== "string") {
     throw tokenError("the token source returned no access token");
@@ -82,7 +97,7 @@ export async function withDeadline<T>(
   const timer = new AbortController();
   const deadline = new Promise<never>((_resolve, reject) => {
     scheduler.sleep(timeoutMs, timer.signal).then(() => {
-      const error = tokenError(timeoutReason);
+      const error = deadlineError(timeoutReason);
       controller.abort(error);
       reject(error);
     }, noop);

@@ -120,7 +120,7 @@ describe("createTokenCoordinator tokens", () => {
     expect(coordinator.current()).toEqual(first);
     expect(reasons(source)).toEqual(["initial"]);
     const sent = source.requests[0] as OAuth2TokenRequest;
-    expect(sent.fetch).toBe(rawFetch);
+    expect(await (await sent.fetch(TOKEN_URL, {})).text()).toBe("unused");
     expect(sent.clock).toBe(time.clock);
     expect(sent.signal.aborted).toBe(false);
     expect(time.pendingSleeps).toBe(0);
@@ -199,6 +199,7 @@ describe("createTokenCoordinator tokens", () => {
     expect(isOAuth2TokenError(error)).toBe(true);
     expect((error as Error).cause).toBeUndefined();
     expect((source.requests[0] as OAuth2TokenRequest).signal.aborted).toBe(true);
+    expect((error as OAuth2TokenError).timedOut).toBe(true);
     expect(coordinator.current()).toBeUndefined();
     expect((await coordinator.token(request())).token.accessToken).toBe("late");
   });
@@ -1070,6 +1071,7 @@ describe("createTokenCoordinator across tabs", () => {
     expect(isOAuth2TokenError(error)).toBe(true);
     expect((error as Error).cause).toBeUndefined();
     expect(source.requests).toHaveLength(0);
+    expect((error as OAuth2TokenError).timedOut).toBe(true);
     expect((await a.coordinator.token(request())).token.accessToken).toBe("later");
   });
 

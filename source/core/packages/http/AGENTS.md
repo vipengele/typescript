@@ -71,7 +71,7 @@ ADR-0035 (`0035-response-cache-revalidates-every-read-and-never-substitutes-a-st
   `filter(oauth2Filter(options))` when `authorize` is given; without it the builder holds a `DeferredOAuth2`
   in the filter list and `build()` binds it to the `baseUrl` origin, one filter per origin, throwing
   `HttpConfigError` without a `baseUrl`). `OAuth2FilterOptions.authorize` is required on the bare filter. `OAuth2TokenRefusedError`
-  (`http.oauth2-token-refused`) and `OAuth2TokenError` (`http.oauth2-token`) live in `errors/http-errors.ts`, as does `OAuth2SignedOutError`
+  (`http.oauth2-token-refused`) and `OAuth2TokenError` (`http.oauth2-token`, with `timedOut` for a deadline that ran out and `unreachable` for a token request whose `fetch` threw a `TypeError`) live in `errors/http-errors.ts`, as does `OAuth2SignedOutError`
   (`http.oauth2-signed-out`, with a `reason` of `"refused"` or `"requested"`). `OAuth2TokenSource.signOut` is optional and takes an `OAuth2SignOutRequest` (`fetch`, `signal`).
   `coordinator.ts` holds `createTokenCoordinator` (ADR-0033, `0033-cross-tab-token-coordination-is-a-standalone-coordinator.md`),
   whose state per scope lives behind the `Symbol.for("vipengele.http.token-coordinator.v1")` slot in
@@ -110,11 +110,16 @@ ADR-0035 (`0035-response-cache-revalidates-every-read-and-never-substitutes-a-st
   baggage and records no error message. `isolation.node.test.ts` bundles the built `dist/`, so it
   needs this package built first.
 - `src/logging/` holds `./logging` (ADR-0032), never re-exported from the root: `logging-filter.ts`
-  (`loggingFilter`, `"logging"` at `Order.OBSERVABILITY`, one `"http request"` record per call under
-  `ctx.execution`; the
-  attributes are a thunk, `url.full` is redacted like a URL in a message, and a thrown value is described by
+  (`loggingFilter`, `"logging"` at `Order.OBSERVABILITY`, one `"http request"` or `"http request not sent"`
+  record per call under `ctx.execution`; the level follows the final outcome, and the fields
+  (`http.method`, `http.host`, `http.path`, `http.status`, `http.elapsed` in ns, `http.sends`) carry
+  the Go client's names; `http.status` and `http.sends` come from `src/dispatch-record.ts`, which
+  dispatch writes; the attributes are a thunk, and a thrown value is described by
   `error.type`/`error.code`/a message with every URL in it redacted by `redactUrlsInText`, never passed
-  to the Logger as an error; a valid `X-Request-Id` is logged as `downstream_request_id`) and `circuit-transitions.ts` (`logCircuitTransitions`, a `warn` under `ExecutionContext.root()`
+  to the Logger as an error; a valid `X-Request-Id` is logged as `downstream_request_id`), `bodies.ts`
+  (`bodies: true`: JSON and form bodies up to 64 KiB redacted, else the size; a response is read from a
+  clone for at most 1 s, only when the Logger is enabled at the call's level, and a one-shot body, a
+  `Blob` and `FormData` are never read) and `circuit-transitions.ts` (`logCircuitTransitions`, a `warn` under `ExecutionContext.root()`
   per `circuit-state-changed` event, subscribed only when called).
 - `src/response-cache/` holds `./response-cache` (ADR-0035), never re-exported from the root:
   `response-cache-filter.ts` (`responseCacheFilter`, `"response-cache"` at `Order.RESPONSE_CACHE`,
