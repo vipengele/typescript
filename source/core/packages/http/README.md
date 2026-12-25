@@ -82,8 +82,8 @@ from a token the server rejects. The decisions are in
   lifetime left when the filter first sees it, so a short-lived token is not refreshed on every
   request. One refresh runs at a time and every request that needs a token waits for it; a request
   whose own signal aborts stops waiting without cancelling the refresh. A refresh is aborted after
-  `refreshTimeoutMs` (30 000 by default) and fails with an `OAuth2TokenError`; the next request
-  starts a new one. The `clock` and `scheduler` options replace `systemClock` and `systemScheduler`.
+  `refreshTimeoutMs` (30 000 by default) and fails with an `OAuth2TokenError` whose `timedOut` is
+  `true`; the next request starts a new one. The `clock` and `scheduler` options replace `systemClock` and `systemScheduler`.
 - A 401 marks its token as rejected, cancels the response body, obtains a token (refreshing only
   when the store still holds the rejected one) and sends the request again, once. A 401 to that
   second request is returned as it is. A request whose body can be sent only once is not sent again:
@@ -360,25 +360,56 @@ import { loggingFilter } from "@vipengele/ts-core-http/logging";
 const client = HttpClient.builder().filter(loggingFilter()).build();
 ```
 
-- The record carries `http.request.method`, `url.full` (redacted like a URL in a message),
-  `http.response.status_code` (absent when the call threw), `http.duration_ms`, `http.attempts` and
-  `http.circuit_state` (absent without a circuit breaker). `headers: true` adds the request and
-  response headers through `redactHeaders`; a body is never logged.
+The message is `"http request"`, or `"http request not sent"` when `fetch` was never called (a
+refusal, or a response served without a send).
+
+| Field | Holds |
+|-------|-------|
+| `http.method` | the request method |
+| `http.host` | the URL's host, with a port only when the URL names one, never userinfo |
+| `http.path` | the path, without query or fragment, URLs inside it redacted |
+| `http.status` | the last status `fetch` resolved with; absent when none, kept beside a later error |
+| `http.elapsed` | the whole call, in integer nanoseconds |
+| `http.sends` | the number of `fetch` calls, retries and the replay after a 401 included |
+| `downstream_request_id` | a response's valid `X-Request-Id` |
+| `error.type`, `error.code`, `error.message` | a thrown value |
+| `http.request.headers`, `http.response.headers` | with `headers: true` |
+| `http.request.body` or `.body_size`, `http.response.body` or `.body_size` | with `bodies: true` |
+
+`http.status` is what `fetch` answered, so it can be `304` where the caller got a `200` from the
+response cache.
+
+The final outcome decides the level, whatever earlier attempts met. A response logs at `info`, or at
+`error` from status 500. A thrown value logs at the level of the first line that holds, and is
+rethrown as it is:
+
+| Thrown | Level |
+|--------|-------|
+| anything, with the caller's signal aborted | `info` |
+| `OAuth2SignedOutError` | `error` for reason `"refused"`, else `info` |
+| `OAuth2TokenRefusedError` | `error` |
+| `OAuth2TokenError` | `warn` when `timedOut`, or with no status and a `TypeError` cause; else `error` |
+| `OperationTimeoutError` | `warn` |
+| `CircuitOpenError`, `RateLimitExceededError`, `BulkheadFullError` | `error` when a send of the call got a 5xx, else `warn` |
+| the value `fetch` threw | `warn` |
+| anything else | `error` |
+
+A 4xx is an `info` record, so the default `warn` threshold writes none: set `vipengele.http` to
+`info` to see them.
+
 - A response with exactly one valid `X-Request-Id` (checked as a correlation ID is) gives
   `downstream_request_id`, the ID the called server gave the request, which the Logger writes at the
   top level of the record. A browser reads that header from a cross-origin server only when the
   server lists it in `Access-Control-Expose-Headers`.
-- A status below 400 logs at `info`, a 4xx at `warn`, a 5xx at `error`. A throw logs at `error`, or at
-  `warn` when the caller's own signal aborted, and is rethrown as it is.
 - A thrown error is never passed to the Logger as an error value: the record carries `error.type`,
   `error.code` and an `error.message` with every URL in it redacted.
-- Every URL and header is redacted with `secretKeys`. `redaction: { policy }` adds a policy to it,
-  never in place of it: `secretKeys` leaves a bare `key` or `sig` parameter alone, and
+- Every URL, header and body is redacted with `secretKeys`. `redaction: { policy }` adds a policy to
+  it, never in place of it: `secretKeys` leaves a bare `key` or `sig` parameter alone, and
   `{ policy: { keys: [{ segments: "key" }, { segments: "sig" }] } }` covers them too. An `except` in
   that policy applies to the whole composed policy, so it can exempt a `secretKeys` key on purpose.
-  Only `keys` and `except` apply: `detectors` are ignored, so list a sensitive query parameter or
-  header by name in `keys`.
-- `url.full` and `error.message` are redacted whole and cut to 8192 UTF-16 code units, with
+  URLs and headers are redacted by `keys` and `except` alone: `detectors` are ignored there, so list
+  a sensitive query parameter or header by name in `keys`.
+- `http.path` and `error.message` are redacted whole and cut to 8192 UTF-16 code units, with
   `…[truncated]` appended, only after every redaction pass, so a cut never lands inside a secret
   that a later pass would then fail to recognise.
 - The logger defaults to `Logging.logger("vipengele.http")`, and a category with nothing configured
@@ -387,6 +418,38 @@ const client = HttpClient.builder().filter(loggingFilter()).build();
   given.
 - `logCircuitTransitions(events, logger?)` writes a `warn` record under the Root Context for each
   circuit breaker state change of a registry's `events` and returns the `Unsubscribe`; nothing subscribes unless it is called.
+
+### Bodies
+
+`bodies: true` adds the request and response bodies. It is off by default, and without it no body is
+read.
+
+```ts
+const client = HttpClient.builder().filter(loggingFilter({ bodies: true })).build();
+```
+
+- Each body is described by its content (`http.request.body`, `http.response.body`) or else by its
+  size in bytes when that is known (`http.request.body_size`, `http.response.body_size`), never
+  both.
+- Content is logged for `application/json`, any `+json` type and
+  `application/x-www-form-urlencoded`, when the body is at most 64 KiB, is valid UTF-8, parses and
+  redacts. It is a structured value, a form being an object of names to values with an array for a
+  repeated name, so the Logger's depth and breadth limits apply.
+- A request body is the one the filter received. A stream, an async iterable, a `Blob` and
+  `FormData` are never read, and only a `Blob` among them has a known size.
+- A response body is read from a clone, so the caller's stays unread, and only when the Logger is
+  enabled at the call's level. A record that sampling or a rate limit then drops has still paid for
+  the read.
+- **The call waits for that read**, at most one second: it ends at the end of the body, past 64 KiB,
+  after one second, on an abort of the caller's signal or on a read error. All but the first leave
+  the size from `Content-Length`, absent under a `Content-Encoding`. The read changes neither the
+  outcome nor the level, and `http.elapsed` leaves it out.
+- A body is redacted with the composed policy, `valueDetectors` and the policy's own `detectors`,
+  and `redactUrlsInText` over string values; detectors scan strings only. Keys are written as they
+  are, and JSON quoted inside a string value is scanned as text, not redacted by its keys. A secret
+  under an unlisted key that no detector recognises is written.
+- `except` in the policy exempts a matching key in a body too. The Logger's own redaction still
+  applies after the filter's, so a key both redact needs the exemption in both.
 
 The decisions are in `docs/adr/0032-http-logging-filter-over-an-optional-observability-peer.md`.
 
@@ -487,7 +550,7 @@ try {
 | `HttpStatusError` (`method`, `url`, `status`, `response`) | `http.status` | `isHttpStatusError` |
 | `HttpConfigError` | `http.config` | `isHttpConfigError` |
 | `OAuth2TokenRefusedError` (`status`, `error`) | `http.oauth2-token-refused` | `isOAuth2TokenRefusedError` |
-| `OAuth2TokenError` | `http.oauth2-token` | `isOAuth2TokenError` |
+| `OAuth2TokenError` (`status`, `timedOut`) | `http.oauth2-token` | `isOAuth2TokenError` |
 | `OAuth2SignedOutError` (`reason`: `"refused"` or `"requested"`) | `http.oauth2-signed-out` | `isOAuth2SignedOutError` |
 | `HttpError` (the base) | any `http.*` | `isHttpError` |
 

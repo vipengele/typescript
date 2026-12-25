@@ -151,15 +151,18 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `Order.AUTH`, `HttpClient.builder().oauth2()`, which authorizes only the `baseUrl` origin unless given `authorize`) sends a bearer token from an `OAuth2TokenSource`
     (`clientCredentials` and `sameOriginRefreshTokenSource`, a cookie refresh token on the page origin, ADR-0034, are the built-in ones) kept in an `OAuth2TokenStore`, refreshes it single-flight
     with a deadline and replays a 401 once, never a one-shot body; `OAuth2TokenRefusedError` and
-    `OAuth2TokenError` come from `./errors` with guards (ADR-0031). `createTokenCoordinator({ scope, source })`
+    `OAuth2TokenError` (`timedOut` for a deadline) come from `./errors` with guards (ADR-0031). `createTokenCoordinator({ scope, source })`
     shares one token between every tab of a scope over Web Locks and a `BroadcastChannel` (falling back to
     in-realm single flight where the runtime has neither), and `oauth2Filter` and `.oauth2()` take it as
     `coordinator` in place of `source`: a 401 on a generation a sibling superseded replays with the current
     token, a second refused refresh signs every tab out, and `signOut()`/`signedOut`/`resume()` end and
     restart the session, with waiters rejecting with `OAuth2SignedOutError` (ADR-0033). `./logging` holds `loggingFilter`
-    (at `Order.OBSERVABILITY`, one `"http request"` record per call through the observability logger,
-    the URL through `redactUrl`, a thrown error described by `error.type`/`error.code`/a redacted
-    `error.message`, a response's valid `X-Request-Id` as `downstream_request_id`, headers only with `headers: true`) and `logCircuitTransitions(events, logger?)`;
+    (at `Order.OBSERVABILITY`, one `"http request"` or `"http request not sent"` record per call through the
+    observability logger, level by final outcome (a 4xx is `info`), the Go client's field names
+    (`http.method`, `http.host`, `http.path`, `http.status`, `http.elapsed`, `http.sends`), a thrown error
+    described by `error.type`/`error.code`/a redacted `error.message`, a response's valid `X-Request-Id` as
+    `downstream_request_id`, headers only with `headers: true`, redacted JSON and form bodies up to 64 KiB or
+    their sizes only with `bodies: true`) and `logCircuitTransitions(events, logger?)`;
     `@vipengele/ts-core-observability` is an optional peer needed only for `./logging` (ADR-0032).
     `responseCacheFilter` (`./response-cache`, at `Order.RESPONSE_CACHE`, 150, outside `Order.AUTH`) keeps a GET or
     HEAD `200` in a `ResponseStore` (`memoryResponseStore`, `indexedDbResponseStore`, composed with

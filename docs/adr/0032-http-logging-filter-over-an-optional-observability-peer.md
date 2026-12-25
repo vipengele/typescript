@@ -8,8 +8,9 @@ observability a dependency of every consumer, what the filter logs and what it r
 ## Context
 
 The filter chain places a logging filter outside every resilience filter, so it sees the logical
-call once and can read the attributes the resilience filters record
-(`0030-http-resilience-filters.md`). The framework already has a `Logger`, a level table, sinks,
+call once, its final outcome included, whatever the resilience filters did
+(`0030-http-resilience-filters.md`). What `fetch` was asked to do is in the record dispatch keeps in
+`HttpContext.attributes`. The framework already has a `Logger`, a level table, sinks,
 redaction and sampling; a second logger type in the HTTP package would duplicate them. A consumer
 who never logs must not install observability or pay for it in a bundle.
 
@@ -56,6 +57,59 @@ who never logs must not install observability or pay for it in a bundle.
    breaker state changes through the same logger and is not part of `loggingFilter`'s output, so a
    caller who wants call records alone gets only those.
 
+7. **The level follows the final outcome of the call.** A resolved response logs at `info`, or at
+   `error` from status 500; a 4xx is an `info` record, so at the default `warn` threshold it is not
+   written. A thrown value logs at the level of the first that holds:
+
+   | thrown | level |
+   | --- | --- |
+   | anything, with the caller's signal aborted | `info` |
+   | `OAuth2SignedOutError` | `error` for reason `"refused"`, else `info` |
+   | `OAuth2TokenRefusedError` | `error` |
+   | `OAuth2TokenError` | `warn` when `timedOut`, or with no status and a `TypeError` cause; else `error` |
+   | `OperationTimeoutError` | `warn` |
+   | circuit open, rate limit exceeded, bulkhead full | `error` when a send of the call got a 5xx, else `warn` |
+   | the value `fetch` threw | `warn` |
+   | anything else | `error` |
+
+   `error` is left for what points at a fault to act on: a server failure, refused credentials, or a
+   throw that is not an expected condition of the network or of a resilience policy. An
+   `OAuth2TokenError` carries `timedOut` so a deadline is told apart from a bad answer without
+   reading its message. The message is `"http request"`, or `"http request not sent"` when `fetch`
+   was never called.
+   *Rejected: `warn` for a 4xx.* A 4xx is an answer the caller asked for and handles, and a warning
+   for each one is noise at the default threshold. *Rejected: a level taken from any attempt's
+   outcome*, which reports a call that a retry recovered as a failure.
+
+8. **The record's fields carry the names the Go HTTP client of the platform writes, not the
+   OpenTelemetry semantic convention ones.** `http.method`, `http.host`, `http.path`, `http.status`,
+   `http.elapsed` (integer nanoseconds) and `http.sends` (`fetch` calls), beside
+   `downstream_request_id`, `error.*` and the optional headers and bodies. One set of names lets a
+   query or an alert span the services of both languages. The path has no query or fragment.
+   `http.status` is the last status `fetch` resolved with, so it can be a `304` where the caller got
+   a cached `200`, and it stays beside a later error.
+   *Rejected: the OpenTelemetry names (`http.request.method`, `url.full`,
+   `http.response.status_code`).* They describe spans, and `./otel`'s client span uses them; a log
+   record under them does not match the Go client's.
+
+9. **Bodies are logged only on request, redacted, within bounds.** `bodies: true` (off by default)
+   records `http.request.body` and `http.response.body` for `application/json`, any `+json` type and
+   `application/x-www-form-urlencoded`, up to 64 KiB, as a structured value; a body that is not
+   recorded as content gives `http.request.body_size` or `http.response.body_size` when its size is
+   known. The content is redacted with the filter's policy, `valueDetectors` and `redactUrlsInText`
+   over string values, and the Logger's redaction applies after. A request body that can only be
+   consumed once, a `Blob` and `FormData` are never read. A response body is read from a clone, only
+   when the Logger is enabled at the call's level, and for at most one second; the call resolves
+   once that read ends. Bodies are what a failed exchange is diagnosed from, and they are also where
+   personal data and secrets sit, which is why they are opt-in and why anything that does not parse
+   and redact is reduced to its size.
+   *Rejected: reading after the call has returned*, so no caller waits. The record would be written
+   out of order with the caller's own records, possibly after the process or page is gone, and a
+   short-lived runtime has no place to keep that work alive. The wait is bounded and only paid by a
+   caller who asks. *Rejected: never logging bodies*, which leaves a caller to write its own filter,
+   with its own redaction and bounds. *Rejected: logging the raw text*, since redaction matches keys
+   and cannot find one in unparsed text.
+
 ## Consequences
 
 - `import { loggingFilter } from "@vipengele/ts-core-http/logging"` needs
@@ -65,5 +119,9 @@ who never logs must not install observability or pay for it in a bundle.
 - A change to what the filter logs is a change to the record's attributes, which a sink or a
   reporter reads; the redacted `error.message` is the only text the filter derives from a thrown
   error.
+- A query or an alert names the fields of decision 8.
+- With `bodies: true`, a call with a JSON or form response body takes up to a second longer, and a
+  record that sampling or a rate limit drops has still paid for the read. Redaction of a body matches
+  keys and known value shapes, so a secret under an unlisted key in no known shape is written.
 - The reporter's HTTP transport and this client do not share a code path, so a fix to one is made
   in both when it applies to both.
