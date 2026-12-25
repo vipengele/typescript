@@ -20,6 +20,7 @@ import type { HttpContext } from "../context";
 import { type DispatchRecord, readDispatchRecord } from "../dispatch-record";
 import { isOAuth2SignedOutError, isOAuth2TokenError, isOAuth2TokenRefusedError } from "../errors/http-errors";
 import { type Filter, filter, Order } from "../filter";
+import { bodyAttributes, bodyRedaction, type CapturedBody, captureResponseBody, requestBodyAttributes } from "./bodies";
 
 /** Options for {@link loggingFilter}. */
 export type LoggingFilterOptions = {
@@ -30,11 +31,21 @@ export type LoggingFilterOptions = {
   /** Whether a record carries the redacted request and response headers. Defaults to `false`. */
   readonly headers?: boolean;
   /**
-   * How every URL and header is redacted. `policy` is added to `secretKeys`, never in place of it, so
+   * Whether a record carries the redacted request and response bodies, or their sizes. Defaults to
+   * `false`, when no body is read. With `true`, a call whose response has a JSON or form body waits
+   * for that body, at most one second, before it resolves. See {@link loggingFilter}.
+   */
+  readonly bodies?: boolean;
+  /**
+   * How every URL, header and body is redacted. `policy` is added to `secretKeys`, never in place of it, so
    * a key it lists is redacted alongside the defaults. `except` is policy-wide once composed, so an
    * `except` in `policy` also exempts a `secretKeys` key it matches: a deliberate opt-out.
-   * Only `keys` and `except` apply: `detectors` are ignored, so a sensitive query parameter or header
-   * has to be matched by name in `keys`.
+   * The same `except` exempts a matching key in a body. The Logger's own redaction still applies
+   * after the filter's, so a key both redact needs the exemption in both.
+   *
+   * URLs and headers are redacted by `keys` and `except` alone: `detectors` are ignored there, so a
+   * sensitive query parameter or header has to be matched by name in `keys`. Bodies are also scanned
+   * by `detectors`, added to `valueDetectors`.
    */
   readonly redaction?: { readonly policy?: RedactionPolicy };
 };
@@ -145,8 +156,26 @@ function thrownLevel(error: unknown, signal: AbortSignal | undefined, record: Di
  * `secretKeys`, composed once with `options.redaction.policy` when one is given. Every URL pass runs
  * with no length or breadth limit, so no pass cuts a secret or writes a `[Truncated: N more]` marker
  * for a later pass to read; `http.path` and `error.message` are cut to 8192 UTF-16 code units, with
- * `"…[truncated]"` appended, once, after every pass. A body or a `Response` never reaches a record,
- * and the response body is never read or cloned.
+ * `"…[truncated]"` appended, once, after every pass. A `Response` never reaches a record.
+ *
+ * With `bodies: true` the record also describes each body there is, by its content
+ * (`http.request.body`, `http.response.body`) or else by its size in bytes when that is known
+ * (`http.request.body_size`, `http.response.body_size`), never both. Without it, no body is read.
+ *
+ * - Content is logged for `application/json`, any `+json` type and
+ *   `application/x-www-form-urlencoded`, when the body is at most 64 KiB, is valid UTF-8, parses and
+ *   redacts. It is a structured value, a form being an object of names to values with an array for a
+ *   repeated name, so the Logger's depth and breadth limits apply. It is redacted with the policy
+ *   above, `valueDetectors` and, in string values, `redactUrlsInText`. Keys are written as they are,
+ *   and JSON quoted inside a string value is redacted as text, not by its keys.
+ * - A request body is the one the filter received. A stream, an async iterable, a `Blob` and
+ *   `FormData` are never read, and only a `Blob` among them has a known size.
+ * - A response body is read from a clone, so the caller's stays unread, and only when the Logger is
+ *   enabled at the call's level; a record that sampling or a rate limit then drops has still paid for
+ *   the read. The call resolves once the read ends: at the end of the body, past 64 KiB, after one
+ *   second, on an abort of the caller's signal or on a read error. All but the first leave the size
+ *   from `Content-Length`, absent under a `Content-Encoding`. The read changes neither the outcome
+ *   nor the level, and `http.elapsed` leaves it out.
  *
  * The attributes are a thunk, so redaction and message scrubbing run only for a call the Logger's
  * level, sinks, sampling and rate limit let through.
@@ -155,8 +184,10 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
   const logger = options.logger ?? Logging.logger("vipengele.http");
   const clock = options.clock ?? systemClock;
   const withHeaders = options.headers === true;
+  const withBodies = options.bodies === true;
   const policy = options.redaction?.policy === undefined ? secretKeys : composePolicies(secretKeys, options.redaction.policy);
   const redaction: UrlRedaction = { policy, maxStringLength: Number.POSITIVE_INFINITY, maxBreadth: Number.POSITIVE_INFINITY };
+  const forBodies = bodyRedaction(policy);
 
   return filter({
     name: "logging",
@@ -165,6 +196,8 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
       const { request } = ctx;
       const href = request.url.href;
       const signal = request.signal;
+      const requestBody = request.body;
+      const requestType = request.headers.get("content-type");
       const started = clock();
       let response: Response | undefined;
       let thrown = false;
@@ -180,6 +213,11 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
         const elapsed = Math.round((clock() - started) * 1e6);
         const record = readDispatchRecord(ctx.attributes);
         const message = record.fetchCount === 0 ? NOT_SENT_MESSAGE : MESSAGE;
+        const level = thrown ? thrownLevel(error, signal, record) : (response as Response).status >= 500 ? "error" : "info";
+        let responseBody: CapturedBody = {};
+        if (withBodies && response !== undefined && logger.enabled(level)) {
+          responseBody = await captureResponseBody(response, signal);
+        }
         const attributes = (): AttributesInput => {
           const { host, pathname } = new URL(href);
           const requestId = response?.headers.get("x-request-id");
@@ -193,10 +231,13 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
             ...(isValidCorrelationId(requestId) ? { downstream_request_id: requestId } : {}),
             ...(withHeaders ? { "http.request.headers": headerRecord(request.headers, policy) } : {}),
             ...(withHeaders && response !== undefined ? { "http.response.headers": headerRecord(response.headers, policy) } : {}),
+            ...(withBodies ? requestBodyAttributes(requestBody, requestType, forBodies) : {}),
+            ...(withBodies && response !== undefined
+              ? bodyAttributes("http.response.body", responseBody, response.headers.get("content-type"), forBodies)
+              : {}),
             ...(thrown ? describeThrown(error, [href, request.url.href], redaction) : {}),
           };
         };
-        const level = thrown ? thrownLevel(error, signal, record) : (response as Response).status >= 500 ? "error" : "info";
         if (level === "info") {
           logger.info(ctx.execution, message, attributes);
         } else {

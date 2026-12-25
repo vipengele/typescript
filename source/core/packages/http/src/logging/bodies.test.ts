@@ -1,0 +1,535 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { createManualTime } from "@vipengele/ts-core-common/testing";
+import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { HttpBody } from "../body";
+import { compose } from "../chain";
+import { createRootContext, type HttpFetch, type HttpRequest } from "../context";
+import { dispatch } from "../dispatch";
+import { type LoggingFilterOptions, loggingFilter } from "./logging-filter";
+
+const LIMIT = 65_536;
+const JSON_TYPE = { "content-type": "application/json" };
+const FORM_TYPE = { "content-type": "application/x-www-form-urlencoded" };
+// biome-ignore lint/security/noSecrets: a fake token the tests assert never reaches a record
+const JWT = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJl";
+const NO_RESPONSE_BODY: HttpFetch = async () => new Response(null, { status: 204 });
+
+const encode = (text: string) => new TextEncoder().encode(text);
+
+/** The provider redacts nothing itself, so a record shows the filter's own redaction. */
+function setup(options: Partial<LoggingFilterOptions> = {}, level: "info" | "warn" = "info") {
+  const sink = createTestSink();
+  const time = createManualTime(0);
+  const provider = Logging.createProvider((b) =>
+    b.ignoreEnvironment().addLevels({ "vipengele.http": level }).addSink(sink).redaction(null),
+  );
+  const logging = loggingFilter({ logger: provider.logger("vipengele.http"), clock: time.clock, bodies: true, ...options });
+  const send = (fetch: HttpFetch, init: Partial<HttpRequest> = {}): Promise<Response> =>
+    compose(
+      [logging],
+      dispatch,
+    )(
+      createRootContext(
+        { url: new URL("https://api.test/things"), method: "POST", headers: new Headers(), ...init },
+        fetch,
+        ExecutionContext.root(),
+      ),
+    );
+  /** The body fields of the one record written. */
+  const logged = (): Record<string, unknown> => {
+    expect(sink.records).toHaveLength(1);
+    const attributes = sink.records[0]?.attributes ?? {};
+    expect(attributes["http.method"]).toBe("POST");
+    return Object.fromEntries(Object.entries(attributes).filter(([key]) => /\.body(_size)?$/.test(key)));
+  };
+  return { sink, time, send, logged };
+}
+
+/** The body fields logged for a request body. */
+async function loggedRequest(body: HttpBody | null | undefined, headers = {}, options: Partial<LoggingFilterOptions> = {}) {
+  const { send, logged } = setup(options);
+  await send(NO_RESPONSE_BODY, { body, headers: new Headers(headers) });
+  return logged();
+}
+
+/** The body fields logged for `response`, once the caller has read `expected` from it. */
+async function loggedResponse(response: Response, expected: string, options: Partial<LoggingFilterOptions> = {}) {
+  const { send, logged } = setup(options);
+  const received = await send(async () => response);
+  expect(received).toBe(response);
+  expect(await received.text()).toBe(expected);
+  return logged();
+}
+
+/** A stream whose chunks the test hands over, counting the pulls made of it. */
+function controlled() {
+  const state = { pulls: 0 };
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      start(c) {
+        controller = c;
+      },
+      pull() {
+        state.pulls++;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return {
+    state,
+    stream,
+    push: (text: string) => controller.enqueue(encode(text)),
+    close: () => controller.close(),
+    fail: (error: unknown) => controller.error(error),
+  };
+}
+
+/** Hops real macrotasks until `condition` holds. */
+async function until(condition: () => boolean): Promise<void> {
+  for (let hops = 0; !condition(); hops++) {
+    if (hops > 100) {
+      throw new Error("the condition never held");
+    }
+    await new Promise((resolve) => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        port1.close();
+        resolve(undefined);
+      };
+      port2.postMessage(undefined);
+    });
+  }
+}
+
+/** A JSON string literal of exactly `bytes` bytes. */
+const jsonOf = (bytes: number) => `"${"a".repeat(bytes - 2)}"`;
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("body redaction", () => {
+  const NESTED = '{"user":{"name":"ada","password":"hunter2"},"items":[{"access_token":"s3cr3t","n":1}],"none":null}';
+  const NESTED_LOGGED = {
+    user: { name: "ada", password: "[REDACTED]" },
+    items: [{ access_token: "[REDACTED]", n: 1 }],
+    none: null,
+  };
+
+  test.each(["application/json", "Application/JSON; charset=utf-8", "application/problem+json", "application/vnd.api+JSON ; v=1"])(
+    "replaces secret keys at any level of a %s body, both ways",
+    async (type) => {
+      const headers = { "content-type": type };
+
+      expect(await loggedRequest(NESTED, headers)).toEqual({ "http.request.body": NESTED_LOGGED });
+      expect(await loggedResponse(new Response(NESTED, { headers }), NESTED)).toEqual({ "http.response.body": NESTED_LOGGED });
+    },
+  );
+
+  test("logs a form as names to values, a repeated name as an array, secrets replaced", async () => {
+    // biome-ignore lint/security/noSecrets: fake credentials the test asserts never reach a record
+    const form = "a=1&a=2&b=x+y&password=hunter2&access_token=s1&access_token=s2";
+    const body = { a: ["1", "2"], b: "x y", password: "[REDACTED]", access_token: "[REDACTED]" };
+
+    expect(await loggedRequest(form, FORM_TYPE)).toEqual({ "http.request.body": body });
+    expect(await loggedResponse(new Response(form, { headers: FORM_TYPE }), form)).toEqual({ "http.response.body": body });
+  });
+
+  test.each([
+    ["JSON", '{"__proto__":{"password":"hunter2"},"a":"1"}', JSON_TYPE, { password: "[REDACTED]" }],
+    ["form", "__proto__=x&a=1", FORM_TYPE, "x"],
+  ])("keeps a __proto__ name of a %s body an own key", async (_label, text, headers, value) => {
+    const body = (await loggedRequest(text, headers))["http.request.body"] as Record<string, unknown>;
+
+    expect(Object.getPrototypeOf(body)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(body, "__proto__")?.value).toEqual(value);
+    expect(body.a).toBe("1");
+  });
+
+  test("replaces a token under a key that is not secret", async () => {
+    expect(await loggedRequest(JSON.stringify({ note: `see ${JWT} ok` }), JSON_TYPE)).toEqual({
+      "http.request.body": { note: "see [REDACTED] ok" },
+    });
+    expect(await loggedRequest(new URLSearchParams({ note: JWT }))).toEqual({ "http.request.body": { note: "[REDACTED]" } });
+  });
+
+  test.each([
+    // biome-ignore lint/security/noSecrets: a fake credential the test asserts never reaches a record
+    ["userinfo and a secret parameter", "https://alice:hunter2@b.test/?token=s3cr3t&page=2"],
+    // biome-ignore lint/security/noSecrets: a fake credential the test asserts never reaches a record
+    ["a password the e-mail detector matches in part", "https://alice:hun!ter$2@b.test/?page=2"],
+    // biome-ignore lint/security/noSecrets: a fake credential the test asserts never reaches a record
+    ["percent-encoded userinfo", "https://a.test/?next=https%3A%2F%2Falice%3Ahunter2%40b.test%2F&page=2"],
+  ])("redacts a URL with %s inside a value", async (_label, url) => {
+    for (const logged of [
+      await loggedRequest(JSON.stringify({ link: `go "${url}" now` }), JSON_TYPE),
+      await loggedRequest(new URLSearchParams({ link: `go ${url} now` })),
+    ]) {
+      const { link } = logged["http.request.body"] as { link: string };
+      expect(link).toContain("page=2");
+      expect(link).toContain("REDACTED");
+      expect(link).not.toMatch(/alice|hun|ter|s3cr3t/);
+    }
+  });
+
+  test.each([
+    ["a token", JWT],
+    // biome-ignore lint/security/noSecrets: a fake credential the test asserts never reaches a record
+    ["a URL", "https://alice:hunter2@b.test/x"],
+    ["a token inside a URL", `https://b.test/${JWT}`],
+  ])("leaves no part of %s that straddles the string cut", async (_label, secret) => {
+    for (let kept = 1; kept < secret.length; kept += 3) {
+      const text = `${"x".repeat(8192 - kept - 1)} ${secret} ${"z".repeat(200)}`;
+
+      const { note } = (await loggedRequest(JSON.stringify({ note: text }), JSON_TYPE))["http.request.body"] as { note: string };
+
+      expect(note).toMatch(/\[truncated\]$/);
+      expect(note).not.toMatch(/alice|hunter2|eyJ/);
+    }
+  });
+
+  test("replaces whole a run holding a URL too long to scan uncut, and keeps the text around it", async () => {
+    const run = `https://b.test/${"y".repeat(8192 - 20)}/${JWT}`;
+
+    expect(await loggedRequest(JSON.stringify({ note: `a ${run} z` }), JSON_TYPE)).toEqual({
+      "http.request.body": { note: "a [REDACTED] z" },
+    });
+  });
+
+  test("applies the given policy's keys, except and detectors", async () => {
+    const redaction = { policy: { keys: ["ssn"], except: ["session_count"], detectors: [{ pattern: /acct-\d+/ }] } };
+    const body = '{"ssn":"1","session_count":3,"note":"acct-42 paid","password":"p"}';
+
+    expect(await loggedRequest(body, JSON_TYPE, { redaction })).toEqual({
+      "http.request.body": { ssn: "[REDACTED]", session_count: 3, note: "[REDACTED] paid", password: "[REDACTED]" },
+    });
+  });
+
+  test("leaves breadth and depth to the Logger, whose marker counts every entry", async () => {
+    const wide = (await loggedRequest(JSON.stringify(Array(150).fill(1)), JSON_TYPE))["http.request.body"] as unknown[];
+    const deep = await loggedRequest('{"a":{"b":{"c":{"d":{"e":{"password":"hunter2"}}}}}}', JSON_TYPE);
+
+    expect(wide.at(-1)).toBe("[Truncated: 50 more]");
+    expect(JSON.stringify(deep)).toContain("[Truncated]");
+    expect(JSON.stringify(deep)).not.toContain("hunter2");
+  });
+});
+
+describe("request bodies", () => {
+  const JSON_BYTES = encode('{"a":1}');
+  const padded = new Uint8Array([120, 120, ...JSON_BYTES, 120]);
+
+  test.each<[string, HttpBody]>([
+    ["an ArrayBuffer", JSON_BYTES.buffer],
+    ["a typed array over part of its buffer", padded.subarray(2, 2 + JSON_BYTES.length)],
+    ["a DataView over part of its buffer", new DataView(padded.buffer, 2, JSON_BYTES.length)],
+  ])("reads %s", async (_label, body) => {
+    expect(await loggedRequest(body, JSON_TYPE)).toEqual({ "http.request.body": { a: 1 } });
+    expect(await loggedRequest(body)).toEqual({ "http.request.body_size": 7 });
+  });
+
+  test.each<[string, HttpBody, Record<string, string>, number]>([
+    ["a string with no content type, in UTF-8 bytes", "héé", {}, 5],
+    ["another content type", "a,b", { "content-type": "text/csv" }, 3],
+    ["JSON that does not parse", '{"a":', JSON_TYPE, 5],
+    ["bytes that are not UTF-8", new Uint8Array([34, 255, 34]), JSON_TYPE, 3],
+    ["an empty string", "", JSON_TYPE, 0],
+    ["a URLSearchParams sent as text", new URLSearchParams("a=1"), { "content-type": "text/plain" }, 3],
+    ["a Blob", new Blob(['{"a":1}'], { type: "application/json" }), JSON_TYPE, 7],
+    ["one byte over the limit", jsonOf(LIMIT + 1), JSON_TYPE, LIMIT + 1],
+  ])("logs only the size of %s", async (_label, body, headers, size) => {
+    expect(await loggedRequest(body, headers)).toEqual({ "http.request.body_size": size });
+  });
+
+  test("logs the content of a body of exactly the limit", async () => {
+    expect(Object.keys(await loggedRequest(jsonOf(LIMIT), JSON_TYPE))).toEqual(["http.request.body"]);
+  });
+
+  test("logs nothing for no body or FormData", async () => {
+    expect(await loggedRequest(undefined, JSON_TYPE)).toEqual({});
+    expect(await loggedRequest(null, JSON_TYPE)).toEqual({});
+    expect(await loggedRequest(new FormData(), JSON_TYPE)).toEqual({});
+  });
+
+  test("never reads a stream or an async iterable", async () => {
+    const { state, stream } = controlled();
+    let iterated = 0;
+    const iterable: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator]: () => {
+        iterated++;
+        return { next: async () => ({ done: true, value: undefined }) };
+      },
+    };
+
+    expect(await loggedRequest(stream, JSON_TYPE)).toEqual({});
+    expect(stream.locked).toBe(false);
+    expect(state.pulls).toBe(0);
+    expect(await loggedRequest(iterable, JSON_TYPE)).toEqual({});
+    // Dispatch opens the iterator to send it; the filter does not open it again.
+    expect(iterated).toBe(1);
+  });
+
+  test("logs the size alone when the policy throws", async () => {
+    const validate = () => {
+      throw new Error("detector");
+    };
+    const redaction = { policy: { keys: [], detectors: [{ pattern: /a/, validate }] } };
+
+    expect(await loggedRequest('{"k":"a"}', JSON_TYPE, { redaction })).toEqual({ "http.request.body_size": 9 });
+    expect(await loggedResponse(new Response('{"k":"a"}', { headers: JSON_TYPE }), '{"k":"a"}', { redaction })).toEqual({
+      "http.response.body_size": 9,
+    });
+  });
+
+  test("logs the body and content type the filter received when the call throws", async () => {
+    const { send, logged } = setup();
+    const failure = new TypeError("down");
+    const headers = new Headers(JSON_TYPE);
+    const fetch: HttpFetch = async () => {
+      headers.set("content-type", "text/plain");
+      throw failure;
+    };
+
+    await expect(send(fetch, { body: '{"a":1}', headers })).rejects.toBe(failure);
+
+    expect(logged()).toEqual({ "http.request.body": { a: 1 } });
+  });
+});
+
+describe("response bodies", () => {
+  test.each([
+    [400, "info"],
+    [500, "error"],
+  ])("logs the body of a %i at %s and hands the caller the same response unread", async (status, level) => {
+    const { sink, send, logged } = setup();
+    const response = new Response('{"a":1}', { status, headers: JSON_TYPE });
+
+    const received = await send(async () => response);
+
+    expect(received).toBe(response);
+    expect(received.bodyUsed).toBe(false);
+    expect(await received.json()).toEqual({ a: 1 });
+    expect(logged()).toEqual({ "http.response.body": { a: 1 } });
+    expect(sink.records[0]?.level).toBe(level);
+  });
+
+  test("lets the caller cancel the body it did not read", async () => {
+    const { send } = setup();
+    const received = await send(async () => new Response('{"a":1}', { headers: JSON_TYPE }));
+
+    await expect(received.body?.cancel()).resolves.toBeUndefined();
+  });
+
+  test("logs nothing for a null body, whatever its Content-Length", async () => {
+    const headers = { ...JSON_TYPE, "content-length": "12" };
+
+    expect(await loggedResponse(new Response(null, { headers }), "")).toEqual({});
+    expect(await loggedResponse(new Response(null, { status: 204 }), "")).toEqual({});
+  });
+
+  test.each([
+    ["a declared length", { "content-length": "3" }, { "http.response.body_size": 3 }],
+    ["no declared length", {}, {}],
+    ["a malformed length", { "content-length": "3, 3" }, {}],
+    ["a length past the safe integers", { "content-length": "9".repeat(400) }, {}],
+    ["an encoded length", { "content-length": "3", "content-encoding": "gzip" }, {}],
+  ])("does not clone another content type with %s", async (_label, headers, expected) => {
+    const response = new Response("a,b", { headers: { "content-type": "text/csv", ...headers } });
+    const clone = vi.spyOn(response, "clone");
+
+    expect(await loggedResponse(response, "a,b")).toEqual(expected);
+    expect(clone).not.toHaveBeenCalled();
+  });
+
+  test("never reads an event stream", async () => {
+    const { send, logged } = setup();
+    const { state, stream, push, close } = controlled();
+
+    const received = await send(async () => new Response(stream, { headers: { "content-type": "text/event-stream" } }));
+
+    expect(state.pulls).toBe(0);
+    expect(logged()).toEqual({});
+    push("data: 1\n\n");
+    close();
+    expect(await received.text()).toBe("data: 1\n\n");
+  });
+
+  test("does not clone a body declared over the limit", async () => {
+    const text = jsonOf(LIMIT + 1);
+    const response = new Response(text, { headers: { ...JSON_TYPE, "content-length": String(LIMIT + 1) } });
+    const clone = vi.spyOn(response, "clone");
+
+    expect(await loggedResponse(response, text)).toEqual({ "http.response.body_size": LIMIT + 1 });
+    expect(clone).not.toHaveBeenCalled();
+  });
+
+  test("logs the content of a streamed body of exactly the limit", async () => {
+    const text = jsonOf(LIMIT);
+    const { stream, push, close } = controlled();
+    push(text.slice(0, 100));
+    push(text.slice(100));
+    close();
+
+    const logged = await loggedResponse(new Response(stream, { headers: JSON_TYPE }), text);
+
+    expect(Object.keys(logged)).toEqual(["http.response.body"]);
+  });
+
+  test("stops reading one byte past the limit, before the body ends", async () => {
+    const text = jsonOf(LIMIT + 1);
+    const { send, logged } = setup();
+    const { stream, push, close } = controlled();
+    push(text);
+
+    const received = await send(async () => new Response(stream, { headers: JSON_TYPE }));
+
+    expect(logged()).toEqual({});
+    push("tail");
+    close();
+    expect(await received.text()).toBe(`${text}tail`);
+  });
+
+  test("logs the bytes read of a body that does not parse, over a wrong declared length", async () => {
+    const response = new Response("<html>", { headers: { ...JSON_TYPE, "content-length": "99" } });
+
+    expect(await loggedResponse(response, "<html>")).toEqual({ "http.response.body_size": 6 });
+  });
+
+  test("gives up on a slow body after one second and leaves the rest to the caller", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { send, logged } = setup();
+    const { state, stream, push, close } = controlled();
+    const settled = vi.fn();
+    const pending = send(async () => new Response(stream, { headers: { ...JSON_TYPE, "content-length": "7" } }));
+    void pending.then(settled);
+    push('{"a"');
+    await until(() => state.pulls > 0 && vi.getTimerCount() === 1);
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    const received = await pending;
+
+    expect(logged()).toEqual({ "http.response.body_size": 7 });
+    push(":1}");
+    close();
+    expect(await received.text()).toBe('{"a":1}');
+  });
+
+  test("leaves the body read out of http.elapsed, and no timer or listener behind", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { signal } = new AbortController();
+    const added = vi.spyOn(signal, "addEventListener");
+    const removed = vi.spyOn(signal, "removeEventListener");
+    let now = 0;
+    const { sink, send, logged } = setup({ clock: () => now });
+    const { stream, push, close } = controlled();
+    const pending = send(async () => new Response(stream, { headers: JSON_TYPE }), { signal });
+    await until(() => vi.getTimerCount() === 1);
+    now = 500;
+    push("1");
+    close();
+    await pending;
+
+    expect(logged()).toEqual({ "http.response.body": 1 });
+    expect(sink.records[0]?.attributes["http.elapsed"]).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(removed.mock.calls.map(([type, listener]) => [type, listener])).toEqual(
+      added.mock.calls.map(([type, listener]) => [type, listener]),
+    );
+  });
+
+  test("stops at an abort mid-read, at the level of the response", async () => {
+    const { sink, send, logged } = setup();
+    const { state, stream, push, close } = controlled();
+    const caller = new AbortController();
+    const pending = send(async () => new Response(stream, { status: 500, headers: JSON_TYPE }), { signal: caller.signal });
+    push('{"a"');
+    await until(() => state.pulls > 0);
+
+    caller.abort();
+    const received = await pending;
+
+    expect(logged()).toEqual({});
+    expect(sink.records[0]?.level).toBe("error");
+    push(":1}");
+    close();
+    expect(await received.text()).toBe('{"a":1}');
+  });
+
+  test("does not clone once the caller has aborted", async () => {
+    const { send, logged } = setup();
+    const response = new Response('{"a":1}', { headers: { ...JSON_TYPE, "content-length": "7" } });
+    const clone = vi.spyOn(response, "clone");
+
+    const received = await send(async () => response, { signal: AbortSignal.abort() });
+
+    expect(clone).not.toHaveBeenCalled();
+    expect(logged()).toEqual({ "http.response.body_size": 7 });
+    expect(await received.text()).toBe('{"a":1}');
+  });
+
+  test("resolves with the response when its body errors, the error left to the caller", async () => {
+    const { send, logged } = setup();
+    const { state, stream, push, fail } = controlled();
+    const pending = send(async () => new Response(stream, { headers: JSON_TYPE }));
+    push('{"a"');
+    await until(() => state.pulls > 0);
+    fail(new Error("reset"));
+
+    const received = await pending;
+
+    expect(logged()).toEqual({});
+    await expect(received.text()).rejects.toThrow();
+  });
+
+  test("logs the size alone of a body already used, and of a stream of something other than bytes", async () => {
+    const used = setup();
+    const response = new Response("1", { headers: { ...JSON_TYPE, "content-length": "1" } });
+    await response.text();
+    expect(await used.send(async () => response)).toBe(response);
+    expect(used.logged()).toEqual({ "http.response.body_size": 1 });
+
+    const odd = setup();
+    const strings = new ReadableStream({
+      start: (controller) => controller.enqueue("text"),
+    });
+    await odd.send(async () => new Response(strings, { headers: JSON_TYPE }));
+    expect(odd.logged()).toEqual({});
+  });
+});
+
+describe("no body is read", () => {
+  const body = () => new Response('{"a":1}', { headers: { ...JSON_TYPE, "content-length": "7" } });
+
+  test.each([
+    ["by default", { bodies: undefined }, "info", 1],
+    ["below the category's level", { bodies: true }, "warn", 0],
+  ] as const)("%s", async (_label, options, level, records) => {
+    const { sink, send } = setup(options as Partial<LoggingFilterOptions>, level);
+    const response = body();
+    const clone = vi.spyOn(response, "clone");
+    const encoded = vi.spyOn(TextEncoder.prototype, "encode");
+    const { state, stream } = controlled();
+
+    await send(async () => response, { body: '{"a":1}', headers: new Headers(JSON_TYPE) });
+    await send(async () => new Response(stream, { headers: JSON_TYPE }));
+
+    expect(clone).not.toHaveBeenCalled();
+    expect(encoded).not.toHaveBeenCalled();
+    expect(state.pulls).toBe(0);
+    expect(sink.records).toHaveLength(records * 2);
+    expect(JSON.stringify(sink.records)).not.toContain(".body");
+  });
+
+  test("but a failing status is read when only its level is enabled", async () => {
+    const { send, logged } = setup({}, "warn");
+
+    await send(async () => new Response('{"a":1}', { status: 503, headers: JSON_TYPE }));
+
+    expect(logged()).toEqual({ "http.response.body": { a: 1 } });
+  });
+});

@@ -1,0 +1,198 @@
+import type { AttributesInput } from "@vipengele/ts-core-common";
+import { composePolicies, type RedactionPolicy, redact, redactUrlsInText, valueDetectors } from "@vipengele/ts-core-redaction";
+import type { HttpBody } from "../body";
+
+/** The most bytes of a body a record carries as content. */
+const MAX_BODY_BYTES = 65_536;
+
+/** How long a response body is read for, in milliseconds. */
+const MAX_READ_MS = 1_000;
+
+/** The length `redactUrlsInText` cuts its result to; a longer result is one it cut. */
+const URL_PASS_LENGTH = 8_192;
+
+const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
+
+/** What is known of a body: its bytes when they were read whole, its size in bytes when that is known. */
+export type CapturedBody = { readonly bytes?: Uint8Array; readonly size?: number };
+
+/** The policies a body is redacted with. */
+export type BodyRedaction = {
+  /** Applied to every URL quoted in a string value. */
+  readonly urls: RedactionPolicy;
+  /** Applied to the parsed body: `urls` with `valueDetectors` added. */
+  readonly content: RedactionPolicy;
+};
+
+/** The {@link BodyRedaction} for a filter's `policy`. Compose once per filter: a policy is normalized once per object. */
+export function bodyRedaction(policy: RedactionPolicy): BodyRedaction {
+  return { urls: policy, content: composePolicies(policy, { keys: [], detectors: valueDetectors }) };
+}
+
+/** How a body of the given `Content-Type` is parsed, or `undefined` when its content is never logged. */
+function parserFor(contentType: string | null): "json" | "form" | undefined {
+  const mediaType = (contentType ?? "").replace(/;.*/s, "").trim().toLowerCase();
+  if (mediaType === FORM_MEDIA_TYPE) {
+    return "form";
+  }
+  return mediaType === "application/json" || mediaType.endsWith("+json") ? "json" : undefined;
+}
+
+/**
+ * `text` with every URL in it redacted, at its full length. `redactUrlsInText` cuts its result, and
+ * a cut here would hide a secret from the detectors that run next, so each run between the
+ * characters that end a URL goes through it alone. A run it cuts even so is replaced whole. A run
+ * with neither `://` nor a percent escape holds no URL it would find.
+ */
+function redactUrls(text: string, policy: RedactionPolicy): string {
+  return text.replace(/[^\s"<>]+/g, (run) => {
+    if (!run.includes("://") && !run.includes("%")) {
+      return run;
+    }
+    const redacted = redactUrlsInText(run, policy);
+    return redacted.length > URL_PASS_LENGTH ? "[REDACTED]" : redacted;
+  });
+}
+
+/** A form as an object of names to values, a repeated name holding an array. `fromEntries` keeps a `__proto__` name an own key. */
+function parseForm(text: string, redactValue: (value: string) => string): unknown {
+  const fields = new Map<string, string[]>();
+  for (const [name, value] of new URLSearchParams(text)) {
+    const values = fields.get(name) ?? [];
+    values.push(redactValue(value));
+    fields.set(name, values);
+  }
+  return Object.fromEntries([...fields].map(([name, values]) => [name, values.length === 1 ? values[0] : values]));
+}
+
+/**
+ * The attributes describing `body` under `name`: its parsed and redacted content, or its size alone
+ * under `<name>_size`, or nothing when neither is known. Never throws: a body that does not decode,
+ * parse or redact is described by its size.
+ *
+ * URLs are redacted before the detectors run: the e-mail detector matches a URL's `password@host`,
+ * and with the `@` gone the rest of the userinfo reads as plain text. Strings are cut once, by
+ * `redact`, after both passes. Breadth is left to the Logger, whose marker then counts every entry.
+ */
+export function bodyAttributes(
+  name: "http.request.body" | "http.response.body",
+  body: CapturedBody,
+  contentType: string | null,
+  redaction: BodyRedaction,
+): AttributesInput {
+  const { bytes, size } = body;
+  const parser = parserFor(contentType);
+  if (bytes !== undefined && bytes.byteLength <= MAX_BODY_BYTES && parser !== undefined) {
+    try {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      const redactValue = (value: string): string => redactUrls(value, redaction.urls);
+      const parsed: unknown =
+        parser === "form"
+          ? parseForm(text, redactValue)
+          : JSON.parse(text, (_key, value: unknown) => (typeof value === "string" ? redactValue(value) : value));
+      return { [name]: redact(parsed, redaction.content, { maxBreadth: Number.POSITIVE_INFINITY }) };
+    } catch {
+      // Described by its size.
+    }
+  }
+  return size === undefined ? {} : { [`${name}_size`]: size };
+}
+
+/**
+ * The attributes describing a request body, read from `body` without consuming it. A stream, an
+ * async iterable, a `Blob` and `FormData` are never read; of these only a `Blob` has a known size.
+ */
+export function requestBodyAttributes(
+  body: HttpBody | null | undefined,
+  contentType: string | null,
+  redaction: BodyRedaction,
+): AttributesInput {
+  let captured: CapturedBody = {};
+  let type = contentType;
+  if (typeof body === "string" || body instanceof URLSearchParams) {
+    const bytes = new TextEncoder().encode(String(body));
+    captured = { bytes, size: bytes.byteLength };
+    // `fetch` sends this type itself when the request names none.
+    type ??= typeof body === "string" ? null : FORM_MEDIA_TYPE;
+  } else if (body instanceof ArrayBuffer) {
+    captured = { bytes: new Uint8Array(body), size: body.byteLength };
+  } else if (ArrayBuffer.isView(body)) {
+    captured = { bytes: new Uint8Array(body.buffer, body.byteOffset, body.byteLength), size: body.byteLength };
+  } else if (body instanceof Blob) {
+    captured = { size: body.size };
+  }
+  return bodyAttributes("http.request.body", captured, type, redaction);
+}
+
+/**
+ * Reads `stream` whole, or resolves `undefined` once it holds more than {@link MAX_BODY_BYTES},
+ * {@link MAX_READ_MS} pass or `signal` aborts. Rejects when the stream errors.
+ *
+ * `stream` is one branch of a tee, whose `cancel` settles only once the other branch is cancelled
+ * too: it is never awaited. Cancelling the reader ends a pending `read` at once.
+ */
+async function readWithin(stream: ReadableStream<Uint8Array>, signal: AbortSignal | undefined): Promise<Uint8Array | undefined> {
+  const reader = stream.getReader();
+  let stopped = false;
+  const stop = (): void => {
+    stopped = true;
+    reader.cancel().catch(() => undefined);
+  };
+  const timer = setTimeout(stop, MAX_READ_MS);
+  signal?.addEventListener("abort", stop, { once: true });
+  try {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (stopped) {
+        return undefined;
+      }
+      if (done) {
+        break;
+      }
+      size += value.byteLength;
+      // Negated so that a chunk that is not bytes, whose size is NaN, stops the read as well.
+      if (!(size <= MAX_BODY_BYTES)) {
+        return undefined;
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return bytes;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+    stop();
+  }
+}
+
+/**
+ * What a record can say of `response`'s body, read from a clone so the caller's own stays unread.
+ * Only a body whose content could be logged is read, and the size comes from `Content-Length` when
+ * the read does not finish. That header counts encoded bytes, so it is no size under a
+ * `Content-Encoding`. Never rejects, and settles within {@link MAX_READ_MS}.
+ */
+export async function captureResponseBody(response: Response, signal: AbortSignal | undefined): Promise<CapturedBody> {
+  if (response.body === null) {
+    return {};
+  }
+  const { headers } = response;
+  const length = headers.get("content-length") ?? "";
+  const declared = /^\d+$/.test(length) ? Number(length) : undefined;
+  const unread: CapturedBody = headers.has("content-encoding") || !Number.isSafeInteger(declared) ? {} : { size: declared };
+  if (parserFor(headers.get("content-type")) === undefined || (declared ?? 0) > MAX_BODY_BYTES || signal?.aborted === true) {
+    return unread;
+  }
+  try {
+    const bytes = await readWithin(response.clone().body as ReadableStream<Uint8Array>, signal);
+    return bytes === undefined ? unread : { bytes, size: bytes.byteLength };
+  } catch {
+    return unread;
+  }
+}
