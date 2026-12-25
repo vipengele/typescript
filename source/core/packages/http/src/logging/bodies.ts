@@ -13,6 +13,20 @@ const URL_PASS_LENGTH = 8_192;
 
 const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
 
+/** Keys that hold a secret in a body, beyond `secretKeys`, which also matches headers and query parameters. */
+const BODY_SECRET_KEYS = ["code verifier", "assertion", "otp", "passcode", "passphrase", "pin", "cvv", "cvc", "ssn"].map((segments) => ({
+  segments,
+}));
+
+/** The top-level names that mark a body as an OAuth request, whose `code` is an authorization code. */
+const OAUTH_REQUEST_KEYS = ["grant_type", "client_id", "code_verifier"];
+
+/**
+ * An integer long enough to be a card number. 13 digits are left out: epoch-millisecond timestamps
+ * have 13, and about one in ten passes the Luhn check, so a 13-digit card sent as a number is written.
+ */
+const CARD_LENGTH_INTEGER = /^-?\d{14,19}$/;
+
 /** What is known of a body: its bytes when they were read whole, its size in bytes when that is known. */
 export type CapturedBody = { readonly bytes?: Uint8Array; readonly size?: number };
 
@@ -20,13 +34,16 @@ export type CapturedBody = { readonly bytes?: Uint8Array; readonly size?: number
 export type BodyRedaction = {
   /** Applied to every URL quoted in a string value or a key. */
   readonly urls: RedactionPolicy;
-  /** Applied to the parsed body: `urls` with `valueDetectors` added. */
+  /** Applied to the parsed body: `urls` with the body-only keys and `valueDetectors` added. */
   readonly content: RedactionPolicy;
+  /** Applied in place of `content` to an OAuth request: `content` with the key `code` added. */
+  readonly oauthContent: RedactionPolicy;
 };
 
 /** The {@link BodyRedaction} for a filter's `policy`. Compose once per filter: a policy is normalized once per object. */
 export function bodyRedaction(policy: RedactionPolicy): BodyRedaction {
-  return { urls: policy, content: composePolicies(policy, { keys: [], detectors: valueDetectors }) };
+  const content = composePolicies(policy, { keys: BODY_SECRET_KEYS, detectors: valueDetectors });
+  return { urls: policy, content, oauthContent: composePolicies(content, { keys: ["code"] }) };
 }
 
 /** How a body of the given `Content-Type` is parsed, or `undefined` when its content is never logged. */
@@ -63,6 +80,16 @@ function parseForm(text: string, redactValue: (value: string) => string): unknow
     fields.set(name, values);
   }
   return Object.fromEntries([...fields].map(([name, values]) => [name, values.length === 1 ? values[0] : values]));
+}
+
+/**
+ * `value`, a parsed JSON number, or its digits as a string when a detector matches them, for the
+ * redaction of the parsed body to replace. `source` is the number as the body writes it, where the
+ * runtime tells: a parsed integer past 2^53 has lost digits.
+ */
+function scannedNumber(value: number, source: string | undefined, policy: RedactionPolicy): number | string {
+  const digits = source !== undefined && /^-?\d+$/.test(source) ? source : String(value);
+  return CARD_LENGTH_INTEGER.test(digits) && redact(digits, policy) !== digits ? digits : value;
 }
 
 /**
@@ -121,11 +148,16 @@ export function bodyAttributes(
     try {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       const redactValue = (value: string): string => redactUrls(value, redaction.urls);
-      const parsed: unknown =
-        parser === "form"
-          ? parseForm(text, redactValue)
-          : JSON.parse(text, (_key, value: unknown) => (typeof value === "string" ? redactValue(value) : value));
-      const redacted = redact(parsed, redaction.content, { maxBreadth: Number.POSITIVE_INFINITY });
+      const revive = (_key: string, value: unknown, context?: { readonly source?: string }): unknown => {
+        if (typeof value === "string") {
+          return redactValue(value);
+        }
+        return typeof value === "number" ? scannedNumber(value, context?.source, redaction.content) : value;
+      };
+      const parsed: unknown = parser === "form" ? parseForm(text, redactValue) : JSON.parse(text, revive);
+      const oauth = parsed !== null && OAUTH_REQUEST_KEYS.some((key) => Object.hasOwn(parsed as object, key));
+      const policy = oauth ? redaction.oauthContent : redaction.content;
+      const redacted = redact(parsed, policy, { maxBreadth: Number.POSITIVE_INFINITY });
       return { [name]: redactKeys(redacted, redaction) };
     } catch {
       // Described by its size.

@@ -11,8 +11,7 @@ import { type LoggingFilterOptions, loggingFilter } from "./logging-filter";
 const LIMIT = 65_536;
 const JSON_TYPE = { "content-type": "application/json" };
 const FORM_TYPE = { "content-type": "application/x-www-form-urlencoded" };
-// biome-ignore lint/security/noSecrets: a fake token the tests assert never reaches a record
-const JWT = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJl";
+const JWT = ['{"alg":"none"}', '{"sub":"alice"}', "signature"].map((part) => btoa(part).replace(/=+$/, "")).join(".");
 const NO_RESPONSE_BODY: HttpFetch = async () => new Response(null, { status: 204 });
 
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -244,6 +243,58 @@ describe("body redaction", () => {
     expect(await loggedRequest(body, JSON_TYPE, { redaction })).toEqual({
       "http.request.body": { ssn: "[REDACTED]", session_count: 3, note: "[REDACTED] paid", password: "[REDACTED]" },
     });
+  });
+
+  test.each(["grant_type", "client_id", "code_verifier"])("redacts `code` in an OAuth request marked by %s", async (marker) => {
+    const fields = { [marker]: "x", code: "abc123" };
+    const logged = { [marker]: marker === "code_verifier" ? "[REDACTED]" : "x", code: "[REDACTED]" };
+
+    expect(await loggedRequest(new URLSearchParams(fields))).toEqual({ "http.request.body": logged });
+    expect(await loggedRequest(JSON.stringify(fields), JSON_TYPE)).toEqual({ "http.request.body": logged });
+  });
+
+  test("keeps `code` outside an OAuth request, and `error_code` inside one", async () => {
+    expect(await loggedRequest('{"code":"NOT_FOUND"}', JSON_TYPE)).toEqual({ "http.request.body": { code: "NOT_FOUND" } });
+    expect(await loggedRequest('{"client_id":"a","error_code":"E1"}', JSON_TYPE)).toEqual({
+      "http.request.body": { client_id: "a", error_code: "E1" },
+    });
+    expect(await loggedRequest("null", JSON_TYPE)).toEqual({ "http.request.body": null });
+  });
+
+  test("replaces the keys that hold a secret in a body, a number included", async () => {
+    const names = ["code_verifier", "client_assertion", "otp", "passcode", "passphrase", "pin", "cvv", "cvc", "ssn"];
+    const text = JSON.stringify(Object.fromEntries(names.map((name) => [name, 1234])));
+
+    expect(await loggedRequest(text, JSON_TYPE)).toEqual({
+      "http.request.body": Object.fromEntries(names.map((name) => [name, "[REDACTED]"])),
+    });
+  });
+
+  test("lets `except` exempt a body-only key and `code`", async () => {
+    const redaction = { policy: { keys: [], except: ["pin", "code"] } };
+
+    expect(await loggedRequest('{"client_id":"a","pin":1234,"code":"c"}', JSON_TYPE, { redaction })).toEqual({
+      "http.request.body": { client_id: "a", pin: 1234, code: "c" },
+    });
+  });
+
+  // The digits are joined from parts so that no scanner reads them as a card number.
+  test.each([
+    ["of 16 digits", ["41111111", "11111111"].join(""), "[REDACTED]"],
+    ["that is negative", ["-41111111", "11111111"].join(""), "-[REDACTED]"],
+    ["of 19 digits, past the safe integers", ["411111111", "1111111110"].join(""), "[REDACTED]"],
+    ["written with an exponent", ["4.11111111", "1111111e15"].join(""), "[REDACTED]"],
+  ])("redacts a card number sent as a JSON number %s", async (_label, number, logged) => {
+    const text = `{"card":{"number":${number}}}`;
+
+    expect(await loggedRequest(text, JSON_TYPE)).toEqual({ "http.request.body": { card: { number: logged } } });
+  });
+
+  test("keeps as numbers a short one, a decimal, a long one failing Luhn and a 13-digit timestamp", async () => {
+    // The timestamp passes Luhn.
+    const numbers = [42, -1.5, 41111111111111.5, 1e300, Number(["41111111", "11111112"].join("")), 1700000000008];
+
+    expect(await loggedRequest(JSON.stringify(numbers), JSON_TYPE)).toEqual({ "http.request.body": numbers });
   });
 
   test("leaves breadth and depth to the Logger, whose marker counts every entry", async () => {

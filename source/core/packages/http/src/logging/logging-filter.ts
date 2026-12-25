@@ -170,6 +170,13 @@ function thrownLevel(error: unknown, signal: AbortSignal | undefined, record: Di
  *   text, after the key rules match the name the body holds, and takes a `#2`, `#3` suffix when its
  *   redacted name is another's. JSON quoted inside a string value is redacted as text, not by its
  *   keys.
+ * - A body also redacts the keys holding `code verifier`, `assertion`, `otp`, `passcode`,
+ *   `passphrase`, `pin`, `cvv`, `cvc` or `ssn` as words. The exact key `code` is redacted only in an
+ *   OAuth request, a body whose top level has `grant_type`, `client_id` or `code_verifier`; a `code`
+ *   in any other body is written unless a detector matches it.
+ * - A JSON integer of 14 to 19 digits that a detector matches is redacted. A 13-digit one is not
+ *   scanned, so as not to redact epoch-millisecond timestamps: a 13-digit card number sent as a
+ *   number is written.
  * - A request body is the one the filter received. A stream, an async iterable, a `Blob` and
  *   `FormData` are never read, and only a `Blob` among them has a known size.
  * - A response body is read from a clone, so the caller's stays unread, and only when the Logger is

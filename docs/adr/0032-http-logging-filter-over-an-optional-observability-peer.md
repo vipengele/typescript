@@ -98,7 +98,13 @@ who never logs must not install observability or pay for it in a bundle.
    recorded as content gives `http.request.body_size` or `http.response.body_size` when its size is
    known. The content is redacted with the filter's policy, `valueDetectors` and `redactUrlsInText`
    over string values and object keys, a key after the policy's key rules have matched it, and the
-   Logger's redaction applies after. A request body that can only be
+   Logger's redaction applies after. A body also redacts the keys holding `code verifier`,
+   `assertion`, `otp`, `passcode`, `passphrase`, `pin`, `cvv`, `cvc` or `ssn` as words, which the
+   shared `secretKeys` leaves out. The exact key `code` is redacted only when the body's top level
+   has `grant_type`, `client_id` or `code_verifier`, since error bodies use `code`; a `code` outside
+   such an OAuth request is not covered. A JSON integer of 14 to 19 digits that a detector matches is
+   redacted; a 13-digit one is not scanned, because epoch-millisecond timestamps have 13 digits and
+   about one in ten passes the Luhn check, so a 13-digit card sent as a number is written. A request body that can only be
    consumed once, a `Blob` and `FormData` are never read. A response body is read from a clone, only
    when the Logger is enabled at the call's level, and for at most one second; the call resolves
    once that read ends. Bodies are what a failed exchange is diagnosed from, and they are also where

@@ -445,10 +445,17 @@ const client = HttpClient.builder().filter(loggingFilter({ bodies: true })).buil
   the size from `Content-Length`, absent under a `Content-Encoding`. The read changes neither the
   outcome nor the level, and `http.elapsed` leaves it out.
 - A body is redacted with the composed policy, `valueDetectors` and the policy's own `detectors`,
-  and `redactUrlsInText` over string values and keys; numbers are not scanned. A key is scanned after
+  and `redactUrlsInText` over string values and keys. A key is scanned after
   the key rules match the name the body holds, and takes a `#2`, `#3` suffix when its redacted name
   is another's. JSON quoted inside a string value is scanned as text, not redacted by its keys. A
   secret under an unlisted key that no detector recognises is written.
+- A body also redacts the keys holding `code verifier`, `assertion`, `otp`, `passcode`,
+  `passphrase`, `pin`, `cvv`, `cvc` or `ssn` as words. The exact key `code` is redacted only in an
+  OAuth request, a body whose top level has `grant_type`, `client_id` or `code_verifier`; a `code`
+  in any other body is written unless a detector matches it.
+- A JSON integer of 14 to 19 digits that a detector matches is redacted. A 13-digit one is not
+  scanned, so as not to redact epoch-millisecond timestamps: a 13-digit card number sent as a number
+  is written.
 - `except` in the policy exempts a matching key in a body too. The Logger's own redaction still
   applies after the filter's, so a key both redact needs the exemption in both.
 
