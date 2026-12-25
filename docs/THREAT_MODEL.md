@@ -112,6 +112,7 @@ party does not extend to the content of a change under review. That is untrusted
 | `@vipengele/*` packages skip the seven-day wait | they are published from this organisation's repositories, with provenance, by trusted publishing (`pnpm-workspace.yaml`) | they are published that way |
 | The owner's own tools, such as the `gt` workflows, run in CI at a moving version | their owner is this repository's owner | the owner is the same, and every third-party action or download is pinned |
 | Dependabot's minor and patch updates merge without a person reading them | the waiting period gives a bad release time to be found | the waiting period and passing checks stay, and a major update needs a person |
+| Once added, a dependency is trusted in every job, its install scripts included, even where a job publishes or signs | adding a dependency means vetting it | it was vetted when it was added |
 
 ## Out of scope
 
