@@ -25,6 +25,12 @@ export interface LogRecord extends ContextFields {
    * redacted when a {@link RedactionSetting} policy is in force.
    */
   readonly attributes: Attributes;
+  /**
+   * The ID the called server gave the HTTP request the record describes: the valid
+   * `downstream_request_id` among the attributes, taken out of them. Like the
+   * {@link ContextFields} it is never redacted, and no processor can remove or change it.
+   */
+  readonly downstream_request_id?: string;
   /** The thrown value passed to the call, with its whole `cause`/`errors` chain, when there is one. */
   readonly error?: SerializedError;
   /**

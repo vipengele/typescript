@@ -115,6 +115,14 @@ describe("jsonLinesFormatter", () => {
     expect(Object.keys(parsed).slice(5)).toEqual([...Object.keys(fields), "resource"]);
   });
 
+  test("writes downstream_request_id at the top level between the context fields and resource", () => {
+    const { parsed } = formatted({ ...RECORD, downstream_request_id: "d-1" });
+
+    expect(parsed.downstream_request_id).toBe("d-1");
+    expect(Object.keys(parsed).slice(-2)).toEqual(["downstream_request_id", "resource"]);
+    expect(formatted(RECORD).parsed).not.toHaveProperty("downstream_request_id");
+  });
+
   test("omits trace_id and span_id when the record carries no trace", () => {
     const { parsed } = formatted(RECORD);
 

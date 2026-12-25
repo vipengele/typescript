@@ -61,7 +61,10 @@ export type TokenCoordinatorOptions = {
 
 /** What a request waiting on the coordinator gives it, as `OAuth2TokenRequest` gives a source. */
 export type TokenCoordinatorRequest = {
-  /** The raw fetch a refresh this request starts goes through, so no filter sees the token request. */
+  /**
+   * The fetch a refresh this request starts goes through; no filter sees the token request. The
+   * coordinator uses it for that refresh alone, so headers it adds reach no later refresh and no sign-out.
+   */
   readonly fetch: HttpFetch;
   /** Aborts this request's wait alone; the refresh keeps running for every other waiter. */
   readonly signal?: AbortSignal;

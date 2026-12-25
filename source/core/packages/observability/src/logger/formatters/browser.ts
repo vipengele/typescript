@@ -37,7 +37,8 @@ function escapeDirectives(text: string): string {
  * format string is escaped as `%%`, so the three style arguments always line up with the three
  * `%c` directives. The message follows as its own argument and needs no escaping: the console
  * reads directives in the first argument only and prints the rest as they are. The attribute
- * object follows when it has any key, passed as the object itself so DevTools can expand it, and
+ * object follows when it has any key, passed as the object itself so DevTools can expand it, then
+ * `{ downstream_request_id }` when the record has one, and
  * the serialized error comes last when the record has one, so its `cause` chain stays inspectable.
  */
 export const browserFormatter: Formatter = {
@@ -48,6 +49,9 @@ export const browserFormatter: Formatter = {
     const args: unknown[] = [`%c${time} %c${level} %c${category}`, TIME_STYLE, LEVEL_STYLES[record.level], CATEGORY_STYLE, record.message];
     if (Object.keys(record.attributes).length > 0) {
       args.push(record.attributes);
+    }
+    if (record.downstream_request_id !== undefined) {
+      args.push({ downstream_request_id: record.downstream_request_id });
     }
     if (record.error !== undefined) {
       args.push(record.error);

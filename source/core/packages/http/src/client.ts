@@ -3,6 +3,7 @@ import { type OAuth2Options, oauth2Filter, validateOAuth2Options } from "./auth/
 import { compileChain } from "./chain";
 import type { ClientConfig } from "./client-config";
 import type { HttpFetch } from "./context";
+import { correlationFilter, sendsCorrelationHeaders } from "./correlation-filter";
 import { dispatch, resolveFetch } from "./dispatch";
 import { HttpConfigError } from "./errors/http-errors";
 import type { Filter } from "./filter";
@@ -17,6 +18,8 @@ interface ClientSource {
   readonly filters: readonly Filter[];
   readonly fetch: HttpFetch | undefined;
   readonly throwOnError: boolean;
+  /** What `correlationHeaders` was given; `undefined` leaves it to the runtime. */
+  readonly correlationHeaders: boolean | undefined;
 }
 
 /**
@@ -60,6 +63,7 @@ export class HttpClientBuilder {
   #filters: Array<Filter | DeferredOAuth2>;
   #fetch: HttpFetch | undefined;
   #throwOnError: boolean;
+  #correlationHeaders: boolean | undefined;
 
   /** @internal Use {@link HttpClient.builder} or {@link HttpClient.extend}. */
   constructor(source?: ClientSource) {
@@ -68,6 +72,7 @@ export class HttpClientBuilder {
     this.#filters = [...(source?.filters ?? [])];
     this.#fetch = source?.fetch;
     this.#throwOnError = source?.throwOnError ?? false;
+    this.#correlationHeaders = source?.correlationHeaders;
   }
 
   /**
@@ -180,6 +185,20 @@ export class HttpClientBuilder {
   }
 
   /**
+   * Sets whether every request carries `X-Correlation-Id`, `X-Upstream-Id` and `X-Upstream-Service`
+   * from its `ExecutionContext`. Unset, they are sent under Node, Deno, Bun and edge runtimes and
+   * not in a browser, a web worker or an unrecognised runtime.
+   *
+   * When they are sent, the filter named `"correlation"` at `Order.CORRELATION` owns those headers
+   * and `X-Service-Name`: a value the request already carries under any of them, in any casing, is
+   * removed. When they are not, the request's headers are left as they are.
+   */
+  correlationHeaders(enabled: boolean): this {
+    this.#correlationHeaders = enabled;
+    return this;
+  }
+
+  /**
    * Builds the client from a snapshot of this builder.
    *
    * @throws HttpConfigError when filters share an order without every one of them allowing the tie,
@@ -193,6 +212,7 @@ export class HttpClientBuilder {
       filters: this.#filters.map((entry) => (entry instanceof DeferredOAuth2 ? entry.bind(baseUrl) : entry)),
       fetch: this.#fetch,
       throwOnError: this.#throwOnError,
+      correlationHeaders: this.#correlationHeaders,
     });
   }
 }
@@ -210,11 +230,13 @@ export class HttpClient {
       filters: [...source.filters],
       fetch: source.fetch,
       throwOnError: source.throwOnError,
+      correlationHeaders: source.correlationHeaders,
     };
+    const { filters, correlationHeaders } = this.#source;
     this.#config = {
       baseUrl: this.#source.baseUrl,
       headers: this.#source.headers,
-      chain: compileChain(this.#source.filters, dispatch),
+      chain: compileChain(sendsCorrelationHeaders(correlationHeaders) ? [...filters, correlationFilter] : filters, dispatch),
       fetch: resolveFetch(this.#source.fetch),
       throwOnError: this.#source.throwOnError,
     };

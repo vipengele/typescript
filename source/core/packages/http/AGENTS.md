@@ -1,7 +1,7 @@
 # @vipengele/ts-core-http
 
-HTTP client over `fetch`. Entry points: `.` (everything but logging and the response cache, errors included), `./errors`,
-`./logging` and `./response-cache`. Run commands
+HTTP client over `fetch`. Entry points: `.` (everything but logging, tracing and the response cache, errors included), `./errors`,
+`./logging`, `./otel` and `./response-cache`. Run commands
 from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`, `pnpm format:check`).
 The decisions are in ADR-0029 (`0029-http-client-is-a-fetch-filter-chain.md`) and, for the resilience
 filters, ADR-0030 (`0030-http-resilience-filters.md`) and, for the OAuth2 filter, ADR-0031
@@ -83,7 +83,9 @@ ADR-0035 (`0035-response-cache-revalidates-every-read-and-never-substitutes-a-st
   `coordinator.refresh(request, generation)`, which answers a superseded generation with the held token
   and refreshes only the current one.
   Invariants:
-  - The token request goes through the raw `ctx.fetch`, never `next`, so no filter sees it.
+  - The token request goes through `tokenFetch(ctx)` (`token-support.ts`), never `next`, so no filter
+    sees it. It is the raw `ctx.fetch` plus the headers the correlation filter recorded for that call,
+    set on a copy of the source's `init`, built per refresh and never kept.
   - No token value, secret or response content reaches an error message or its `cause`; a `cause` is
     kept only for a thrown `fetch` error or an error from a custom source.
   - A 401 refreshes only when `store.get()?.accessToken` still equals the rejected access token, a
@@ -96,19 +98,31 @@ ADR-0035 (`0035-response-cache-revalidates-every-read-and-never-substitutes-a-st
     `headers.set`.
   - The builder's default `authorize` is the `baseUrl` origin, never every request; a built client
     holds the bound filter, so `extend()` shares that instance and its origin.
+- `correlation-filter.ts` holds `correlationFilter` (`"correlation"` at `Order.CORRELATION`, not
+  exported as a filter). `HttpClient` appends it in its constructor when `sendsCorrelationHeaders` says
+  so (`builder.correlationHeaders()`, else Node, Deno, Bun or edge). It owns `X-Correlation-Id`,
+  `X-Upstream-Id`, `X-Upstream-Service` and `X-Service-Name`, and records what it sent under the
+  `CORRELATION_HEADERS` attribute for requests made outside the chain.
+- `src/otel/` holds `./otel`, never re-exported from the root: `client-span-filter.ts`
+  (`clientSpanFilter`, `"client-span"` at `Order.TRACING`). The parent is the span on
+  `ctx.execution`, never the ambient one; `url.full` is redacted like a URL in a message, with
+  `options.redaction.policy` added to `secretKeys` (`loggingFilter`'s policy is not picked up); the filter owns `traceparent`/`tracestate`, injects no
+  baggage and records no error message. `isolation.node.test.ts` bundles the built `dist/`, so it
+  needs this package built first.
 - `src/logging/` holds `./logging` (ADR-0032), never re-exported from the root: `logging-filter.ts`
   (`loggingFilter`, `"logging"` at `Order.OBSERVABILITY`, one `"http request"` record per call under
   `ctx.execution`; the
   attributes are a thunk, `url.full` is redacted like a URL in a message, and a thrown value is described by
-  `error.type`/`error.code`/a message with every URL in it redacted, never passed to the Logger as an
-  error) and `circuit-transitions.ts` (`logCircuitTransitions`, a `warn` under `ExecutionContext.root()`
+  `error.type`/`error.code`/a message with every URL in it redacted by `redactUrlsInText`, never passed
+  to the Logger as an error; a valid `X-Request-Id` is logged as `downstream_request_id`) and `circuit-transitions.ts` (`logCircuitTransitions`, a `warn` under `ExecutionContext.root()`
   per `circuit-state-changed` event, subscribed only when called).
 - `src/response-cache/` holds `./response-cache` (ADR-0035), never re-exported from the root:
   `response-cache-filter.ts` (`responseCacheFilter`, `"response-cache"` at `Order.RESPONSE_CACHE`,
   `ResponseCacheMode`), `store.ts` (the `ResponseStore` contract), `memory-store.ts`,
   `indexed-db-store.ts`, `fallback-store.ts` (`fallbackResponseStore`) and `vary.ts` (`Vary` matching).
   Every `"revalidate"` read asks the server; a served response carries `Age` and a failed revalidation
-  is never replaced by the stored one. The filter reads `store.generation(partition)` before the
+  is never replaced by the stored one. A served response's `X-Request-Id` is the `304`'s or absent,
+  never the stored one. The filter reads `store.generation(partition)` before the
   request and passes it to `put`, which writes nothing once a delete moved it; the IndexedDB store
   keeps one generation for every Partition and a running byte total, and bypasses an open that is
   blocked or outlasts `OPEN_DEADLINE_MS` (3 s). `src/emitter.ts` holds `createEmitter`, the listener list the
@@ -116,3 +130,4 @@ ADR-0035 (`0035-response-cache-revalidates-every-read-and-never-substitutes-a-st
 - Dependencies are `@vipengele/ts-core-common`, `@vipengele/ts-core-redaction` and
   `@vipengele/ts-core-resilience`, resolved through their built `dist/`. `@vipengele/ts-core-observability`
   is an optional peer, imported only under `src/logging/` and so needed only by `./logging` (ADR-0032).
+  `@opentelemetry/api` is an optional peer, imported only under `src/otel/` and so needed only by `./otel`.

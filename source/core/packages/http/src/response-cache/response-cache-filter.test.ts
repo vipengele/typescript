@@ -166,6 +166,17 @@ describe("responseCacheFilter", () => {
     expect((await store.get(keyOf("alice")))?.validatedAt).toBe(START + 7_000);
   });
 
+  it.each([
+    ["the 304's X-Request-Id", { "x-request-id": "r-2" }, "r-2"],
+    ["no X-Request-Id when the 304 has none", {}, null],
+  ])("answers a 304 with %s, not the stored one", async (_, headers: Record<string, string>, expected) => {
+    const { call, staleOk, answer } = await primed(ok("cached", { etag: ETAG, "x-request-id": "r-1" }));
+    answer(status(304, headers), status(304));
+    expect((await call()).headers.get("x-request-id")).toBe(expected);
+    expect((await call()).headers.get("x-request-id")).toBeNull();
+    expect((await staleOk()).headers.get("x-request-id")).toBeNull();
+  });
+
   it("sends only If-Modified-Since when only Last-Modified was stored", async () => {
     const { call, answer, lastConditions } = await primed(ok("cached", { "last-modified": LAST_MODIFIED }));
     answer(status(304));

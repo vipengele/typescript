@@ -22,6 +22,8 @@ pnpm format:check
   `redactHeaders`, which redact strings and header lists textually. `redactParams`,
   `resolveStringOptions` and `ResolvedStringOptions` are internal to them and not exported from
   the root.
+- `src/urls-in-text.ts` — `redactUrlsInText`, which finds the URLs in free text and passes each to
+  `redactUrl`; the HTTP logging filter and `runInSpan` share it. The umbrella does not re-export it.
 - `src/detector.ts` — the detector engine: normalization, span finding, merging and replacement.
 - `src/value-detectors.ts` — the built-in detectors and the `valueDetectors` preset.
 - `src/hmac-sha256.ts` — a synchronous pure-JS SHA-256 and HMAC-SHA-256. Internal: not exported

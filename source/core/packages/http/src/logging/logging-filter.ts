@@ -1,4 +1,5 @@
 import { type AttributesInput, type Clock, systemClock } from "@vipengele/ts-core-common";
+import { isValidCorrelationId } from "@vipengele/ts-core-common/execution-context";
 import { type Logger, Logging } from "@vipengele/ts-core-observability/logger";
 import {
   composePolicies,
@@ -6,6 +7,7 @@ import {
   type RedactStringOptions,
   redactHeaders,
   redactUrl,
+  redactUrlsInText,
   secretKeys,
 } from "@vipengele/ts-core-redaction";
 import type { HttpContext } from "../context";
@@ -24,104 +26,16 @@ export type LoggingFilterOptions = {
    * How every URL and header is redacted. `policy` is added to `secretKeys`, never in place of it, so
    * a key it lists is redacted alongside the defaults. `except` is policy-wide once composed, so an
    * `except` in `policy` also exempts a `secretKeys` key it matches: a deliberate opt-out.
+   * Only `keys` and `except` apply: `detectors` are ignored, so a sensitive query parameter or header
+   * has to be matched by name in `keys`.
    */
   readonly redaction?: { readonly policy?: RedactionPolicy };
 };
 
 const MESSAGE = "http request";
 
-const SCHEME_CHARACTER = /[A-Za-z0-9+.-]/;
-
-const ASCII_LETTER = /[A-Za-z]/;
-
-/** A character that ends a URL in text. `(`, `)` and `'` do not: URL serialisation leaves them unencoded in userinfo and the query. */
-const URL_TERMINATOR = /[\s"<>]/;
-
-const SENTENCE_PUNCTUATION = ".,;:!";
-
-/** UTF-16 code units of `url.full` and `error.message` kept before {@link cut} suffixes them; the redaction package's default string length. */
-const MAX_LENGTH = 8192;
-
-/**
- * `value` cut to {@link MAX_LENGTH} UTF-16 code units with `"…[truncated]"` appended, as the redaction
- * package cuts a string. The cut can split a surrogate pair, leaving a lone high surrogate before the suffix.
- */
-function cut(value: string): string {
-  return value.length > MAX_LENGTH ? `${value.slice(0, MAX_LENGTH)}…[truncated]` : value;
-}
-
-/**
- * `message` with every URL-shaped run — a scheme starting with a letter, `://`, then everything up to
- * whitespace, `"`, `<` or `>`, or, when `cutAtNextScheme` is set, up to the scheme of the next
- * `scheme://` — passed through `redactUrl`. Trailing sentence punctuation, a `)` with no `(` to close
- * and a `'` with no `'` to pair stay outside the URL. One linear scan: every character is walked a
- * bounded number of times, so a long message cannot stall the caller.
- */
-function redactUrlRuns(message: string, cutAtNextScheme: boolean, redaction: RedactStringOptions): string {
-  const pieces: string[] = [];
-  let copied = 0;
-  let scanned = 0;
-  for (let separator = message.indexOf("://"); separator !== -1; separator = message.indexOf("://", scanned)) {
-    let start = separator;
-    while (start > scanned && SCHEME_CHARACTER.test(message.charAt(start - 1))) {
-      start--;
-    }
-    while (start < separator && !ASCII_LETTER.test(message.charAt(start))) {
-      start++;
-    }
-    if (start === separator) {
-      scanned = separator + 3;
-      continue;
-    }
-    const next = cutAtNextScheme ? message.indexOf("://", separator + 3) : -1;
-    const limit = next === -1 ? message.length : next;
-    let end = separator + 3;
-    let opens = 0;
-    let closes = 0;
-    let quotes = 0;
-    for (; end < limit && !URL_TERMINATOR.test(message.charAt(end)); end++) {
-      const character = message.charAt(end);
-      opens += character === "(" ? 1 : 0;
-      closes += character === ")" ? 1 : 0;
-      quotes += character === "'" ? 1 : 0;
-    }
-    if (next !== -1 && end === next) {
-      while (end > separator + 3 && SCHEME_CHARACTER.test(message.charAt(end - 1))) {
-        end--;
-      }
-    }
-    let urlEnd = end;
-    while (urlEnd > separator + 3) {
-      const character = message.charAt(urlEnd - 1);
-      if (character === ")" && closes > opens) {
-        closes--;
-      } else if (character === "'" && quotes % 2 === 1) {
-        quotes--;
-      } else if (!SENTENCE_PUNCTUATION.includes(character)) {
-        break;
-      }
-      urlEnd--;
-    }
-    pieces.push(message.slice(copied, start), redactUrl(message.slice(start, urlEnd), redaction));
-    copied = urlEnd;
-    scanned = end;
-  }
-  pieces.push(message.slice(copied));
-  return pieces.join("");
-}
-
-/**
- * `message` with every URL in it passed through `redactUrl`, read two ways: each run whole, which
- * catches a query parameter after a nested URL and a `://` inside a query value or a password, then
- * each run cut at the next `scheme://`, which catches the userinfo of a nested or glued URL. A secret
- * either reading finds is replaced; `[REDACTED]` holds no `://`, so the second reading finds no URL the
- * first one made. A nested URL in a query value whose own password holds an unencoded `://` can still
- * leak, as can a nested URL that is percent-encoded in a query value (it holds no `://`), and text glued
- * before a URL with no path can be redacted with it.
- */
-function redactUrlsInText(message: string, redaction: RedactStringOptions): string {
-  return redactUrlRuns(redactUrlRuns(message, false, redaction), true, redaction);
-}
+/** The options every single URL is redacted with. */
+type UrlRedaction = RedactStringOptions & { readonly policy: RedactionPolicy };
 
 /** A redacted `Headers` as a record of lower-cased name to value, repeated names joined as `Headers.get` joins them. */
 function headerRecord(headers: Headers, policy: RedactionPolicy): Record<string, string> {
@@ -135,12 +49,12 @@ function headerRecord(headers: Headers, policy: RedactionPolicy): Record<string,
 
 /**
  * The type, code and message of a thrown value, with every raw URL in `rawUrls` replaced by its
- * `redactUrl` form in the message and every other URL in it passed through `redactUrl` by
- * {@link redactUrlsInText}. Read structurally, so a `DOMException` or an error from another realm
+ * `redactUrl` form in the message and every other URL in it redacted by `redactUrlsInText`, which
+ * cuts the message once, after every pass. Read structurally, so a `DOMException` or an error from another realm
  * is described like an `Error`; a value with no string `message` is described through `String`, or
- * by its type when that conversion throws. The message is cut by {@link cut} once, after every pass.
+ * by its type when that conversion throws.
  */
-function describeThrown(error: unknown, rawUrls: readonly string[], redaction: RedactStringOptions): AttributesInput {
+function describeThrown(error: unknown, rawUrls: readonly string[], redaction: UrlRedaction): AttributesInput {
   const fields = (typeof error === "object" && error !== null ? error : {}) as { name?: unknown; code?: unknown; message?: unknown };
   let message: string;
   try {
@@ -154,7 +68,7 @@ function describeThrown(error: unknown, rawUrls: readonly string[], redaction: R
   return {
     "error.type": typeof fields.name === "string" ? fields.name : typeof error,
     ...(typeof fields.code === "string" ? { "error.code": fields.code } : {}),
-    "error.message": cut(redactUrlsInText(message, redaction)),
+    "error.message": redactUrlsInText(message, redaction.policy),
   };
 }
 
@@ -166,7 +80,8 @@ function describeThrown(error: unknown, rawUrls: readonly string[], redaction: R
  * `http.response.status_code` (absent when the call threw), `http.duration_ms` on `options.clock`,
  * `http.attempts` (the retry filter's count under `HttpResilienceAttributes.attempts`, else the
  * context's `attempt`) and `http.circuit_state` (the circuit breaker filter's state, absent without
- * one). A status below 400 logs at `info`, a 4xx at `warn`, a 5xx at `error`. A throw logs at `error`,
+ * one). A response with exactly one valid `X-Request-Id`, checked as a correlation ID is, gives
+ * `downstream_request_id`, which the Logger writes at the top level of the record. A status below 400 logs at `info`, a 4xx at `warn`, a 5xx at `error`. A throw logs at `error`,
  * or at `warn` when the caller's own signal, as the filter received it, has aborted, and the thrown
  * value is rethrown as it is.
  *
@@ -192,7 +107,7 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
   const clock = options.clock ?? systemClock;
   const withHeaders = options.headers === true;
   const policy = options.redaction?.policy === undefined ? secretKeys : composePolicies(secretKeys, options.redaction.policy);
-  const redaction: RedactStringOptions = { policy, maxStringLength: Number.POSITIVE_INFINITY, maxBreadth: Number.POSITIVE_INFINITY };
+  const redaction: UrlRedaction = { policy, maxStringLength: Number.POSITIVE_INFINITY, maxBreadth: Number.POSITIVE_INFINITY };
 
   return filter({
     name: "logging",
@@ -215,8 +130,9 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
       } finally {
         const duration = clock() - started;
         const attributes = (): AttributesInput => {
-          const url = cut(redactUrlsInText(redactUrl(href, redaction), redaction));
+          const url = redactUrlsInText(redactUrl(href, redaction), policy);
           const attempts = ctx.attributes.get(HttpResilienceAttributes.attempts);
+          const requestId = response?.headers.get("x-request-id");
           const circuitState = ctx.attributes.get(HttpResilienceAttributes.circuitState);
           return {
             "http.request.method": request.method,
@@ -225,6 +141,7 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
             "http.duration_ms": duration,
             "http.attempts": typeof attempts === "number" ? attempts : ctx.attempt,
             ...(circuitState === undefined ? {} : { "http.circuit_state": circuitState }),
+            ...(isValidCorrelationId(requestId) ? { downstream_request_id: requestId } : {}),
             ...(withHeaders ? { "http.request.headers": headerRecord(request.headers, policy) } : {}),
             ...(withHeaders && response !== undefined ? { "http.response.headers": headerRecord(response.headers, policy) } : {}),
             ...(thrown ? describeThrown(error, [href, request.url.href], redaction) : {}),

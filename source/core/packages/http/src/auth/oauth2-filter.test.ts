@@ -29,7 +29,7 @@ import {
 import { resetCoordinatorRealm } from "./coordinator-realm";
 import * as barrel from "./index";
 import { type OAuth2FilterOptions, oauth2Filter } from "./oauth2-filter";
-import type { OAuth2Token, OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenStore } from "./token";
+import type { OAuth2SignOutRequest, OAuth2Token, OAuth2TokenRequest, OAuth2TokenSource, OAuth2TokenStore } from "./token";
 
 const execution = ExecutionContext.root();
 
@@ -1073,5 +1073,97 @@ describe("oauth2Filter coordinator options", () => {
 
   test("the barrel exports createTokenCoordinator", () => {
     expect(barrel.createTokenCoordinator).toBe(createTokenCoordinator);
+  });
+});
+
+describe("oauth2Filter correlation headers on token requests", () => {
+  const LOGOUT_URL = "https://auth.test/logout";
+  const NAMES = ["x-correlation-id", "x-upstream-id", "x-upstream-service", "x-service-name"];
+
+  /**
+   * A client whose source sends one shared `init` for every token request and the sign-out, so a
+   * header written to it would show in the next one. The first token request waits for `gate`.
+   */
+  function correlated(kind: "own source" | "coordinator", correlationHeaders = true) {
+    const time = createManualTime(START);
+    const gate = deferred<void>();
+    const sent: { url: string; ids: Record<string, string> }[] = [];
+    const fetch: HttpFetch = async (url, init) => {
+      const headers = new Headers(init.headers);
+      const ids = Object.fromEntries([...headers].filter(([name]) => NAMES.includes(name)));
+      sent.push({ url, ids });
+      return new Response("ok");
+    };
+    const init: RequestInit = { method: "POST", headers: new Headers({ "x-service-name": "from-source" }) };
+    let issued = 0;
+    const source = {
+      async getToken(request: OAuth2TokenRequest): Promise<OAuth2Token> {
+        await request.fetch(TOKEN_URL, init);
+        await gate.promise;
+        issued += 1;
+        return { accessToken: `t${issued}`, expiresAt: time.clock() + HOUR };
+      },
+      async signOut(request: OAuth2SignOutRequest): Promise<void> {
+        await request.fetch(LOGOUT_URL, init);
+      },
+    };
+    const shared = { source, clock: time.clock, scheduler: time.scheduler };
+    const coordinator = createTokenCoordinator({ scope: "correlated", fetch, locks: null, channel: null, ...shared });
+    const oauth2 = kind === "coordinator" ? { coordinator, authorize: () => true } : { ...shared, authorize: () => true };
+    const client = HttpClient.builder().fetch(fetch).correlationHeaders(correlationHeaders).oauth2(oauth2).build();
+    const send = (context: ExecutionContext): Promise<Response> => client.get(API_URL).send(context);
+    const to = (url: string) => sent.filter((call) => call.url === url).map((call) => call.ids);
+    return { time, gate, coordinator, send, to };
+  }
+
+  const unit = (serviceName: string): ExecutionContext => execution.newUnitOfWork("test", { serviceName });
+  const idsOf = (context: ExecutionContext) => ({
+    "x-correlation-id": context.correlationId,
+    "x-upstream-id": context.id,
+    "x-upstream-service": context.serviceName,
+  });
+
+  test.each(["own source", "coordinator"] as const)(
+    "with its %s, a shared refresh carries the headers of the call that started it, and a later one its own caller's",
+    async (kind) => {
+      const { time, gate, send, to } = correlated(kind);
+      const [first, second, third] = [unit("first"), unit("second"), unit("third")];
+
+      const pending = [send(first), send(second)];
+      await until(() => to(TOKEN_URL).length === 1);
+      gate.resolve();
+      await Promise.all(pending);
+
+      expect(to(TOKEN_URL)).toEqual([idsOf(first)]);
+      expect(to(API_URL)).toEqual([idsOf(first), idsOf(second)]);
+
+      await time.advance(HOUR);
+      await send(third);
+      await time.advance(HOUR);
+      await send(execution);
+
+      expect(to(TOKEN_URL)).toEqual([idsOf(first), idsOf(third), { "x-upstream-id": execution.id }]);
+    },
+  );
+
+  test("a coordinator's sign-out sends none, whatever the refresh before it carried", async () => {
+    const { gate, coordinator, send, to } = correlated("coordinator");
+    const caller = unit("caller");
+    gate.resolve();
+
+    await send(caller);
+    await coordinator.signOut();
+
+    expect(to(TOKEN_URL)).toEqual([idsOf(caller)]);
+    expect(to(LOGOUT_URL)).toEqual([{ "x-service-name": "from-source" }]);
+  });
+
+  test("a client that sends no correlation headers leaves the token request as the source built it", async () => {
+    const { gate, send, to } = correlated("own source", false);
+    gate.resolve();
+
+    await send(unit("caller"));
+
+    expect(to(TOKEN_URL)).toEqual([{ "x-service-name": "from-source" }]);
   });
 });

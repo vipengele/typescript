@@ -7,7 +7,7 @@ import {
   serializeError,
   toJsonSafe,
 } from "@vipengele/ts-core-common";
-import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { type ExecutionContext, isValidCorrelationId } from "@vipengele/ts-core-common/execution-context";
 import type { Resource } from "@vipengele/ts-core-common/scope";
 import { contextAttributes, readContextFields } from "../context-fields";
 import { mergeAttributes } from "../merge-attributes";
@@ -90,6 +90,9 @@ export const DROPPED_ATTRIBUTE = "vipengele.logger.dropped";
  * what the next one sees. The context's identity fields are read here and never redacted, and so is the
  * span it holds, carried as the record's `trace`; with no valid span the record has no `trace` key.
  *
+ * A merged `downstream_request_id` that is a valid ID is taken out of the attributes before redaction
+ * and written as the record's own field; any other value stays an attribute, redacted like the rest.
+ *
  * `time` becomes the record's time; when it is `undefined` the clock is read here. A `dropped`
  * count above zero is written as {@link DROPPED_ATTRIBUTE} after redaction, over any attribute of
  * the same name from any layer, so neither a caller's attribute nor the redaction policy changes it.
@@ -106,7 +109,10 @@ function createRecord(
   time = settings.clock(),
   dropped = 0,
 ): LogRecord {
-  const normalized = mergeAttributes([contextAttributes(context), ...bindings.map((layer) => layer.read()), callAttributes(attributes)]);
+  const merged = mergeAttributes([contextAttributes(context), ...bindings.map((layer) => layer.read()), callAttributes(attributes)]);
+  const { downstream_request_id: requestId, ...others } = merged;
+  const downstreamRequestId = isValidCorrelationId(requestId) ? requestId : undefined;
+  const normalized = downstreamRequestId === undefined ? merged : others;
   const serialized = error === undefined ? undefined : serializeError(error);
   const trace = readSpanTrace(context.span);
   const policy = settings.redaction;
@@ -119,6 +125,9 @@ function createRecord(
     attributes: dropped > 0 ? { ...redacted, [DROPPED_ATTRIBUTE]: dropped } : redacted,
     ...readContextFields(context),
   };
+  if (downstreamRequestId !== undefined) {
+    record.downstream_request_id = downstreamRequestId;
+  }
   if (serialized !== undefined) {
     record.error = policy === null ? serialized : redactError(serialized, policy);
   }
@@ -237,7 +246,7 @@ function acceptErrorLink(link: unknown, links: number, known: ReadonlySet<object
  * through {@link acceptErrorLink}, which cuts `message` and `stack` and applies the link and
  * error-count limits as for a thrown error, and also cuts `type` and `code`, because a processor's
  * strings are arbitrary. Parts that are `previous`'s own are kept rather than bounded a second time.
- * Its context fields and `trace` are `previous`'s, whatever the processor returned, so none can
+ * Its context fields, `downstream_request_id` and `trace` are `previous`'s, whatever the processor returned, so none can
  * remove or change whose execution the record describes.
  * Nothing that is cyclic, unbounded or not JSON-safe reaches `freezeDeep`, and
  * the deep freeze walks only fresh copies and `previous`'s already frozen parts, never an object
@@ -286,7 +295,7 @@ function acceptProcessorOutput(previous: LogRecord, next: unknown): LogRecord | 
  * A record {@link markNormalized} marked, rebuilt from the {@link LogRecord} fields alone. Its
  * attributes and error are already JSON-safe, bounded and deeply frozen, so they are kept as they are
  * rather than normalized a second time, and only the rebuilt record itself is frozen. The context
- * fields and `trace` are `previous`'s: a processor may return a marked record of another call.
+ * fields, `downstream_request_id` and `trace` are `previous`'s: a processor may return a marked record of another call.
  */
 function acceptNormalized(previous: LogRecord, candidate: LogRecord): LogRecord {
   const { error: _error, ...kept } = previous;

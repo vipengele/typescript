@@ -2,7 +2,7 @@
 
 A guide to building a client, writing filters, authenticating, adding resilience, logging and
 testing. The package README is the reference for every option; this guide says how the parts fit.
-The umbrella `@vipengele/ts` re-exports the root of `@vipengele/ts-core-http`; `./logging` and
+The umbrella `@vipengele/ts` re-exports the root of `@vipengele/ts-core-http`; `./logging`, `./otel` and
 `./response-cache` are imported from `@vipengele/ts-core-http` itself.
 
 ## A client and its requests
@@ -44,6 +44,8 @@ kind sits, and the last column says how often a filter at that band runs for one
 | `Order` | Value | Runs |
 |---------|-------|------|
 | `OBSERVABILITY` | 100 | once per call |
+| `TRACING` | 110 | once per call |
+| `CORRELATION` | 125 | once per call |
 | `RESPONSE_CACHE` | 150 | once per call |
 | `AUTH` | 200 | once per call; its replay runs everything inside it a second time |
 | `RETRY` | 1000 | once per call; it runs everything inside it once per attempt |
@@ -62,15 +64,18 @@ response. Calling `next()` passes the same context on; `next(ctx)` passes anothe
 runs everything downstream again. `ctx.execution` is the `ExecutionContext` given to the terminal.
 
 ```ts
+import { contextKey } from "@vipengele/ts-core-common/execution-context";
 import { filter, HttpClient, Order } from "@vipengele/ts-core-http";
 
-const correlation = filter({
-  name: "correlation",
+const tenant = contextKey<string>("tenant");
+
+const tenantHeader = filter({
+  name: "tenant",
   order: Order.OBSERVABILITY + 1,
   async handle(ctx, next) {
-    const { correlationId } = ctx.execution;
-    if (correlationId !== undefined) {
-      ctx.request.headers.set("x-correlation-id", correlationId);
+    const value = ctx.execution.get(tenant);
+    if (value !== undefined) {
+      ctx.request.headers.set("x-tenant-id", value);
     }
     return next();
   },
@@ -85,12 +90,12 @@ const stamp = filter({
   },
 });
 
-const client = HttpClient.builder().baseUrl("https://api.example.com").filter(correlation).filter(stamp).build();
+const client = HttpClient.builder().baseUrl("https://api.example.com").filter(tenantHeader).filter(stamp).build();
 ```
 
 Where a filter sits decides what it may rely on:
 
-- **Outside `Order.RETRY`** (`correlation`) runs once per call. A header it sets is on every attempt.
+- **Outside `Order.RETRY`** (`tenant`) runs once per call. A header it sets is on every attempt.
 - **Inside `Order.RETRY`** (`attempt-stamp`) runs once per attempt, on that attempt's own request. Its
   mutations do not reach the next attempt.
 - Two filters share an order only when every filter at that order sets `allowsOrderTie`; `build()`
@@ -116,6 +121,54 @@ Where a filter sits decides what it may rely on:
   `next(fork)`. That re-enters every filter inside `AUTH`: the retry policy starts a fresh budget, and
   the circuit breaker, rate limiter and bulkhead count the call again. Filters outside `AUTH`
   (`OBSERVABILITY`, `RESPONSE_CACHE`) see one pass. A one-shot body is never replayed.
+
+## Correlation headers
+
+On a server a client sends `X-Correlation-Id` (when the context has a correlation ID),
+`X-Upstream-Id` (the context's ID) and `X-Upstream-Service` (its service name) with every request,
+**to every host, third parties included**. A browser, a web worker and an unrecognised runtime send
+none unless the client asks:
+
+```ts
+import { HttpClient } from "@vipengele/ts-core-http";
+
+const api = HttpClient.builder().baseUrl("https://api.example.com").correlationHeaders(true).build(); // a browser app
+const thirdParty = HttpClient.builder().baseUrl("https://api.example.net").correlationHeaders(false).build(); // a server
+```
+
+In a browser, the headers make a cross-origin request preflighted: the server answers the `OPTIONS`
+request and names all three in `Access-Control-Allow-Headers`, or the browser blocks the call.
+
+The built-in `"correlation"` filter at `Order.CORRELATION` owns these headers and `X-Service-Name`, so
+a value set by `header(...)` or by a filter further out is removed. OAuth2 token requests carry the
+same headers as the call that started the refresh. A response's `X-Request-Id` identifies the request
+at that server, and `loggingFilter` records it as `downstream_request_id`.
+
+## Tracing
+
+`clientSpanFilter()` from `@vipengele/ts-core-http/otel` sits at `Order.TRACING`, opens one client span
+per call as a child of the span the call's context holds, and sends `traceparent`. It needs the
+optional peer `@opentelemetry/api`, and the application registers the tracer provider and the
+propagator.
+
+```ts
+import { HttpClient } from "@vipengele/ts-core-http";
+import { clientSpanFilter } from "@vipengele/ts-core-http/otel";
+import { runInSpan } from "@vipengele/ts-core-observability/otel";
+
+const client = HttpClient.builder().baseUrl("https://api.example.com").filter(clientSpanFilter()).build();
+
+await runInSpan(ctx, "load things", (inner) => client.get("/things").json<{ items: string[] }>(inner));
+```
+
+`url.full` is redacted with `secretKeys`, a URL nested in a query value included.
+`clientSpanFilter({ redaction: { policy } })` adds `policy` to `secretKeys`. Only its `keys`
+and `except` apply to a URL: `detectors` are ignored, so list a sensitive query parameter by name in
+`keys`. The policy given to `loggingFilter` is not picked up, so pass it to both.
+
+The client span is not made OpenTelemetry's active span, so a `fetch` auto-instrumentation can
+overwrite `traceparent`. It is not put on the call's context either: a record logged inside the chain
+carries the parent span's IDs.
 
 ## OAuth2
 
@@ -206,8 +259,12 @@ const client = HttpClient.builder().filter(loggingFilter()).build();
 ```
 
 The record is written at `info` for a success, so a category with nothing configured (`warn`) shows
-only failures until `vipengele.http` is raised. `logCircuitTransitions(registry.events)` writes a
-`warn` record for each circuit breaker state change.
+only failures until `vipengele.http` is raised. `loggingFilter({ redaction: { policy } })` adds
+`policy` to `secretKeys` for URLs and, with `headers: true`, for headers. Only its `keys` and `except`
+apply: `detectors` are ignored, so list a sensitive query parameter or header by name in `keys`.
+
+`logCircuitTransitions(registry.events)` writes a `warn` record for each circuit breaker state
+change.
 
 ## Testing
 

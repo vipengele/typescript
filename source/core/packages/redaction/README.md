@@ -425,6 +425,32 @@ name the policy matches replaced.
   its `token` word.
 - `maxBreadth` bounds the query and the fragment separately.
 
+### `redactUrlsInText`
+
+```ts
+function redactUrlsInText(text: string, policy: RedactionPolicy): string;
+```
+
+Returns free text, such as an error's message or stack, with every URL in it that has a `scheme://`
+redacted as `redactUrl` redacts one. The policy is required, and there are no other options.
+
+```ts
+redactUrlsInText("request to https://example.com/p?token=abc failed", secretKeys);
+// => "request to https://example.com/p?token=[REDACTED] failed"
+```
+
+- A URL runs to the next whitespace, `"`, `<` or `>`. Trailing sentence punctuation and an unpaired
+  `)` or `'` stay outside it, and a URL nested in another is redacted too.
+- The result is cut to 8192 UTF-16 code units after redaction. No parameter is dropped.
+- A parameter value with a percent escape and a scheme's colon
+  (`?next=https%3A%2F%2Fu%3Apw%40example.com%2F`) is decoded once, read both as one whole URL and as
+  text, redacted and encoded again, so its markers read `%5BREDACTED%5D`. A value with nothing to
+  redact is kept as written; one that cannot be decoded becomes `[REDACTED]`.
+- A relative URL, one percent-encoded more than once, and one percent-encoded outside a parameter
+  value, such as in a path segment, are not found.
+- `redactUrl`'s over-redaction applies: in a stack frame such as
+  `http://localhost:5173/node_modules/@scope/x.js:1:2`, the text between `//` and the `@` is replaced.
+
 ### `redactQueryString`
 
 Returns `query` with matched parameter values replaced, under the rules above. A leading `?` is

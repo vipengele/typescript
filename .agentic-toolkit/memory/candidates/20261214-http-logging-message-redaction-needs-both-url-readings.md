@@ -1,11 +1,11 @@
 ---
-about: "the logging filter redacts URLs in an error message with two passes, because neither a whole-run nor a cut-at-next-scheme reading is enough alone"
+about: "redactUrlsInText redacts URLs in free text with two passes, because neither a whole-run nor a cut-at-next-scheme reading is enough alone"
 saw:
-  - source/core/packages/http/src/logging/logging-filter.ts
+  - source/core/packages/redaction/src/urls-in-text.ts
   - source/core/packages/http/src/logging/logging-filter.test.ts
   - source/core/packages/redaction/src/url.ts
 ---
-`redactUrlsInText` (`source/core/packages/http/src/logging/logging-filter.ts`) is `redactUrlRuns(redactUrlRuns(message, false), true)`.
+`redactUrlsInText` (`source/core/packages/redaction/src/urls-in-text.ts`), used by the HTTP logging filter and `runInSpan`, is `redactUrlRuns(redactUrlRuns(text, false), true)`.
 `redactUrl` (`source/core/packages/redaction/src/url.ts`) reads one URL as text, so it only redacts
 userinfo at the start of the authority and parameters after a `?`.
 

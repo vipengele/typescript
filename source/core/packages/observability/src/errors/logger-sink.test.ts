@@ -59,6 +59,17 @@ describe("Reporter.loggerSink", () => {
     expect(event).toMatchObject({ ...readContextFields(context), trace: TRACE });
   });
 
+  it("leaves a record's downstream_request_id off the Error Event", () => {
+    const transport = createTestTransport();
+    const { logger } = wire(transport);
+
+    logger.error(CTX, "request failed", new Error("bad gateway"), { downstream_request_id: "d-1" });
+
+    const event = onlyEvent(transport.events);
+    expect(event).not.toHaveProperty("downstream_request_id");
+    expect(event.attributes).not.toHaveProperty("downstream_request_id");
+  });
+
   it("reports a fatal record carrying an error at its own level", () => {
     const transport = createTestTransport();
     const { logger } = wire(transport);
