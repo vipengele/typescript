@@ -282,7 +282,8 @@ accepted type, the refusal is typed as a `string` or `Blob` too.
 - An empty body is `undefined`, whatever its media type, even where the type says otherwise. An event
   stream (`text/event-stream`) is rejected unread, empty or not, whatever `accept` names.
 - The `HttpClient`'s timeout ends when the response arrives, so a body that stalls is bounded only by
-  `signal`.
+  `signal`. The exception is an `application/problem+json` body read for an `OpenApiUnexpectedAnswerError`:
+  one that has not ended after 5 seconds is cancelled, and the error has no `problem`.
 - `HEAD`, 204, 205 and 304 answers have an `undefined` body, and are typed so. The body of an
   Operation declared only by `2XX` or `default` is therefore narrowed by `status`, or checked for
   `undefined`, before use.

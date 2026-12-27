@@ -1,8 +1,12 @@
+import { systemScheduler } from "@vipengele/ts-core-common";
 import type { HttpResponse } from "@vipengele/ts-core-http";
 import { OpenApiUnexpectedAnswerError, type OpenApiUnexpectedAnswerErrorDetails } from "./errors";
 import type { Method } from "./shape";
 
 const PROBLEM = "application/problem+json";
+
+/** How long a problem may take to be read, since the HTTP client's timeout ends when the response arrives. */
+const PROBLEM_DEADLINE_MS = 5_000;
 
 /** The statuses whose answer has no body, whatever its headers say. */
 const BODILESS: ReadonlySet<number> = new Set([204, 205, 304]);
@@ -74,10 +78,35 @@ async function hasBytes(body: ReadableStream<Uint8Array> | null): Promise<boolea
   return !chunk.done;
 }
 
-/** The object `text` holds as JSON, or `undefined` when it holds no JSON object. */
-function parseProblem(text: string): Readonly<Record<string, unknown>> | undefined {
+/** The text of `body`, or `undefined` when it has not ended within {@link PROBLEM_DEADLINE_MS}, which cancels it. */
+async function readProblemText(body: ReadableStream<Uint8Array> | null): Promise<string | undefined> {
+  if (body === null) {
+    return "";
+  }
+  const reader = body.getReader();
+  const settled = new AbortController();
+  let expired = false;
+  systemScheduler.sleep(PROBLEM_DEADLINE_MS, settled.signal).then(() => {
+    expired = true;
+    // Ends the pending read at once, as if the body had ended.
+    discard(reader);
+  }, noop);
   try {
-    const value: unknown = JSON.parse(text);
+    const decoder = new TextDecoder();
+    let text = "";
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    return expired ? undefined : text + decoder.decode();
+  } finally {
+    settled.abort();
+  }
+}
+
+/** The object `text` holds as JSON, or `undefined` when there is no text or it holds no JSON object. */
+function parseProblem(text: string | undefined): Readonly<Record<string, unknown>> | undefined {
+  try {
+    const value: unknown = JSON.parse(text ?? "");
     return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
   } catch {
     return undefined;
@@ -89,7 +118,8 @@ function parseProblem(text: string): Readonly<Record<string, unknown>> | undefin
  *
  * Rejects with an {@link OpenApiUnexpectedAnswerError} for a status the call does not return, a body
  * in a media type it does not read and a JSON body that does not parse. A read that fails rejects as
- * it failed, except that of the problem of a refused status, which leaves the problem out.
+ * it failed, except that of the problem of a refused status, which leaves the problem out. So does a
+ * problem that does not end within {@link PROBLEM_DEADLINE_MS}.
  */
 export async function readAnswer(response: HttpResponse, expected: ExpectedAnswer) {
   const { method, path, handled, accepted, signal } = expected;
@@ -104,7 +134,7 @@ export async function readAnswer(response: HttpResponse, expected: ExpectedAnswe
     let problem: OpenApiUnexpectedAnswerErrorDetails["problem"];
     if (type === PROBLEM) {
       try {
-        problem = parseProblem(await response.text());
+        problem = parseProblem(await readProblemText(raw.body));
       } catch (error) {
         // A caller who aborts gets the abort, not a report of the answer it gave up on.
         if (signal?.aborted) {
@@ -150,7 +180,7 @@ export async function readAnswer(response: HttpResponse, expected: ExpectedAnswe
 
   // Any other body is unexpected unless it is empty. A problem is read whole, to be reported.
   if (type === PROBLEM) {
-    const text = await response.text();
+    const text = await readProblemText(raw.body);
     if (text !== "") {
       throw unexpected("media-type", parseProblem(text));
     }
