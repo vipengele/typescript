@@ -15,6 +15,10 @@ Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `
   option or retry lives here.
 - No parameter value and nothing a server sent reaches an error message or its `cause`. A path in an
   error is the template.
+- `send` resolves the path template through `http.request` before it writes any value, since the HTTP
+  client quotes a URL it cannot resolve.
+- `BodyOf` in `request.ts` and the types in `shape.ts` restate the rule `readAnswer` (`answer.ts`)
+  reads a body by. A change to one is a change to the other.
 - A response body is returned, read to its end or cancelled. A cancellation is never awaited.
 - `OpenApiUnexpectedAnswerError` defines `problem` and `headers` as non-enumerable.
 - The only dependencies are `@vipengele/ts-core-common` and `@vipengele/ts-core-http`, resolved
