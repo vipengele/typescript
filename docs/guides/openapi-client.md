@@ -332,7 +332,8 @@ Check with the guards, which match on `code`.
 `OpenApiRequestError` names the `method`, the `path` template, the `location` and the `parameter`,
 never the value. It covers a missing path parameter; a path segment that would be empty, `.` or `..`,
 which would change the route; a value no style writes, such as a nested object or a `Date`; a lone
-surrogate; a query object key equal to another parameter in the call; and a header value with a line break or a character outside Latin-1.
+surrogate; a query object key equal to another parameter in the call; and a header value with a line break inside it or a character
+outside Latin-1. Whitespace around a header value, line breaks included, is trimmed instead.
 
 `OpenApiUnexpectedAnswerError` has `status`, `method`, `path` (the template) and `reason`: `"status"`,
 `"media-type"` or `"body"` (JSON that does not parse). `headers`, and `problem` when the server sent an
