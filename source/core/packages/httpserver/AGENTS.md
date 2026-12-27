@@ -21,12 +21,27 @@ ADR-0047 record the decisions.
 ## Layout
 
 - `src/document/` reads and checks the documents; `src/errors/` holds the errors.
+- `src/json/` reads a text strictly into a tree that knows its locations, and compares numbers exactly by
+  their text.
+- `src/schema/` compiles the schemas of the documents at start-up and judges a value by one; nothing
+  judges a request or response by them.
 - `src/builder.ts`, `src/decorators.ts`, `src/handler.ts` and `src/server.ts` are the public surface.
 - `src/pipeline.ts` runs a request through the stages in their order; the authentication, request shape
   and response shape stages pass everything through. `src/routing/`, `src/health/`, `src/problem.ts`,
   `src/request-context.ts` and `src/access-log.ts` are what it calls.
 - `tsup.config.ts` has one entry per export and `package-exports.test.ts` fails when an `exports` key
   and a tsup entry disagree.
+
+## Schema engine
+
+- A verdict is remembered per schema and node, together with what it evaluated, so each pair is judged
+  once. Without that a recursive schema takes time exponential in the depth of a value.
+- Compiling, reading and judging keep their own stacks: the call stack grows with no depth, which
+  workerd would overflow on.
+- A `pattern` is refused at start-up when a crafted text can make it run for exponential time;
+  `src/schema/pattern.ts` states the rule and its limits.
+- `src/schema/fixtures/` holds byte-for-byte copies from the commit its `README.md` records. An omission
+  in `src/schema/suite.test.ts` needs the maintainer.
 
 ## Contract cases
 
@@ -51,3 +66,5 @@ README is changed in both repositories together, never in one. Biome does not fo
 - `src/cloudflare/workerd.node.test.ts` runs the built package in the `workerd` binary without
   compatibility flags, and `src/otel/isolation.node.test.ts` bundles the built entry points without
   `@opentelemetry/api`. Both need `dist/`: `turbo.json` makes `test` depend on `build`.
+  `src/schema/workerd.node.test.ts` runs the engine from its source there. `src/workerd.test-support.ts`
+  starts `workerd` for both.

@@ -34,7 +34,7 @@ flowchart LR
 | `source/core/packages/http` | the client and its **Filter Chain**, OAuth2 in `src/auth`, `./response-cache`, `./logging` and `./otel` | `common`, `redaction`, `resilience`; `observability` as an optional peer |
 | `source/core/packages/auth` | verification of incoming identity tokens, one sub-path per provider | `common` |
 | `source/core/packages/openapi-client` | the **OpenAPI Client**: the **API Shape** types, their openapi-typescript adapter and the request builder over an application's `HttpClient` | `common`, `http` |
-| `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, routing, refusals, health, `./cloudflare` and `./otel`; private, so not published | `common`, `redaction`, `observability` |
+| `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, a schema engine, routing, refusals, health, `./cloudflare` and `./otel`; private, so not published | `common`, `redaction`, `observability` |
 | `source/ts/packages/ts` | re-exports, and no code of its own | `common`, `redaction`, `resilience`, `http`, `openapi-client` |
 
 `@opentelemetry/api` is an optional peer of `http`, `httpserver` and `observability`. No package has
