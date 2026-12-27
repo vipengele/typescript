@@ -8,8 +8,7 @@ import {
   UPSTREAM_SERVICE_HEADER,
 } from "@vipengele/ts-core-common/execution-context";
 import type { DeclaredOperation } from "./document";
-
-const HEALTH_PATHS: ReadonlySet<string> = new Set(["/livez", "/readyz"]);
+import { HEALTH_PATHS } from "./health/health";
 
 /** What the context of a request runs as: the health check, the operation it matched, or neither. */
 export function entryPointOf(path: string, operation: DeclaredOperation | undefined): string {

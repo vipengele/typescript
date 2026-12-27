@@ -4,6 +4,7 @@ import { redactPath, startAccessRecord } from "./access-log";
 import { type DeclaredOperation, operationKey } from "./document";
 import { isRequestRefusedError, RequestRefusedError } from "./errors";
 import type { HttpRequest, HttpResponse } from "./handler";
+import { HEALTH_PATHS, healthResponse } from "./health/health";
 import { forbidsBody, isFinalStatus, problemResponse } from "./problem";
 import { createRequestContext, entryPointOf } from "./request-context";
 import { createMatcher, type Match } from "./routing/matcher";
@@ -30,9 +31,13 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
   // Said by the first request: building a server draws no ID, which a record needs.
   let unsaid = definition.operations.some(isSecured);
 
-  async function serve(context: ExecutionContext, path: string, found: Match | undefined): Promise<Response> {
+  async function serve(context: ExecutionContext, method: string, path: string, found: Match | undefined): Promise<Response> {
     harden(path);
-    answerHealth();
+    // The health stage, ahead of authentication: a probe needs no credentials.
+    if (HEALTH_PATHS.has(path)) {
+      const { liveness, readiness } = definition;
+      return healthResponse({ context, method, path, liveness, readiness, logger });
+    }
     authenticate();
     const { operation, params } = declared(found);
     authorize(operation);
@@ -69,7 +74,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
 
     let response: Response;
     try {
-      response = outgoing(await serve(context, path, found), method, requestId);
+      response = outgoing(await serve(context, method, path, found), method, requestId);
     } catch (thrown) {
       const refused = isRequestRefusedError(thrown);
       const refusal = refused ? thrown : new RequestRefusedError({ status: 500, code: "internal_error", message: "internal server error" });
@@ -94,9 +99,6 @@ function harden(path: string): void {
     throw new RequestRefusedError({ status: 400, code: "bad_request", message: "bad request" });
   }
 }
-
-/** The health stage: every path goes on to the operations. */
-function answerHealth(): void {}
 
 /** The authentication stage: no caller is established. */
 function authenticate(): void {}

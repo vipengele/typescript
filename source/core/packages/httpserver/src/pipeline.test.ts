@@ -115,7 +115,7 @@ describe("HttpServer.handle", () => {
 
   it.each([
     ["GET", "/nowhere", 404, "Not Found", "not_found", "not found", "/nowhere"],
-    ["GET", "/livez", 404, "Not Found", "not_found", "not found", "/livez"],
+    ["GET", "/livez/", 404, "Not Found", "not_found", "not found", "/livez/"],
     ["OPTIONS", "*", 404, "Not Found", "not_found", "not found", "*"],
     ["GET", "/a%20b?q=1", 404, "Not Found", "not_found", "not found", "/a b"],
     ["DELETE", "/pets", 405, "Method Not Allowed", "method_not_allowed", "method not allowed", "/pets"],
@@ -147,6 +147,30 @@ describe("HttpServer.handle", () => {
       code,
       request_id: expect.stringMatching(/^[0-9a-f]{32}$/),
     });
+    expect(errorRecords()).toEqual([]);
+  });
+
+  it.each([
+    ["GET", "/livez", 200, "ok\n"],
+    ["GET", "/readyz?full=1", 503, "unready\n"],
+    ["HEAD", "/readyz", 503, ""],
+    ["POST", "/livez", 405, "Method Not Allowed\n"],
+  ])("answers the health request %s %s itself, with one access record", async (method, target, status, body) => {
+    sink.clear();
+    const server = HttpServer.builder()
+      .documents(document)
+      .catchAll(async () => {
+        throw new Error("no handler runs");
+      })
+      .liveness("up", () => {})
+      .readiness("db", () => Promise.reject(new Error("down")))
+      .logger(logger)
+      .build();
+
+    const response = await server.handle(request(method, target, { "X-Request-Id": "abc" }));
+
+    expect([response.status, await response.text(), response.headers.get("X-Request-Id")]).toEqual([status, body, "abc"]);
+    expect(accessRecords()).toMatchObject([{ request_id: "abc", attributes: { method, status } }]);
     expect(errorRecords()).toEqual([]);
   });
 
