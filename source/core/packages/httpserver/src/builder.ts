@@ -12,6 +12,8 @@ export type HealthCheck = (ctx: ExecutionContext) => void | Promise<void>;
 /** What of a request is known when its span opens. */
 export type TracedRequest = {
   readonly method: string;
+  /** The path, decoded and without the query, the secrets of any URL inside it redacted. */
+  readonly path: string;
   /** The path template of the matched operation, or `undefined` when none matched. */
   readonly route: string | undefined;
   readonly headers: Headers;
@@ -21,11 +23,16 @@ export type TracedRequest = {
 export interface RequestSpan {
   /** The context the request continues under, holding the span. */
   readonly context: ExecutionContext;
-  /** Records the outcome: the status answered, and what was thrown when the request failed. */
+  /** Calls `fn`, which answers the request, with the span active where the tracing has an active one. */
+  run<T>(fn: () => T): T;
+  /**
+   * Records the outcome: the status answered, and what was thrown when the request failed with a server
+   * error. Called once.
+   */
   end(status: number, error?: unknown): void;
 }
 
-/** Traces the requests of a server. */
+/** Traces the requests of a server, the health paths excepted. Nothing it throws is caught. */
 export interface Tracing {
   /** Opens a span for a request, or adopts the one already active. */
   startSpan(ctx: ExecutionContext, request: TracedRequest): RequestSpan;

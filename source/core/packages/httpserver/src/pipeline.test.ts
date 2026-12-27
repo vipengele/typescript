@@ -466,6 +466,40 @@ describe("HttpServer.handle", () => {
     );
   });
 
+  it("gives its tracing the redacted path and the thrown error, and answers under the span's context", async () => {
+    const thrown = new Error("down");
+    const calls: unknown[] = [];
+    let held: ExecutionContext | undefined;
+    const server = HttpServer.builder()
+      .documents(document)
+      .catchAll(async (ctx) => {
+        expect(ctx).toBe(held);
+        throw thrown;
+      })
+      .logger(logger)
+      .tracing({
+        startSpan(ctx, { headers, ...traced }) {
+          held = ctx.newUnitOfWork("span");
+          calls.push(traced);
+          return {
+            context: held,
+            run: (fn) => {
+              calls.push("run");
+              return fn();
+            },
+            end: (...outcome) => {
+              calls.push(outcome);
+            },
+          };
+        },
+      })
+      .build();
+
+    await server.handle(request("GET", "/pets?token=abc"));
+
+    expect(calls).toEqual([{ method: "GET", path: "/pets", route: "/pets" }, "run", [500, thrown]]);
+  });
+
   it("starts a Unit of Work for each request", async () => {
     const seen: ExecutionContext[] = [];
     const server = serverOf(async (ctx) => {

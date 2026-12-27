@@ -26,7 +26,7 @@ const configError = expect.toSatisfy(isHttpServerConfigError);
 describe("HttpServer.builder", () => {
   it("builds a server holding what was registered", async () => {
     const logger = Logging.logger("test");
-    const tracing: Tracing = { startSpan: (context) => ({ context, end: () => undefined }) };
+    const tracing: Tracing = { startSpan: (context) => ({ context, run: (fn) => fn(), end: () => undefined }) };
     const catchAll: Handler = async () => ({ status: 201 });
     const live = () => undefined;
     const ready = async () => undefined;

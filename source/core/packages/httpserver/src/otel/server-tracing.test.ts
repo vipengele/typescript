@@ -1,0 +1,176 @@
+// biome-ignore-all lint/security/noSecrets: made-up credentials, which the redaction under test must remove
+import { context, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { TracedRequest } from "../builder";
+import { HttpServer, RequestRefusedError } from "../index";
+import { serverTracing } from "./index";
+import { registerTracing } from "./tracing.test-support";
+
+const { spans, startSpan } = registerTracing();
+
+const traceId = "0af7651916cd43dd8448eb211c80319c";
+const traceparent = `00-${traceId}-b7ad6b7169203331-01`;
+
+const open = (request: Partial<TracedRequest> = {}) =>
+  serverTracing().startSpan(ExecutionContext.root().newUnitOfWork("test"), {
+    method: "GET",
+    path: "/pets/1",
+    route: "/pets/{id}",
+    headers: new Headers(),
+    ...request,
+  });
+
+beforeEach(() => {
+  spans.length = 0;
+});
+
+describe("serverTracing", () => {
+  it("opens a SERVER span named by method and template, held by the context and active while answering", () => {
+    const span = open({ headers: new Headers({ traceparent }) });
+    const [opened] = spans;
+
+    expect(span.context.span).toBe(opened);
+    expect(span.run(() => trace.getActiveSpan())).toBe(opened);
+    expect(opened).toMatchObject({ name: "GET /pets/{id}", kind: SpanKind.SERVER, parent: { traceId, isRemote: true }, ends: 0 });
+
+    span.end(200);
+
+    expect(opened).toMatchObject({ status: undefined, exceptions: [], ends: 1 });
+    expect(opened?.attributes).toEqual({
+      "http.request.method": "GET",
+      "url.path": "/pets/1",
+      "http.route": "/pets/{id}",
+      "http.response.status_code": 200,
+    });
+  });
+
+  it.each([
+    ["GET", "GET"],
+    ["PURGE", "HTTP"],
+  ])("names the unmatched request %s by %s alone", (method, name) => {
+    open({ method, route: undefined }).end(404);
+
+    expect(spans[0]).toMatchObject({ name, parent: undefined, status: undefined, ends: 1 });
+    expect(spans[0]?.attributes).toEqual({
+      "http.request.method": method === "GET" ? "GET" : "_OTHER",
+      ...(method === "GET" ? {} : { "http.request.method_original": method }),
+      "url.path": "/pets/1",
+      "http.response.status_code": 404,
+    });
+  });
+
+  it("puts nothing from the Host, User-Agent or X-Forwarded-For headers on the span", () => {
+    open({
+      headers: new Headers({ Host: "api.example.com:8443", "User-Agent": "probe/1", "X-Forwarded-For": "203.0.113.7" }),
+    }).end(200);
+
+    const written = JSON.stringify([spans[0]?.name, spans[0]?.attributes]);
+    for (const value of ["api.example.com", "8443", "probe/1", "203.0.113.7"]) {
+      expect(written).not.toContain(value);
+    }
+  });
+
+  it("marks a server error without a thrown value failed", () => {
+    open().end(503);
+
+    expect(spans[0]).toMatchObject({ status: { code: SpanStatusCode.ERROR }, exceptions: [] });
+  });
+
+  it("records a thrown error with the secrets of its URLs redacted", () => {
+    const error = Object.assign(new TypeError("cannot reach https://user:hunter2@example.com/?token=abc"), { code: "E_REACH" });
+
+    open().end(500, error);
+
+    const message = "cannot reach https://[REDACTED]:[REDACTED]@example.com/?token=[REDACTED]";
+    expect(spans[0]?.status).toEqual({ code: SpanStatusCode.ERROR, message });
+    expect(spans[0]?.exceptions).toMatchObject([{ name: "TypeError", message, code: "E_REACH" }]);
+    expect(JSON.stringify(spans[0]?.exceptions)).not.toContain("hunter2");
+  });
+
+  it.each([
+    [{ password: "hunter2", at: "https://u:hunter2@example.com" }, "[REDACTED]"],
+    ['{"password":"hunter2"', "[REDACTED]"],
+    ["plain words", "plain words"],
+  ])("records the thrown value %j without its secrets", (thrown, contained) => {
+    open().end(500, thrown);
+
+    const recorded = spans[0]?.exceptions[0] as { message: string } | undefined;
+    expect(recorded?.message).toContain(contained);
+    expect(recorded?.message).not.toContain("hunter2");
+  });
+
+  it("annotates the active span, holds it on the context and leaves it open", () => {
+    const own = startSpan("middleware");
+
+    context.with(trace.setSpan(context.active(), own), () => {
+      const span = open({ headers: new Headers({ traceparent }) });
+      expect(span.context.span).toBe(own);
+      expect(span.run(() => trace.getActiveSpan())).toBe(own);
+      span.end(500);
+    });
+
+    expect(spans).toHaveLength(1);
+    expect(own).toMatchObject({ name: "GET /pets/{id}", status: { code: SpanStatusCode.ERROR }, ends: 0 });
+    expect(own.attributes).toMatchObject({ "http.route": "/pets/{id}", "http.response.status_code": 500 });
+  });
+});
+
+describe("a server with serverTracing", () => {
+  const document = {
+    openapi: "3.1.0",
+    info: { title: "t", version: "1" },
+    components: { securitySchemes: { key: { type: "apiKey", in: "header", name: "K" } } },
+    paths: {
+      "/pets": { get: { responses: { "204": { description: "none" } } } },
+      "/secret": { get: { security: [{ key: [] }], responses: { "204": { description: "none" } } } },
+    },
+  };
+  const sink = createTestSink();
+  const logger = Logging.createProvider((b) => b.ignoreEnvironment().addLevels({ "*": "info" }).addSink(sink)).logger("test");
+
+  const serve = (thrown: unknown) =>
+    HttpServer.builder()
+      .documents(document)
+      .catchAll(async () => {
+        if (thrown !== undefined) {
+          throw thrown;
+        }
+        return { status: 204 };
+      })
+      .logger(logger)
+      .tracing(serverTracing())
+      .build();
+
+  afterEach(() => {
+    sink.clear();
+    Logging.reset();
+  });
+
+  it.each([
+    ["HEAD", "/pets?token=abc", undefined, 204, "HEAD /pets", 0],
+    ["GET", "/secret", undefined, 401, "GET /secret", 0],
+    ["POST", "/pets", undefined, 405, "POST", 0],
+    ["GET", "/pets", new RequestRefusedError({ status: 409, code: "c", message: "m" }, { cause: new Error("why") }), 409, "GET /pets", 0],
+    ["GET", "/pets", new Error("down"), 500, "GET /pets", 1],
+  ])("ends the span of %s %s once and writes its records under it", async (method, target, thrown, status, name, exceptions) => {
+    await serve(thrown).handle({ method, target, headers: new Headers({ traceparent }) });
+
+    expect(spans).toMatchObject([{ name, ends: 1, attributes: { "http.response.status_code": status } }]);
+    expect(spans[0]?.exceptions).toHaveLength(exceptions);
+    expect(spans[0]?.status?.code).toBe(status >= 500 ? SpanStatusCode.ERROR : undefined);
+    expect(JSON.stringify(spans[0]?.attributes)).not.toContain("abc");
+    const trail = { traceId, spanId: spans[0]?.spanContext().spanId };
+    expect(sink.records.length).toBeGreaterThan(0);
+    for (const record of sink.records) {
+      expect(record.trace).toMatchObject(trail);
+    }
+  });
+
+  it.each(["/livez", "/readyz"])("opens none for %s", async (target) => {
+    await serve(undefined).handle({ method: "GET", target, headers: new Headers() });
+
+    expect(spans).toEqual([]);
+  });
+});

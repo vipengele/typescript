@@ -66,21 +66,29 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     const path = pathOfTarget(target);
     const found = match(method, path);
     const instance = decodePath(path);
-    const { context, requestId } = createRequestContext(headers, entryPointOf(path, found?.operation));
+    const { context: received, requestId } = createRequestContext(headers, entryPointOf(path, found?.operation));
+    const span = HEALTH_PATHS.has(path)
+      ? undefined
+      : definition.tracing?.startSpan(received, { method, path: redactPath(instance), route: found?.operation?.template.path, headers });
+    // What is written and called from here on carries the trace.
+    const context = span?.context ?? received;
     if (unsaid) {
       unsaid = false;
       logger.warn(context, "every request to a secured operation is answered 401: the server needs an authenticator and an authorizer");
     }
 
+    const answer = () => serve(context, method, path, found);
     let response: Response;
+    let failure: unknown;
     try {
-      response = outgoing(await serve(context, method, path, found), method, requestId);
+      response = outgoing(await (span === undefined ? answer() : span.run(answer)), method, requestId);
     } catch (thrown) {
       const refused = isRequestRefusedError(thrown);
       const refusal = refused ? thrown : new RequestRefusedError({ status: 500, code: "internal_error", message: "internal server error" });
       // A refusal is the handler's own answer, so only the cause of a server error is news.
       if (!refused || (thrown.cause !== undefined && !(isFinalStatus(thrown.status) && thrown.status < 500))) {
-        logger.error(context, "http handler error", refused ? thrown.cause : thrown, {
+        failure = refused ? thrown.cause : thrown;
+        logger.error(context, "http handler error", failure, {
           method,
           path: redactPath(instance),
           code: refusal.code,
@@ -89,6 +97,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
       response = outgoing(problemResponse(refusal, instance, requestId), method, requestId);
     }
     record(context, { method, path: instance, status: response.status });
+    span?.end(response.status, failure);
     return response;
   };
 }
