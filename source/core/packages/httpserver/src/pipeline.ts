@@ -29,8 +29,9 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
   const match = createMatcher(definition.operations);
   const logger = definition.logger ?? Logging.logger("vipengele.httpserver");
   const health = createHealth({ liveness: definition.liveness, readiness: definition.readiness, logger });
+  const secured = definition.operations.some(isSecured);
   // Said by the first request: building a server draws no ID, which a record needs.
-  let unsaid = definition.operations.some(isSecured);
+  let unsaid = secured;
 
   async function serve(context: ExecutionContext, method: string, path: string, found: Match | undefined): Promise<Response> {
     harden(path);
@@ -39,7 +40,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
       return health({ context, method, path });
     }
     authenticate();
-    const { operation, params } = declared(found);
+    const { operation, params } = declared(found, secured);
     authorize(operation);
     checkRequest();
     const handler = definition.handlers.get(operationKey(operation.method, operation.template.path)) ?? definition.catchAll;
@@ -112,8 +113,15 @@ function harden(path: string): void {
 /** The authentication stage: no caller is established. */
 function authenticate(): void {}
 
-/** The routing stage: the operation declared for the request, or a 404 or 405. */
-function declared(found: Match | undefined): Match & { readonly operation: DeclaredOperation } {
+/**
+ * The routing stage: the operation declared for the request, or a 404 or 405. A server with a secured
+ * operation refuses both as authorization does, so that a caller without credentials cannot map which
+ * paths exist.
+ */
+function declared(found: Match | undefined, secured: boolean): Match & { readonly operation: DeclaredOperation } {
+  if (found?.operation === undefined && secured) {
+    throw unauthorized();
+  }
   if (found === undefined) {
     throw new RequestRefusedError({ status: 404, code: "not_found", message: "not found" });
   }
@@ -136,8 +144,13 @@ function isSecured({ security }: DeclaredOperation): boolean {
 /** The authorization stage: with no caller to ask about, a secured operation is open to nobody. */
 function authorize(operation: DeclaredOperation): void {
   if (isSecured(operation)) {
-    throw new RequestRefusedError({ status: 401, code: "unauthorized", message: "authentication required" });
+    throw unauthorized();
   }
+}
+
+/** The one refusal of a caller without credentials, so that nothing tells one cause of it from another. */
+function unauthorized(): RequestRefusedError {
+  return new RequestRefusedError({ status: 401, code: "unauthorized", message: "authentication required" });
 }
 
 /** The request shape stage: nothing of the request but its path parameters is read. */

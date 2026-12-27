@@ -162,7 +162,7 @@ describe("a server with serverTracing", () => {
   it.each([
     ["HEAD", "/pets?token=abc", undefined, 204, "HEAD /pets", 0],
     ["GET", "/secret", undefined, 401, "GET /secret", 0],
-    ["POST", "/pets", undefined, 405, "POST", 0],
+    ["POST", "/pets", undefined, 401, "POST", 0],
     ["GET", "/pets", new RequestRefusedError({ status: 409, code: "c", message: "m" }, { cause: new Error("why") }), 409, "GET /pets", 0],
     ["GET", "/pets", new Error("down"), 500, "GET /pets", 1],
   ])("ends the span of %s %s once and writes its records under it", async (method, target, thrown, status, name, exceptions) => {

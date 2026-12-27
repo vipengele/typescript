@@ -29,6 +29,8 @@ const document = {
   },
 };
 
+const openDocument = { openapi: "3.1.0", info, paths: { "/pets": { get: { responses }, post: { responses } } } };
+
 const sink = createTestSink();
 const logger = Logging.createProvider((b) => b.ignoreEnvironment().addLevels({ "*": "info" }).addSink(sink).redaction(null)).logger("test");
 
@@ -114,11 +116,11 @@ describe("HttpServer.handle", () => {
   });
 
   it.each([
-    ["GET", "/nowhere", 404, "Not Found", "not_found", "not found", "/nowhere"],
-    ["GET", "/livez/", 404, "Not Found", "not_found", "not found", "/livez/"],
-    ["OPTIONS", "*", 404, "Not Found", "not_found", "not found", "*"],
-    ["GET", "/a%20b?q=1", 404, "Not Found", "not_found", "not found", "/a b"],
-    ["DELETE", "/pets", 405, "Method Not Allowed", "method_not_allowed", "method not allowed", "/pets"],
+    ["GET", "/nowhere", 401, "Unauthorized", "unauthorized", "authentication required", "/nowhere"],
+    ["GET", "/livez/", 401, "Unauthorized", "unauthorized", "authentication required", "/livez/"],
+    ["OPTIONS", "*", 401, "Unauthorized", "unauthorized", "authentication required", "*"],
+    ["GET", "/a%20b?q=1", 401, "Unauthorized", "unauthorized", "authentication required", "/a b"],
+    ["DELETE", "/pets", 401, "Unauthorized", "unauthorized", "authentication required", "/pets"],
     ["GET", "/secret", 401, "Unauthorized", "unauthorized", "authentication required", "/secret"],
     ["GET", "/nobody", 401, "Unauthorized", "unauthorized", "authentication required", "/nobody"],
     ["GET", "/pets/%zz", 400, "Bad Request", "bad_request", "bad request", "/pets/%zz"],
@@ -136,7 +138,7 @@ describe("HttpServer.handle", () => {
     expect(response.headers.get("Content-Type")).toBe("application/problem+json");
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
-    expect(response.headers.get("Allow")).toBe(status === 405 ? "GET, HEAD, POST" : null);
+    expect(response.headers.get("Allow")).toBeNull();
     expect(response.headers.get("WWW-Authenticate")).toBeNull();
     expect(await response.json()).toEqual({
       type: "about:blank",
@@ -148,6 +150,45 @@ describe("HttpServer.handle", () => {
       request_id: expect.stringMatching(/^[0-9a-f]{32}$/),
     });
     expect(errorRecords()).toEqual([]);
+  });
+
+  it.each([
+    ["GET", "/nowhere", 404, "Not Found", "not_found", "not found", "/nowhere", null],
+    ["GET", "/livez/", 404, "Not Found", "not_found", "not found", "/livez/", null],
+    ["OPTIONS", "*", 404, "Not Found", "not_found", "not found", "*", null],
+    ["GET", "/a%20b?q=1", 404, "Not Found", "not_found", "not found", "/a b", null],
+    ["DELETE", "/pets", 405, "Method Not Allowed", "method_not_allowed", "method not allowed", "/pets", "GET, HEAD, POST"],
+  ])("refuses %s %s with %i where no operation is secured", async (method, target, status, title, code, detail, instance, allow) => {
+    const server = HttpServer.builder()
+      .documents(openDocument)
+      .catchAll(async () => ({}))
+      .build();
+
+    const response = await server.handle(request(method, target));
+
+    expect([response.status, response.headers.get("Allow")]).toEqual([status, allow]);
+    expect(await response.json()).toMatchObject({ title, status, code, detail, instance });
+  });
+
+  it("answers an unknown path and an undeclared method exactly as a secured operation", async () => {
+    const server = serverOf(async () => ({}));
+
+    const answers = await Promise.all(
+      [
+        ["GET", "/secret"],
+        ["GET", "/nowhere"],
+        ["DELETE", "/secret"],
+        ["DELETE", "/pets"],
+      ].map(async ([method, target]) => {
+        const response = await server.handle(request(method as string, target as string));
+        const { instance, request_id, ...body } = (await response.json()) as Record<string, unknown>;
+        const headers = [...response.headers].filter(([name]) => name !== "x-request-id");
+        return { status: response.status, headers, body };
+      }),
+    );
+
+    expect(answers).toEqual(Array(4).fill(answers[0]));
+    expect(accessRecords()).toMatchObject(Array(4).fill({ attributes: { status: 401 } }));
   });
 
   it.each([
@@ -327,7 +368,7 @@ describe("HttpServer.handle", () => {
   it("answers HEAD refusals without a body", async () => {
     const response = await ask(async () => ({}), "HEAD", "/nowhere");
 
-    expect([response.status, response.body]).toEqual([404, null]);
+    expect([response.status, response.body]).toEqual([401, null]);
   });
 
   it("answers a refusal of a handler with its status, code, headers and errors, and logs nothing", async () => {
@@ -392,7 +433,7 @@ describe("HttpServer.handle", () => {
 
   it.each([
     ["GET", "/pets?token=abc", 200, "/pets", 0],
-    ["HEAD", "/nowhere", 404, "/nowhere", 0],
+    ["HEAD", "/nowhere", 401, "/nowhere", 0],
     ["GET", "/pets", 500, "/pets", 1],
   ])("writes one access record for %s %s answered %i", async (method, target, status, path, errors) => {
     const response = await ask(

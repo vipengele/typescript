@@ -117,6 +117,9 @@ A misused builder method throws `HttpServerConfigError` (`code` `httpserver.conf
 - An operation whose effective `security` is neither absent nor `[]` is answered 401 and its handler
   does not run. The server has no authenticator or authorizer, and logs one warning that says so at its
   first request.
+- Where any operation is secured, an unknown path and an undeclared method are answered with that same
+  401, without `Allow`, so that a caller without credentials cannot map which paths exist. Where none
+  is, they are 404 and 405. The health paths and open operations answer either way.
 - The server checks neither the `Host` nor the `Origin` of a request, and answers no CORS preflight of
   its own.
 
@@ -130,7 +133,8 @@ optionally `headers` and `errors`, with a `cause` for the logs; guard `isRequest
 answer is `application/problem+json` (RFC 9457), with `type`, `title`, `status`, `detail` (the
 message), `instance` (the decoded path), `code`, `request_id` and `errors`. `message` and `errors` reach
 the client. The server's own refusals have the same shape: 400 `bad_request` for a broken escape in
-the path, 401 `unauthorized`, 404 `not_found` and 405 `method_not_allowed` with `Allow`.
+the path, 401 `unauthorized`, and, where no operation is secured, 404 `not_found` and 405 `method_not_allowed`
+with `Allow`.
 
 Anything else a handler throws is logged and answered 500 `internal_error`, with nothing of the thrown
 value in the answer.

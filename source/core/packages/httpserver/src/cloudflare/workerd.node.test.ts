@@ -96,7 +96,16 @@ const server = HttpServer.builder()
   .readiness("stuck", () => new Promise(() => {}))
   .build();
 
-export default toWorker(server);
+// No operation of this one is secured, so it says which paths and methods exist.
+const open = HttpServer.builder()
+  .documents({ openapi: "3.1.0", info: { title: "open", version: "1" }, paths: { "/stream": { get: ok } } })
+  .handler("GET", "/stream", async () => ({}))
+  .build();
+
+const secured = toWorker(server);
+const unsecured = toWorker(open);
+
+export default { fetch: (request) => (request.headers.has("X-Unsecured") ? unsecured : secured).fetch(request) };
 `;
 
 const CONFIG = `
@@ -197,9 +206,21 @@ test("overlapping requests are served, and no record carries another request's I
   }
 });
 
-test("an unknown path is 404 and an undeclared method 405", async () => {
+test("an unknown path and an undeclared method answer 401, as a secured operation does", async () => {
   const unknown = await get("/nowhere");
   const undeclared = await get("/stream", "DELETE");
+
+  expect(unknown.status).toBe(401);
+  expect(await unknown.json()).toMatchObject({ code: "unauthorized", request_id: unknown.headers.get("X-Request-Id") });
+  expect(undeclared.status).toBe(401);
+  expect(undeclared.headers.get("Allow")).toBeNull();
+  expect(await undeclared.json()).toMatchObject({ code: "unauthorized" });
+});
+
+test("with no secured operation, an unknown path answers 404 and an undeclared method 405", async () => {
+  const headers = { "X-Unsecured": "1" };
+  const unknown = await fetch(`${url}/nowhere`, { headers });
+  const undeclared = await fetch(`${url}/stream`, { method: "DELETE", headers });
 
   expect(unknown.status).toBe(404);
   expect(await unknown.json()).toMatchObject({ code: "not_found", request_id: unknown.headers.get("X-Request-Id") });
