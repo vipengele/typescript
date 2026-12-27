@@ -1,6 +1,53 @@
 # @vipengele/ts-core-httpserver
 
-An HTTP server that binds OpenAPI 3.1 documents to handlers. The one entry point is `.`. The package
+An HTTP server that binds OpenAPI 3.1 documents to handlers. Entry points: `.` (`HttpServer`, the
+decorators, types and errors), `./cloudflare` (`toWorker`) and `./otel` (`serverTracing`). The package
 is `"private": true`, so the release workflow does not publish it. Run commands from `source/core`
 (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`, `pnpm format:check`). ADR-0044 and
 ADR-0047 record the decisions.
+
+## Invariants
+
+- Nothing but the declared operations and the health endpoints is served.
+- Every rule lives in the core; a host adapter only translates a request and a response.
+- Nothing at module scope or in `build()` draws a random value, starts a timer or calls
+  `ExecutionContext.root()`: workerd refuses the first two there.
+- No request awaits work another request started, which workerd refuses.
+- The inbound headers are labels any client can send; none of them decides access.
+- `@opentelemetry/api` is imported only under `src/otel/`, and the root does not re-export it.
+- The only dependencies are `@vipengele/ts-core-common`, `-observability` and `-redaction`, resolved
+  through their built `dist/`. Tests also use `-http`.
+
+## Layout
+
+- `src/document/` reads and checks the documents; `src/errors/` holds the errors.
+- `src/builder.ts`, `src/decorators.ts`, `src/handler.ts` and `src/server.ts` are the public surface.
+- `src/pipeline.ts` runs a request through the stages in their order; the authentication, request shape
+  and response shape stages pass everything through. `src/routing/`, `src/health/`, `src/problem.ts`,
+  `src/request-context.ts` and `src/access-log.ts` are what it calls.
+- `tsup.config.ts` has one entry per export and `package-exports.test.ts` fails when an `exports` key
+  and a tsup entry disagree.
+
+## Contract cases
+
+The case files and `README.md` in `src/contract/` are copies, byte for byte, of
+`source/httpserver/openapi/testdata/contract/` in the Go repository (`vipengele/go`) at commit
+`518c7935fe4e75252e0afb898df35ec953b0080c`. They are the contract both servers keep, so a case or the
+README is changed in both repositories together, never in one. Biome does not format the JSON files.
+
+- `contract.test.ts` imports each case file by name, so a new one has to be added to its imports and
+  its `files` list, or none of its cases runs.
+- `cases.test-support.ts` rejects a member the README does not name.
+- `pending.test-support.ts` lists, by file and backlog item, the cases that cannot pass. A listed case
+  is run and has to fail an assertion, so a case that comes to pass is taken off the list. A listed case
+  whose `server` has a member the runner cannot configure is skipped. An unlisted case has to pass.
+- `SUPPORTED_SERVER_MEMBERS` in `runner.test-support.ts` names the `server` members the builder is
+  configured with.
+
+## Tests
+
+- The tests apply the decorators by hand in both dialects, since the test transform leaves `@` syntax
+  untouched.
+- `src/cloudflare/workerd.node.test.ts` runs the built package in the `workerd` binary without
+  compatibility flags, and `src/otel/isolation.node.test.ts` bundles the built entry points without
+  `@opentelemetry/api`. Both need `dist/`: `turbo.json` makes `test` depend on `build`.

@@ -8,15 +8,17 @@ Package paths are under `source/core/packages/`. ADR numbers refer to [adr/](adr
 
 ## What this is and where it runs
 
-A set of TypeScript libraries published to the public npm registry. They run inside somebody else's
-application, in a browser page or worker, in Node and in workerd, with whatever that process or page
-can already do. Nothing here is deployed and nothing listens on a network. The repository also holds the
-workflow that publishes the packages.
+A set of TypeScript libraries published to the public npm registry, private packages excepted. They run
+inside somebody else's application, in a browser page or worker, in Node and in workerd, with whatever
+that process or page can already do. Nothing here is deployed. `httpserver` answers the requests an
+application's host hands it, so in such an application anyone who can reach the host reaches it. The
+repository also holds the workflow that publishes the packages.
 
 ## What we protect
 
 1. The published packages: a release runs in every application that installs it.
-2. The access decision of `@vipengele/ts-core-auth`, which can be an application's whole access control.
+2. The access decision of `@vipengele/ts-core-auth`, which can be an application's whole access control,
+   and that `@vipengele/ts-core-httpserver` runs no handler of an Operation that declares security.
 3. The credentials applications hand to the HTTP client: OAuth2 client secrets, access tokens and
    refresh cookies.
 4. Secrets and personal data in what the logger, the reporter and the tracing helpers write or send.
@@ -25,14 +27,15 @@ workflow that publishes the packages.
 ## Who is trusted
 
 - **The application that uses a package**, with everything it configures: options, policies, processors,
-  detectors, an injected `fetch`. So is every script on its page and all code in its process, which share
+  detectors, an injected `fetch`, a server's documents, handlers and health checks. So is every script on its page and all code in its process, which share
   the global object, the browser storage and the channel between tabs with these packages.
 - **The application, to choose which hosts are called.** The HTTP client sends a request to the address it
   is given. What it guarantees is that a bearer token stays on the configured origin.
 - **The repository's maintainers, and the operator** who runs and configures the application.
 - **The owner's own tools** in CI: `gt`, `toleo`, `lydite` and `agentic-toolkit`.
 
-Pull request content, forks, issue text and anything fetched from the network are not trusted. Trust in a
+Pull request content, forks, issue text, anything fetched from the network and every request an HTTP
+server receives are not trusted. Trust in a
 party does not extend to the content of a change under review. That is untrusted whoever wrote it.
 
 ## Untrusted input
@@ -41,6 +44,11 @@ party does not extend to the content of a change under review. That is untrusted
 |---|---|---|
 | An identity token a caller presents | `auth/src/google/id-token-verifier.ts` | accepted only when every check passes; no option skips one (ADR 0042) |
 | Correlation and upstream IDs from a caller | `common/src/execution-context/validation.ts` | a malformed value is ignored; they are labels a caller claims and never decide access (ADR 0043) |
+| The target and method of a request to an HTTP server | `httpserver/src/pipeline.ts`, `httpserver/src/routing/` | the path is matched against the declared ones in linear time and decoded after matching; a broken escape is 400, an undeclared path 404 and an undeclared method 405; the query is not read. A handler gets path values as decoded strings, checked against no schema |
+| `X-Correlation-Id`, `X-Upstream-Id`, `X-Upstream-Service` and `X-Request-Id` of such a request | `httpserver/src/request-context.ts` | a malformed value is ignored, and a new Request ID drawn; they are labels and never decide access |
+| `traceparent`, `tracestate` and whatever else the application's propagator reads, with `./otel` | `httpserver/src/otel/server-tracing.ts` | trusted as the caller sent them, the trace ID and sampling flag included, and baggage the propagator reads is active while the request is answered; they are not read when a span is active already |
+| Any other header of such a request, `Host`, `Origin`, `Authorization` and `Cookie` included | `httpserver/src/pipeline.ts` | not read by the server, which checks no host or origin, and given to no handler; a `Tracing` given to the builder receives them all |
+| The body of such a request | `httpserver/src/cloudflare/to-worker.ts` | not read by the server, and no handler is given it |
 | Text and values an application logs, reports or redacts | `observability/src/logger/emit.ts`, `observability/src/errors/pipeline.ts`, `redaction/src/` | bounded, made JSON-safe and redacted; a string cannot make a built-in detector backtrack without limit (ADRs 0007, 0014) |
 | A value an application puts in a path parameter of the OpenAPI client | `openapi-client/src/parameters.ts` | percent-encoded, and a segment it would leave empty, `.` or `..` is refused before anything is sent, so it cannot change the route |
 | A problem body a server answers the OpenAPI client with | `openapi-client/src/answer.ts` | kept only when it parses to a JSON object, in a non-enumerable `problem` of the error, so it is in neither the message nor what logging or serializing the error writes (`openapi-client/src/errors.ts`); the HTTP client's body logging, when the application turns it on, redacts it like any body (ADR 0032) |
@@ -69,6 +77,18 @@ party does not extend to the content of a change under review. That is untrusted
 - URLs in free text are redacted before the text is truncated and before value detectors run over it. A
   cut or a detector that comes first can hide a password from the scan.
 - A verifier's refusal reason is for the application's log, never for the caller.
+- An HTTP server's access record holds the method, the path without the query and with the secrets of any
+  URL inside it redacted, the status and the duration, beside the context's Request ID, correlation and
+  upstream IDs, execution and principal fields and, redacted, its properties. A path parameter's value is
+  in the path, decoded and unmasked (`httpserver/src/access-log.ts`).
+- A server's span holds the method, the same path, the path template and the status, and the thrown error
+  of a request that failed with a server error, redacted with `secretKeys` and with URLs in its message
+  and stack redacted. It holds nothing else of the request's headers or query
+  (`httpserver/src/otel/server-tracing.ts`).
+- The text of an unexpected error of a handler is logged and never answered. A `RequestRefusedError`'s
+  `message` and `errors` are answered, its `cause` is not (`httpserver/src/pipeline.ts`).
+- The health endpoints are open to anyone, and each request runs the checks. A failed check's name and
+  error are logged, and the answer is one word (`httpserver/src/health/health.ts`).
 
 ## Mechanisms to reuse
 

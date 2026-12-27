@@ -1,4 +1,166 @@
 # @vipengele/ts-core-httpserver
 
-An HTTP server that binds OpenAPI 3.1 documents to handlers. The package is private and exports
-nothing.
+An HTTP server that binds OpenAPI 3.1 documents to handlers. It routes each request to the handler of
+the operation its document declares, answers health probes, and refuses everything else. It refuses
+to build when the documents and the handlers disagree.
+
+The package is private: it is not published to npm, and only packages of `source/core` can depend on
+it. ESM only, side-effect free. It runs in Node 24+, the browser and workerd (without
+`nodejs_compat`).
+
+| Entry point | What it holds |
+|-------------|---------------|
+| `@vipengele/ts-core-httpserver` | `HttpServer`, the decorators, the request, response and tracing types, the errors and their guards |
+| `@vipengele/ts-core-httpserver/cloudflare` | `toWorker`, for Cloudflare Workers |
+| `@vipengele/ts-core-httpserver/otel` | `serverTracing`, which needs the optional peer `@opentelemetry/api` |
+
+## Usage
+
+```ts
+import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { GET, type HttpRequest, type HttpResponse, HttpServer, RequestRefusedError } from "@vipengele/ts-core-httpserver";
+import { toWorker } from "@vipengele/ts-core-httpserver/cloudflare";
+import { serverTracing } from "@vipengele/ts-core-httpserver/otel";
+import { createConsoleSink, Logging } from "@vipengele/ts-core-observability/logger";
+
+Logging.configure((logging) => logging.addSink(createConsoleSink()).addLevels({ "vipengele.httpserver": "info" }));
+
+const document = {
+  openapi: "3.1.0",
+  info: { title: "pets", version: "1" },
+  paths: {
+    "/pets/{id}": {
+      get: {
+        operationId: "getPet",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { 200: { description: "The pet." } },
+      },
+    },
+  },
+};
+
+class Pets {
+  readonly #names = new Map([["1", "Rex"]]);
+
+  @GET("/pets/{id}")
+  async get(_ctx: ExecutionContext, { path }: HttpRequest<{ path: { id: string } }>): Promise<HttpResponse<{ name: string }> | Response> {
+    const name = this.#names.get(path.id);
+    if (name === undefined) {
+      throw new RequestRefusedError({ status: 404, code: "pet_not_found", message: "no such pet" });
+    }
+    return { body: { name } };
+  }
+}
+
+const server = HttpServer.builder()
+  .documents(document)
+  .controllers(new Pets())
+  .readiness("database", async () => {
+    // Throw or reject when the database cannot be reached.
+  })
+  .tracing(serverTracing())
+  .build();
+
+export default toWorker(server);
+```
+
+## The builder
+
+| Method | Meaning |
+|--------|---------|
+| `documents(...parsed)` | OpenAPI 3.1 documents, each an already parsed object: the package reads no JSON or YAML text. |
+| `controllers(...instances)` | Registers the decorated methods of each instance, called with it as `this`. |
+| `handler(method, path, fn)` | Registers one handler: the method in upper case, the path as its document writes it. |
+| `catchAll(fn)` | Serves every declared operation that has no handler of its own. |
+| `liveness(name, check)`, `readiness(name, check)` | Adds a health check. A name is used once across both. |
+| `logger(logger)` | The logger the records go to, in place of the category `vipengele.httpserver`. |
+| `tracing(tracing)` | What traces the requests, such as `serverTracing()`. |
+| `build()` | Returns the `HttpServer`. |
+
+The decorators `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` and `OPTIONS` work under the standard
+dialect and under `experimentalDecorators`. A decorated method states its return type, such as
+`Promise<HttpResponse<R> | Response>`: a narrower or inferred one does not type-check. A static or private method
+cannot be decorated.
+
+`server.handle({ method, target, headers, body })` answers one request, as `toWorker` does with each.
+`target` is the request target as the host received it.
+
+## Start-up errors
+
+`build()` throws `HttpServerStartupError` (`code` `httpserver.startup`, guard
+`isHttpServerStartupError`), listing every problem in its message and in `problems`, each with a
+`kind`, the index of the `document`, a JSON Pointer and a message.
+
+| `kind` | The problem |
+|--------|-------------|
+| `invalid_document` | A document is not valid OpenAPI 3.1, in the parts the server reads. |
+| `duplicate_operation` | One method and path is declared twice, the names of path parameters aside. |
+| `dynamic_ref`, `external_ref` | A use of `$dynamicRef`, or a `$ref` that leaves its document. |
+| `reserved_path` | A document declares `/livez` or `/readyz`. |
+| `missing_handler` | A declared operation has no handler, and there is no `catchAll`. |
+| `unknown_operation`, `duplicate_handler` | A handler names no declared operation, or one that has a handler. |
+
+A misused builder method throws `HttpServerConfigError` (`code` `httpserver.config`, guard
+`isHttpServerConfigError`).
+
+## Requests
+
+- Paths are matched as the document writes them, segment by segment; its `servers` are not read. Of the
+  paths that match, the one with more literal text at the first segment where they differ wins.
+- `HEAD` is served by the `GET` handler where the path declares no `HEAD`.
+- A handler is given `request.path`, the decoded path parameters as strings, and `request.operation`:
+  the id, method, path, declared security and response examples. `query`, `header`, `cookie` and
+  `body` are `undefined`, and the request body is not read.
+- A handler's request and response types are its author's claim: nothing checks a request or a response
+  against the document's schemas.
+- An operation whose effective `security` is neither absent nor `[]` is answered 401 and its handler
+  does not run. The server has no authenticator or authorizer, and logs one warning that says so at its
+  first request.
+- The server checks neither the `Host` nor the `Origin` of a request, and answers no CORS preflight of
+  its own.
+
+A handler returns `{ status?, headers?, body? }`, with status 200 by default and the body sent as JSON,
+or a `Response`, sent as it is but for the Request ID.
+
+## Refusals
+
+A handler refuses a request by throwing `RequestRefusedError` (`status`, `code`, `message`, and
+optionally `headers` and `errors`, with a `cause` for the logs; guard `isRequestRefusedError`). The
+answer is `application/problem+json` (RFC 9457), with `type`, `title`, `status`, `detail` (the
+message), `instance` (the decoded path), `code`, `request_id` and `errors`. `message` and `errors` reach
+the client. The server's own refusals have the same shape: 400 `bad_request` for a broken escape in
+the path, 401 `unauthorized`, 404 `not_found` and 405 `method_not_allowed` with `Allow`.
+
+Anything else a handler throws is logged and answered 500 `internal_error`, with nothing of the thrown
+value in the answer.
+
+## Health
+
+`/livez` runs the liveness checks and `/readyz` runs all checks, in parallel, each with a 2 second
+limit. A check fails by throwing, rejecting or running out of time. The answer is one line of
+`text/plain`: `ok` with 200, or `down` (a liveness check failed) or `unready` (a readiness check
+failed) with 503. A failed check is logged as a warning and nothing of its error is answered. Another
+method is answered 405 in plain text, not problem details. No credentials are asked for.
+
+## Records and request IDs
+
+Each request runs in an `ExecutionContext` of its own, which continues the caller's `X-Correlation-Id`,
+`X-Upstream-Id` and `X-Upstream-Service` when they are well formed. Its Request ID is the inbound
+`X-Request-Id` when well formed, else a new one, and is on every response.
+
+Nothing is written until logging is configured with a sink, the warning about secured operations
+included. Each request writes one `http request` record at `info`, below the default level `warn`, so
+the category `vipengele.httpserver` needs the level `info` as in the usage example. The record has
+`method`, `path` (no query, the secrets of any URL inside it redacted), `status` and `duration` in
+nanoseconds, which can be 0 on Workers, beside the context's `request_id`, `correlation_id` and other
+identity fields. A path parameter's value is in the path, decoded and unmasked.
+
+A thrown error that is not a refusal is one `http handler error` record more, at `error`, as is the
+`cause` of a refusal whose status is 500 or more. An `Error`'s message and stack are written as thrown.
+
+## Tracing
+
+`tracing(serverTracing())` opens one server span per request, health paths excepted, named by the
+method and the path template. It continues the trace the application's registered OpenTelemetry
+propagator reads from the request headers, or annotates the span that is already active. The request's
+context holds the span. The package registers no provider, exporter or propagator.
