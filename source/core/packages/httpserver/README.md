@@ -147,12 +147,11 @@ limit. A check fails by throwing, rejecting or running out of time. The answer i
 failed) with 503. A failed check is logged as a warning and nothing of its error is answered. Another
 method is answered 405 in plain text, not problem details. No credentials are asked for.
 
-The last outcome of each check answers for one second, so requests in that second neither run it nor
-log its failure again. While a check runs, other requests wait for its outcome. A run whose request
-the host ended is replaced after the 2 second limit, and a request that has waited 4 seconds on others
-counts the check as failed, without a warning. A request is answered within about 6 seconds. A check is
-called with the context and an `AbortSignal`, which is aborted when the outcome settles, the time
-limit included. Pass it on, or a check that timed out keeps its connection:
+The endpoints are open to anyone and each request runs the checks, so a flood of requests loads what
+the checks reach. [Issue #283](https://github.com/vipengele/typescript/issues/283) tracks it.
+
+A check is called with the context and an `AbortSignal`, which is aborted when the outcome settles, the
+time limit included. Pass it on, or a check that timed out keeps its connection:
 
 ```ts
 builder.readiness("search", async (_ctx, signal) => {

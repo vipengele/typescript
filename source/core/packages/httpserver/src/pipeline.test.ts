@@ -2,7 +2,7 @@
 import { ExecutionContext, requestIdKey } from "@vipengele/ts-core-common/execution-context";
 import { HttpClient } from "@vipengele/ts-core-http";
 import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Handler, HttpServer, RequestRefusedError, type ServerRequest } from "./index";
 
 const info = { title: "t", version: "1" };
@@ -215,19 +215,39 @@ describe("HttpServer.handle", () => {
     expect(errorRecords()).toEqual([]);
   });
 
-  it("keeps the outcome of a health check between requests, per server", async () => {
-    let runs = 0;
-    const builder = HttpServer.builder().liveness("up", () => {
-      runs += 1;
-    });
-    const server = builder.build();
+  it("answers a health request whatever becomes of a check another request left unsettled", async () => {
+    // Time stands still until the test moves it, so an answer that waits on a timer never comes.
+    vi.useFakeTimers();
+    try {
+      const db = vi.fn(() => Promise.resolve()).mockImplementationOnce(() => new Promise(() => {}));
+      const server = HttpServer.builder().readiness("db", db).logger(logger).build();
+      const probe = async () => (await server.handle(request("GET", "/readyz"))).status;
 
-    await server.handle(request("GET", "/livez"));
-    await server.handle(request("GET", "/livez"));
-    expect(runs).toBe(1);
+      const abandoned = probe();
+      expect(await probe()).toBe(200);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await abandoned).toBe(503);
+      expect(await probe()).toBe(200);
+      expect(db).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
-    await builder.build().handle(request("GET", "/livez"));
-    expect(runs).toBe(2);
+  it("gives overlapping health requests the outcome of their own run", async () => {
+    const settle: { pass: () => void; fail: (error: Error) => void }[] = [];
+    const server = HttpServer.builder()
+      .readiness("db", () => new Promise<void>((pass, fail) => settle.push({ pass, fail })))
+      .logger(logger)
+      .build();
+
+    const answers = [server.handle(request("GET", "/readyz")), server.handle(request("GET", "/readyz"))];
+    expect(settle).toHaveLength(2);
+    settle[1]?.pass();
+    expect((await answers[1])?.status).toBe(200);
+    settle[0]?.fail(new Error("down"));
+
+    expect((await answers[0])?.status).toBe(503);
   });
 
   it("serves an operation that opts out of security", async () => {

@@ -94,10 +94,10 @@ party does not extend to the content of a change under review. That is untrusted
   (`httpserver/src/otel/server-tracing.ts`).
 - The text of an unexpected error of a handler is logged and never answered. A `RequestRefusedError`'s
   `message` and `errors` are answered, its `cause` is not (`httpserver/src/pipeline.ts`).
-- The health endpoints are open to anyone. The settled outcome of a check answers for one second, and
-  requests that overlap before it settles wait for it, so a flood runs a check once at a time. A run
-  that has not settled after 2 seconds is replaced. When a run fails, the check's name and error are
-  logged, and the answer is one word (`httpserver/src/health/health.ts`).
+- The health endpoints are open to anyone, and each request runs the checks, so a flood loads what they
+  reach. [Issue #283](https://github.com/vipengele/typescript/issues/283) tracks it, and a finding about
+  it defers to that issue. A failed check's name and error are logged, and the answer is one word
+  (`httpserver/src/health/health.ts`).
 
 ## Mechanisms to reuse
 

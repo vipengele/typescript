@@ -96,24 +96,20 @@ const server = HttpServer.builder()
   .readiness("stuck", () => new Promise(() => {}))
   .build();
 
-// No operation of this one is secured, so it says which paths and methods exist.
-const open = HttpServer.builder()
-  .documents({ openapi: "3.1.0", info: { title: "open", version: "1" }, paths: { "/stream": { get: ok } } })
-  .handler("GET", "/stream", async () => ({}))
-  .build();
-
-// The path /runs says how often the slow check ran.
+// No operation of this one is secured, so it says which paths and methods exist. The first run of its
+// check never settles, and /runs says how often the check ran.
 let runs = 0;
-const slow = HttpServer.builder()
-  .documents({ openapi: "3.1.0", info: { title: "slow", version: "1" }, paths: { "/runs": { get: ok } } })
+const open = HttpServer.builder()
+  .documents({ openapi: "3.1.0", info: { title: "open", version: "1" }, paths: { "/stream": { get: ok }, "/runs": { get: ok } } })
+  .handler("GET", "/stream", async () => ({}))
   .handler("GET", "/runs", async () => ({ body: runs }))
-  .readiness("slow", async () => {
+  .readiness("hangs once", () => {
     runs += 1;
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    return runs === 1 ? new Promise(() => {}) : undefined;
   })
   .build();
 
-const workers = { secured: toWorker(server), unsecured: toWorker(open), slow: toWorker(slow) };
+const workers = { secured: toWorker(server), unsecured: toWorker(open) };
 
 export default { fetch: (request) => workers[request.headers.get("X-Server") ?? "secured"].fetch(request) };
 `;
@@ -272,10 +268,18 @@ test("liveness answers ok, and a readiness check over its time limit makes ready
   expect([ready.status, await ready.text()]).toEqual([503, "unready\n"]);
 }, 10_000);
 
-test("overlapping health requests are all answered from one run of a slow check", async () => {
-  const headers = { "X-Server": "slow" };
-  const responses = await Promise.all(Array.from({ length: 10 }, () => fetch(`${url}/readyz`, { headers })));
+test("a client that disconnects in mid-check does not delay the answer to another probe", async () => {
+  const headers = { "X-Server": "unsecured" };
+  // Well under the time limit of a check, which an answer that waits on the hanging run would take.
+  const probe = async () => (await fetch(`${url}/readyz`, { headers, signal: AbortSignal.timeout(1000) })).text();
+  const client = new AbortController();
+  const disconnected = expect(fetch(`${url}/readyz`, { headers, signal: client.signal })).rejects.toThrow("aborted");
+  await expect.poll(async () => (await fetch(`${url}/runs`, { headers })).json()).toBe(1);
 
-  expect(await Promise.all(responses.map((response) => response.text()))).toEqual(Array(10).fill("ok\n"));
-  expect(await (await fetch(`${url}/runs`, { headers })).json()).toBe(1);
+  const during = probe();
+  client.abort();
+  const after = probe();
+
+  expect(await Promise.all([during, after])).toEqual(["ok\n", "ok\n"]);
+  await disconnected;
 });

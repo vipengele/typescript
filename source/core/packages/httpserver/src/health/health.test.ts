@@ -1,9 +1,9 @@
 import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { HealthCheck } from "../builder";
-import { createHealth, type HealthOptions, type HealthRequest } from "./health";
+import { type HealthRequest, healthResponse } from "./health";
 
 const sink = createTestSink();
 const logger = Logging.createProvider((b) => b.ignoreEnvironment().addSink(sink).redaction(null)).logger("test");
@@ -14,25 +14,21 @@ const fail: HealthCheck = async () => {
 };
 const hang: HealthCheck = () => new Promise<void>(() => {});
 
-type Overrides = Partial<HealthRequest & Pick<HealthOptions, "clock" | "scheduler">>;
-
-/** The health answers of a new server; every call asks that server. */
-function serverOf({ clock, scheduler }: Overrides, liveness = {}, readiness = {}) {
-  const health = createHealth({
+function ask(overrides: Partial<Omit<HealthRequest, "liveness" | "readiness">>, liveness = {}, readiness = {}) {
+  return healthResponse({
+    context: ExecutionContext.root(),
+    path: "/readyz",
+    method: "GET",
     logger,
-    clock,
-    scheduler,
+    ...overrides,
     liveness: new Map<string, HealthCheck>(Object.entries(liveness)),
     readiness: new Map<string, HealthCheck>(Object.entries(readiness)),
   });
-  return ({ context = ExecutionContext.root(), path = "/readyz", method = "GET" }: Overrides = {}) => health({ context, path, method });
 }
-
-const ask = (overrides: Overrides, liveness = {}, readiness = {}) => serverOf(overrides, liveness, readiness)(overrides);
 
 const failures = () => sink.records.map(({ level, message, attributes, error }) => [level, message, attributes.check, error?.message]);
 
-describe("createHealth", () => {
+describe("healthResponse", () => {
   beforeEach(() => {
     sink.clear();
   });
@@ -158,7 +154,7 @@ describe("createHealth", () => {
     const time = createManualTime();
     let signal: AbortSignal | undefined;
     const answer = ask(
-      time,
+      { scheduler: time.scheduler },
       {},
       {
         stuck: (_: ExecutionContext, given: AbortSignal) => {
@@ -174,157 +170,5 @@ describe("createHealth", () => {
     await answer;
 
     expect(signal?.aborted).toBe(true);
-  });
-
-  it("answers from a settled outcome for a second, then runs the check again", async () => {
-    const time = createManualTime();
-    const live = vi.fn(pass);
-    const db = vi.fn(fail);
-    const probe = serverOf(time, { live }, { db });
-    await probe();
-
-    await time.advance(999);
-    const repeated = await probe();
-
-    expect([repeated.status, await repeated.text()]).toEqual([503, "unready\n"]);
-    expect((await probe({ path: "/livez" })).status).toBe(200);
-    expect([live.mock.calls.length, db.mock.calls.length, sink.records.length]).toEqual([1, 1, 1]);
-
-    await time.advance(1);
-    await probe();
-
-    expect([live.mock.calls.length, db.mock.calls.length, sink.records.length]).toEqual([2, 2, 2]);
-  });
-
-  it("keeps a timeout for a second from when it settled", async () => {
-    const time = createManualTime();
-    const stuck = vi.fn(hang);
-    const probe = serverOf(time, {}, { stuck });
-    const first = probe();
-    await time.advance(2000);
-    await first;
-
-    await time.advance(999);
-
-    expect((await probe()).status).toBe(503);
-    expect(stuck).toHaveBeenCalledTimes(1);
-    expect(sink.records).toHaveLength(1);
-  });
-
-  it("runs the check again when the clock has gone back", async () => {
-    let now = 5000;
-    const live = vi.fn(pass);
-    const probe = serverOf({ clock: () => now }, { live });
-    await probe();
-
-    now = 4000;
-    await probe();
-    await probe();
-
-    expect(live).toHaveBeenCalledTimes(2);
-  });
-
-  it("runs a hanging check once for requests that overlap, and once more after its outcome expired", async () => {
-    const time = createManualTime();
-    const stuck = vi.fn(hang);
-    const probe = serverOf(time, {}, { stuck });
-
-    for (const runs of [1, 2]) {
-      const answers = Promise.all(Array.from({ length: 20 }, () => probe()));
-      await time.advance(2050);
-
-      expect((await answers).map(({ status }) => status)).toEqual(Array(20).fill(503));
-      expect([stuck.mock.calls.length, sink.records.length]).toEqual([runs, runs]);
-      expect(time.pendingSleeps).toBe(0);
-      await time.advance(1000);
-    }
-  });
-
-  it("answers a waiting request with the outcome of the run under way", async () => {
-    const time = createManualTime();
-    const slow = vi.fn<HealthCheck>(() => time.scheduler.sleep(120));
-    const probe = serverOf(time, { slow });
-    const answers = Promise.all([probe(), probe()]);
-
-    await time.advance(150);
-
-    expect((await answers).map(({ status }) => status)).toEqual([200, 200]);
-    expect(slow).toHaveBeenCalledTimes(1);
-  });
-
-  it("replaces a run that never settles after 2 seconds, and keeps the newer outcome when it settles late", async () => {
-    const time = createManualTime();
-    // The time limit of the first run fires only when the test says so, as if its request had been ended.
-    let expire = () => {};
-    const sleep = vi.fn(time.scheduler.sleep).mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          expire = resolve;
-        }),
-    );
-    const db = vi.fn(pass).mockImplementationOnce(hang);
-    const probe = serverOf({ clock: time.clock, scheduler: { sleep } }, {}, { db });
-    const abandoned = probe();
-    const waiting = Promise.all([probe(), probe()]);
-
-    await time.advance(1999);
-    expect(db).toHaveBeenCalledTimes(1);
-    await time.advance(1);
-    expect((await waiting).map(({ status }) => status)).toEqual([200, 200]);
-    expect(db).toHaveBeenCalledTimes(2);
-
-    expire();
-    expect((await abandoned).status).toBe(503);
-    expect((await probe()).status).toBe(200);
-    expect(db).toHaveBeenCalledTimes(2);
-  });
-
-  it("leaves the claim of a newer run in place when the run it replaced settles", async () => {
-    const time = createManualTime();
-    let now = 5000;
-    const db = vi.fn(hang).mockImplementationOnce(() => time.scheduler.sleep(100));
-    const probe = serverOf({ clock: () => now, scheduler: time.scheduler }, {}, { db });
-    const older = probe();
-    // The clock went back, so the claim of the first run is ignored.
-    now = 4000;
-    const newer = probe();
-    expect(db).toHaveBeenCalledTimes(2);
-
-    await time.advance(100);
-    expect((await older).status).toBe(200);
-    const waiting = probe();
-    await time.advance(2000);
-
-    expect([(await newer).status, (await waiting).status]).toEqual([503, 503]);
-    expect(db).toHaveBeenCalledTimes(2);
-  });
-
-  it("counts a check as failed after waiting 4 seconds on others", async () => {
-    const time = createManualTime();
-    const stuck = vi.fn(hang);
-    // A clock that stands still never expires the claim, as a row of abandoned runs would not.
-    const sleep: typeof time.scheduler.sleep = (ms, signal) => (ms === 2000 ? new Promise(() => {}) : time.scheduler.sleep(ms, signal));
-    const probe = serverOf({ clock: () => 0, scheduler: { sleep } }, {}, { stuck });
-    void probe();
-    const settled = vi.fn();
-    const waiting = probe().then(settled);
-
-    await time.advance(3999);
-    expect(settled).not.toHaveBeenCalled();
-    await time.advance(1);
-    await waiting;
-
-    expect(settled).toHaveBeenCalledWith(expect.objectContaining({ status: 503 }));
-    expect(stuck).toHaveBeenCalledTimes(1);
-  });
-
-  it("shares no outcome between two servers", async () => {
-    const time = createManualTime();
-    const db = vi.fn(fail);
-
-    await ask(time, {}, { db });
-    await ask(time, {}, { db });
-
-    expect(db).toHaveBeenCalledTimes(2);
   });
 });
