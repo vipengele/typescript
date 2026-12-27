@@ -1,0 +1,169 @@
+import { ExecutionContext, requestIdKey } from "@vipengele/ts-core-common/execution-context";
+import { Logging } from "@vipengele/ts-core-observability/logger";
+import { type DeclaredOperation, operationKey } from "./document";
+import { isRequestRefusedError, RequestRefusedError } from "./errors";
+import type { HttpRequest, HttpResponse } from "./handler";
+import { forbidsBody, isFinalStatus, problemResponse } from "./problem";
+import { createMatcher, type Match } from "./routing/matcher";
+import { decodePath, isEscapedWell, pathOfTarget } from "./routing/target";
+import type { ServerDefinition } from "./server";
+
+/** A request as a host received it. */
+export type ServerRequest = {
+  readonly method: string;
+  /** The request target as sent: a path and query, an absolute URL, or `*`. */
+  readonly target: string;
+  readonly headers: Headers;
+  /** The body as it arrives, when there is one. */
+  readonly body?: ReadableStream<Uint8Array> | null;
+};
+
+/**
+ * Returns what answers the requests of a server: the stages a request goes through, in their order.
+ * The answer never rejects.
+ */
+export function createPipeline(definition: ServerDefinition): (request: ServerRequest) => Promise<Response> {
+  const match = createMatcher(definition.operations);
+  const logger = definition.logger ?? Logging.logger("vipengele.httpserver");
+  // Said by the first request: building a server draws no ID, which a record needs.
+  let unsaid = definition.operations.some(isSecured);
+
+  async function serve(context: ExecutionContext, path: string, found: Match | undefined): Promise<Response> {
+    harden(path);
+    answerHealth();
+    authenticate();
+    const { operation, params } = declared(found);
+    authorize(operation);
+    checkRequest();
+    const handler = definition.handlers.get(operationKey(operation.method, operation.template.path)) ?? definition.catchAll;
+    const request: HttpRequest = {
+      path: params,
+      query: undefined,
+      header: undefined,
+      cookie: undefined,
+      body: undefined,
+      operation: {
+        id: operation.id,
+        method: operation.method,
+        path: operation.template.path,
+        security: operation.security,
+        examples: operation.examples,
+      },
+    };
+    // `build` has seen to it that an operation without a handler has a catchAll.
+    return checkResponse(toResponse(await (handler as NonNullable<typeof handler>)(context, request)));
+  }
+
+  return async ({ method, target }) => {
+    const path = pathOfTarget(target);
+    const found = match(method, path);
+    const instance = decodePath(path);
+    const { context, requestId } = createRequestContext(entryPointOf(found?.operation));
+    if (unsaid) {
+      unsaid = false;
+      logger.warn(context, "every request to a secured operation is answered 401: the server needs an authenticator and an authorizer");
+    }
+
+    let response: Response;
+    try {
+      response = await serve(context, path, found);
+    } catch (thrown) {
+      const refused = isRequestRefusedError(thrown);
+      const refusal = refused ? thrown : new RequestRefusedError({ status: 500, code: "internal_error", message: "internal server error" });
+      // A refusal is the handler's own answer, so only the cause of a server error is news.
+      if (!refused || (thrown.cause !== undefined && !(isFinalStatus(thrown.status) && thrown.status < 500))) {
+        logger.error(context, "http handler error", refused ? thrown.cause : thrown, { method, path: instance, code: refusal.code });
+      }
+      response = problemResponse(refusal, instance, requestId);
+    }
+    return method === "HEAD" ? withoutBody(response) : response;
+  };
+}
+
+/** The execution context and the Request ID of one request. */
+function createRequestContext(entryPoint: string): { context: ExecutionContext; requestId: string } {
+  const context = ExecutionContext.root().newUnitOfWork(entryPoint);
+  const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  context.set(requestIdKey, requestId);
+  return { context, requestId };
+}
+
+function entryPointOf(operation: DeclaredOperation | undefined): string {
+  if (operation === undefined) {
+    return "http.unmatched";
+  }
+  return operation.id || `${operation.method} ${operation.template.path}`;
+}
+
+/** The hardening stage: what a request must satisfy whatever it asks for. */
+function harden(path: string): void {
+  if (!isEscapedWell(path)) {
+    throw new RequestRefusedError({ status: 400, code: "bad_request", message: "bad request" });
+  }
+}
+
+/** The health stage: every path goes on to the operations. */
+function answerHealth(): void {}
+
+/** The authentication stage: no caller is established. */
+function authenticate(): void {}
+
+/** The routing stage: the operation declared for the request, or a 404 or 405. */
+function declared(found: Match | undefined): Match & { readonly operation: DeclaredOperation } {
+  if (found === undefined) {
+    throw new RequestRefusedError({ status: 404, code: "not_found", message: "not found" });
+  }
+  const { operation } = found;
+  if (operation === undefined) {
+    throw new RequestRefusedError({
+      status: 405,
+      code: "method_not_allowed",
+      message: "method not allowed",
+      headers: { Allow: found.allow.join(", ") },
+    });
+  }
+  return { ...found, operation };
+}
+
+function isSecured({ security }: DeclaredOperation): boolean {
+  return security.length > 0;
+}
+
+/** The authorization stage: with no caller to ask about, a secured operation is open to nobody. */
+function authorize(operation: DeclaredOperation): void {
+  if (isSecured(operation)) {
+    throw new RequestRefusedError({ status: 401, code: "unauthorized", message: "authentication required" });
+  }
+}
+
+/** The request shape stage: nothing of the request but its path parameters is read. */
+function checkRequest(): void {}
+
+/** The response shape stage: every response goes out as it is. */
+function checkResponse(response: Response): Response {
+  return response;
+}
+
+function toResponse(result: HttpResponse | Response): Response {
+  if (result instanceof Response) {
+    return result;
+  }
+  const { status = 200, headers, body } = result;
+  if (!isFinalStatus(status)) {
+    throw new RangeError(`a handler answered the status ${status}`);
+  }
+  const merged = new Headers(headers);
+  if (body === undefined || forbidsBody(status)) {
+    return new Response(null, { status, headers: merged });
+  }
+  if (!merged.has("Content-Type")) {
+    merged.set("Content-Type", "application/json");
+  }
+  return new Response(JSON.stringify(body), { status, headers: merged });
+}
+
+function withoutBody(response: Response): Response {
+  // A body a handler has locked cannot be cancelled, and is the handler's to end.
+  response.body?.cancel().catch(() => undefined);
+  return new Response(null, response);
+}

@@ -2,6 +2,7 @@ import type { Logger } from "@vipengele/ts-core-observability/logger";
 import { type HealthCheck, HttpServerBuilder, type Tracing } from "./builder";
 import type { DeclaredOperation } from "./document";
 import type { Handler } from "./handler";
+import { createPipeline, type ServerRequest } from "./pipeline";
 
 /** Everything a built server serves. It never changes. */
 export type ServerDefinition = {
@@ -22,9 +23,17 @@ export class HttpServer {
   /** Framework-internal: what the request pipeline reads. */
   readonly definition: ServerDefinition;
 
+  readonly #answer: (request: ServerRequest) => Promise<Response>;
+
   /** Framework-internal: a server comes from {@link HttpServerBuilder.build}. */
   constructor(definition: ServerDefinition) {
     this.definition = Object.freeze(definition);
+    this.#answer = createPipeline(this.definition);
+  }
+
+  /** Answers a request, as a host adapter does. It never rejects: a failure is a response. */
+  handle(request: ServerRequest): Promise<Response> {
+    return this.#answer(request);
   }
 
   static builder(): HttpServerBuilder {
