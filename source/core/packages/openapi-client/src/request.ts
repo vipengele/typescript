@@ -5,8 +5,8 @@ import { type ParameterStyles, type ParameterValues, writeParameters } from "./p
 import type {
   ApiShape,
   ContentOf,
-  Essence,
   HandledStatus,
+  JsonCoveringMediaType,
   JsonMediaType,
   Method,
   NonEmpty,
@@ -14,6 +14,7 @@ import type {
   NonJsonMediaType,
   OperationAt,
   OperationShape,
+  OverlappingMediaType,
   ParameterStyle,
   PathsWith,
   SuccessMediaType,
@@ -45,25 +46,21 @@ type BodyArguments<Operation extends OperationShape> = {
     : [value: [JsonMediaType<MediaType>] extends [never] ? HttpBody : Operation["body"][MediaType], mediaType: MediaType];
 }[keyof Operation["body"] & string];
 
-/** The JSON body of `Content`, or `never` when it declares none. */
-type JsonBodyOf<Content> = Content[JsonMediaType<keyof Content> & keyof Content];
+/** The declared values of `Content` that a parsed JSON body can have, or `never` when none of its media types covers JSON. */
+type JsonBodyOf<Content> = Content[JsonCoveringMediaType<keyof Content> & keyof Content];
 
-/** The body of `Content` read as `Accepted`, or `never` when it does not declare that media type. */
-type AcceptedBodyOf<Content, Accepted extends string> = Accepted extends keyof Content ? NonJsonBody<Accepted> : never;
-
-/**
- * The declared value of `Accepted` when it is a range that can cover JSON: a JSON refusal in it is
- * parsed, not read as a Blob.
- */
-type JsonInRangeOf<Content, Accepted extends string> = Accepted extends keyof Content
-  ? Essence<Accepted> extends "*/*" | "application/*"
-    ? Content[Accepted]
-    : never
+/** What a body read as `Accepted` is, or `never` when none of the declared `MediaTypes` overlaps it. */
+type AcceptedBodyOf<MediaTypes, Accepted extends string> = Accepted extends string
+  ? [OverlappingMediaType<MediaTypes, Accepted>] extends [never]
+    ? never
+    : NonJsonBody<Accepted>
   : never;
 
 /**
  * What the body of an answer is read as, or `never` when the call cannot return that answer because
- * it reads none of the declared media types. A 304 has no body, whatever a range or `default` declares.
+ * it reads none of the declared media types. This restates the rule of `readAnswer`: JSON is parsed
+ * without `accept`, and for a refusal whatever is accepted. A 304 has no body, whatever a range or
+ * `default` declares.
  */
 type BodyOf<Operation extends OperationShape, Status extends number, Accepted extends string> = Status extends 304
   ? undefined
@@ -72,11 +69,10 @@ type BodyOf<Operation extends OperationShape, Status extends number, Accepted ex
     : [Accepted] extends [never]
       ? JsonBodyOf<ContentOf<Operation, Status>>
       : Status extends SuccessStatus<Operation>
-        ? AcceptedBodyOf<ContentOf<Operation, Status>, Accepted>
+        ? AcceptedBodyOf<keyof ContentOf<Operation, Status>, Accepted>
         :
-            | AcceptedBodyOf<ContentOf<Operation, Status>, Accepted>
             | JsonBodyOf<ContentOf<Operation, Status>>
-            | JsonInRangeOf<ContentOf<Operation, Status>, Accepted>;
+            | AcceptedBodyOf<Exclude<keyof ContentOf<Operation, Status>, JsonMediaType<keyof ContentOf<Operation, Status>>>, Accepted>;
 
 /**
  * What a call of `Operation` returns: one member per status, so comparing `status` narrows `body`.

@@ -24,6 +24,9 @@ type HandWrittenApi = {
   "/any": { get: Shape<{ 200: { "*/*": Thing }; 404: { "*/*": NotFound } }> };
   "/applications": { get: Shape<{ 200: { "Application/*; q=1": Thing }; 404: { "Application/*; q=1": NotFound } }> };
   "/images": { get: Shape<{ 200: { "image/*": Thing }; 404: { "image/*": NotFound } }> };
+  "/text-refusal": { get: Shape<{ 200: { "*/*": Thing; "image/*": Thing }; 404: { "text/plain": string } }> };
+  "/any-refusal": { get: Shape<{ 200: { "application/json": Thing; "text/csv": string }; 404: { "*/*": NotFound } }> };
+  "/json-refusal": { get: Shape<{ 200: { "*/*": Thing }; 201: { "application/json": Thing }; 404: { "application/json": NotFound } }> };
 };
 type Shape<Answers extends OperationShape["answers"]> = {
   path: Record<never, never>;
@@ -507,6 +510,58 @@ describe("an answer", () => {
       const images = await handWrittenApi.get("/images").accept("image/*").handle(404).send(ctx);
       expectTypeOf(images.body).not.toBeAny();
       expectTypeOf(images.body).toEqualTypeOf<Blob>();
+    });
+  });
+
+  test("of a refusal inside the accepted range is read as that range", () => {
+    checked(async () => {
+      const answer = await handWrittenApi.get("/text-refusal").accept("*/*").handle(404).send(ctx);
+      expectTypeOf(answer.status).toEqualTypeOf<200 | 404>();
+      if (answer.status === 404) {
+        expectTypeOf(answer.body).not.toBeAny();
+        expectTypeOf(answer.body).toEqualTypeOf<Blob>();
+      }
+    });
+  });
+
+  test("of a refusal under a range that covers JSON is its declared value, with or without accept", () => {
+    checked(async () => {
+      const json = await handWrittenApi.get("/any-refusal").handle(404).send(ctx);
+      expectTypeOf(json.status).toEqualTypeOf<200 | 404>();
+      if (json.status === 404) {
+        expectTypeOf(json.body).not.toBeAny();
+        expectTypeOf(json.body).toEqualTypeOf<NotFound>();
+      }
+
+      const csv = await handWrittenApi.get("/any-refusal").accept("text/csv").handle(404).send(ctx);
+      expectTypeOf(csv.status).toEqualTypeOf<200 | 404>();
+      if (csv.status === 404) {
+        expectTypeOf(csv.body).not.toBeAny();
+        expectTypeOf(csv.body).toEqualTypeOf<string | NotFound>();
+      }
+    });
+  });
+
+  test("declared as JSON inside the accepted range is a Blob for a 2xx, and its declared value for a refusal", () => {
+    checked(async () => {
+      const answer = await handWrittenApi.get("/json-refusal").accept("*/*").handle(404).send(ctx);
+      expectTypeOf(answer.status).toEqualTypeOf<200 | 201 | 404>();
+      if (answer.status === 201) {
+        expectTypeOf(answer.body).not.toBeAny();
+        expectTypeOf(answer.body).toEqualTypeOf<Blob>();
+      } else if (answer.status === 404) {
+        expectTypeOf(answer.body).not.toBeAny();
+        expectTypeOf(answer.body).toEqualTypeOf<NotFound>();
+      }
+    });
+  });
+
+  test("of a refusal outside the accepted range is not among those the call returns", () => {
+    checked(async () => {
+      const answer = await handWrittenApi.get("/text-refusal").accept("image/*").handle(404).send(ctx);
+      expectTypeOf(answer.status).toEqualTypeOf<200>();
+      expectTypeOf(answer.body).not.toBeAny();
+      expectTypeOf(answer.body).toEqualTypeOf<Blob>();
     });
   });
 

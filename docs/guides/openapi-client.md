@@ -250,8 +250,9 @@ log.body; // string
 
 With `accept`, a 2xx is read only as that type, and a named refusal as that type or as JSON. An answer
 the call cannot read, such as a refusal declared only as CSV in a call without `accept`, is absent from
-its answer type. A JSON refusal is parsed even when the accepted range covers it, so a refusal
-declared under `*/*` or `application/*` and accepted as such is typed as a `Blob` or its declared value.
+its answer type. A JSON refusal is parsed whatever `accept` names, so a refusal declared under `*/*` or
+`application/*` is typed as its declared value, with or without `accept`. Where that range overlaps the
+accepted type, the refusal is typed as a `string` or `Blob` too.
 
 ### What the types say and what arrives
 

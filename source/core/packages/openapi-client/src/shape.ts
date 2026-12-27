@@ -91,7 +91,7 @@ export type ContentOf<Operation extends OperationShape, Status extends number> =
       : { readonly "application/json": unknown };
 
 /** A media type in lower case, without its parameters. */
-export type Essence<MediaType extends string> = MediaType extends `${infer Type};${string}` ? Essence<Type> : Lowercase<Trimmed<MediaType>>;
+type Essence<MediaType extends string> = MediaType extends `${infer Type};${string}` ? Essence<Type> : Lowercase<Trimmed<MediaType>>;
 
 type Trimmed<Text extends string> = Text extends `${infer Start} ` ? Trimmed<Start> : Text;
 
@@ -100,6 +100,24 @@ export type JsonMediaType<MediaType> = MediaType extends string
   ? Essence<MediaType> extends "application/json" | `${string}+json`
     ? MediaType
     : never
+  : never;
+
+/** The members of `MediaType` a JSON body can be declared under: the JSON ones, and the ranges that cover `application/json`. */
+export type JsonCoveringMediaType<MediaType> =
+  | JsonMediaType<MediaType>
+  | (MediaType extends string ? (Essence<MediaType> extends "*/*" | "application/*" ? MediaType : never) : never);
+
+/** The essences in `Range`: every one, those of one type, or that of a media type alone. */
+type EssenceIn<Range extends string> =
+  Essence<Range> extends "*/*" ? string : Essence<Range> extends `${infer Type}/*` ? `${Type}/${string}` : Essence<Range>;
+
+/** The members of `MediaType` that share a media type with `Accepted`, where either can be a range. */
+export type OverlappingMediaType<MediaType, Accepted extends string> = MediaType extends string
+  ? Essence<MediaType> extends EssenceIn<Accepted>
+    ? MediaType
+    : Essence<Accepted> extends EssenceIn<MediaType>
+      ? MediaType
+      : never
   : never;
 
 /** What a body that is not JSON is read as. */
