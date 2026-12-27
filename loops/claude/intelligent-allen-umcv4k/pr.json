@@ -636,17 +636,453 @@
     }
   ],
   "created": "2026-12-27T11:11:19Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": {
+        "head": "abcc931e14421dbfbaaeacf9a1c0093afe2255a1",
+        "time": "2026-12-27T11:13:02Z"
+      },
+      "accepted_by": "\"Accept both (Recommended)\", given in this session for finding ac5042d91898, which reports the same risk",
+      "category": "security:threat-model",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:threat-model",
+        "failure_scenario": "An operator swaps two variables and sets `APP_SERVER_PORT` to a database password. `convert` calls `typeProblem(leaf.key, leaf.type, source, text)`, and the error message becomes `server.port: invalid number \"<password>\" from env APP_SERVER_PORT`. The guide's `start.ts` prints `error.message` with `console.error`, so the password is in the service's start-up log.",
+        "fingerprint": "66101a2af81d",
+        "issue": "The change adds a newly accepted risk to the threat model, and review-notes/threat-model.md requires that to be raised so the owner confirms it. It loosens the rule in \"Logs, errors and telemetry\" that credentials are never logged: up to 100 characters of a secret set under a number or boolean key are now accepted in the start-up error. Whoever sets the value (the operator, or whoever writes the config file) already holds the secret, so the writer gains nothing. The text does land in start-up logs. ADR 0047 at the base already records the quoting decision; the accepted-risk row and its conditions are new.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "roots": [
+          5065937136
+        ],
+        "severity": "AMBER",
+        "start_line": 114
+      },
+      "fingerprint": "66101a2af81d",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 114,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 1,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "The owner accepted this risk; the credentials of a URL are now masked, which narrows it.",
+      "risk": "Up to 100 characters of a secret set under a number or boolean key, other than the credentials of a URL, appear in the start-up error and in the log that prints it.",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
+    },
+    {
+      "acceptance": {
+        "head": "abcc931e14421dbfbaaeacf9a1c0093afe2255a1",
+        "time": "2026-12-27T11:13:04Z"
+      },
+      "accepted_by": "\"Accept both (Recommended)\", given in this session for finding ac5042d91898, which reports the same risk",
+      "category": "security:accepted-risk",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:accepted-risk",
+        "failure_scenario": "An operator swaps two variables and sets `APP_SERVER_PORT` to an API token. `loadConfiguration` throws `server.port: invalid number \"<token>\" from env APP_SERVER_PORT`. The guide's `start.ts` writes `error.message` to stderr, and the platform's log collector stores the live token where anyone with log access can read it. With this row merged, later reviews treat that as settled.",
+        "fingerprint": "048039632b50",
+        "issue": "The change adds a newly accepted risk to the threat model, which review-notes/threat-model.md requires to be filed so the owner confirms it. It loosens the rule in the same document that credentials are never logged (\"Credentials, session and reset tokens, and contact details ... never are\"). A library-built error message may now carry up to 100 characters of a secret, and the documented use prints that message with `console.error(error.message)`. The operator who misplaces the secret already holds it, so nobody gains by causing this. The exposure is to readers of the start-up logs. ADR 0047 at the base already records the same decision for type errors, so this may only need confirming.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "roots": [
+          5065937139
+        ],
+        "severity": "AMBER",
+        "start_line": 114
+      },
+      "fingerprint": "048039632b50",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 114,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 1,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "The owner accepted this risk; the credentials of a URL are now masked, which narrows it.",
+      "risk": "Up to 100 characters of a secret set under a number or boolean key, other than the credentials of a URL, appear in the start-up error and in the log that prints it.",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/config/src/arguments-layer.ts:21-25",
+        "source/core/packages/config/src/arguments-layer.ts:39-46",
+        "source/core/packages/config/src/arguments-layer.test.ts:12"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The operator runs the service with `--server.host -v`, having forgotten the host. The arguments enter through `process.argv.slice(2)`, as docs/guides/config.md documents. `next` is \"-v\", which does not start with \"--\", so `text = \"-v\"` and `index++` skips it. The load succeeds with `server.host === \"-v\"` and never reports the missing value or the refused single-dash argument. `--server.host --debug` is correctly reported as a missing value.",
+        "fingerprint": "35023e6157d8",
+        "issue": "A single-dash argument that follows a key is silently taken as that key's value. The README lists both \"a missing value\" and \"a single dash\" as errors, but only a following `--` argument is treated as a missing value. For a string or list key the wrong text is accepted without a problem, so the service starts with a corrupted setting.",
+        "origin": "introduced",
+        "path": "source/core/packages/config/src/arguments-layer.ts",
+        "roots": [
+          5065937141
+        ],
+        "severity": "AMBER",
+        "start_line": 39
+      },
+      "fingerprint": "35023e6157d8",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 39,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "The operator forgets the value of a non-boolean key",
+          "line": "source/core/packages/config/src/arguments-layer.ts:39"
+        },
+        {
+          "condition": "The argument directly after that key is a single-dash one, a form the package never accepts",
+          "line": "source/core/packages/config/src/arguments-layer.ts:21"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/core/packages/config/src/arguments-layer.ts",
+      "reachable_by": null,
+      "reason": "The scenario is reachable, but it needs two independent operator mistakes on one command line: a string or list key given without its value, and directly after it a single-dash argument, which the package never accepts. Either mistake alone is reported: a key at the end or before a '--' argument is a missing value, and a stray single-dash argument is refused. Taking the next argument as the value is the '--key value' form working as documented, and it is what lets a value that begins with a dash be given that way ('--Server.Max-Retries -5' is tested).",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/config/README.md:67-69",
+        "docs/guides/config.md:95-97",
+        "source/core/packages/config/src/types.ts:55-61",
+        "source/core/packages/config/src/load-configuration.test.ts:134-136"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "An application calls the public API with `loadConfiguration({ ports: [] as number[] }, environmentLayer(\"APP\", { APP_PORTS: \"80,abc\" }))`. `leafOf` picks type \"string\" because `items.length === 0`, and `convertScalar(\"string\", ...)` returns the text unchanged. The load succeeds, and `value.ports` is typed `number[]` but holds `[\"80\", \"abc\"]`. `value.ports[0] + 1` is \"801\", `value.ports.includes(80)` is false, and with `[] as boolean[]` the item \"false\" is truthy. No in-tree caller does this; the trigger is documented public API use (docs/guides/config.md, \"Values\").",
+        "fingerprint": "8527d80212ce",
+        "issue": "A list default that is empty is always declared as a list of strings, while the public type `Loaded<T>` still reports the declared item type. For `[] as number[]` or `[] as boolean[]`, the loader performs no conversion or validation and returns strings typed as numbers or booleans. The docs state the exception, but neither the compiler nor the load reports it. An invalid item is accepted silently, contrary to the package's purpose of typed, checked configuration.",
+        "origin": "introduced",
+        "path": "source/core/packages/config/src/defaults.ts",
+        "roots": [
+          5065937144
+        ],
+        "severity": "AMBER",
+        "start_line": 50
+      },
+      "fingerprint": "8527d80212ce",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 50,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched the repository outside dist, node_modules and coverage for ts-core-config, loadConfiguration and environmentLayer, and load-configuration.test.ts for empty list defaults. No shipped code calls the loader; its callers are this package's tests and the documentation examples. The empty list defaults found in the tests are string or untyped ones, never number[] or boolean[]. No documentation shows or recommends an empty number or boolean list as a default, and both the README and the guide name it as the case that is loaded as strings.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/core/packages/config/src/defaults.ts",
+      "reachable_by": null,
+      "reason": "The behaviour is as described, but nothing that ships triggers it, and the documented use is the opposite. The README says a list of numbers or booleans needs at least one default item to be converted and checked, and that '[] as number[]' is loaded as strings. The guide and the doc comment on the public type say the same. Reaching the scenario means declaring the default in the one way the documentation says does not work.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "d5736ec7c15ce78ef5aa1075ceedad07de7a73d6",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/config/src/environment-layer.ts:17-19",
+        "source/core/packages/config/src/types.ts:11",
+        "source/core/packages/config/src/load-configuration.ts:21-24"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A Worker declares the default `allowedOrigins: [\"http://localhost:3000\"]` and its configuration sets `\"vars\": { \"APP_ALLOWED_ORIGINS\": [\"https://shop.example.com\"] }`. The `env` passed to `environmentLayer(\"APP\", env)` (the Workers example in docs/guides/config.md) holds an array under that name. The `typeof` test fails, nothing is pushed and `problems` is empty. The Worker runs in production with the localhost origin list, and only `sources` shows that the value came from the defaults.",
+        "fingerprint": "4816ee7090af",
+        "issue": "A variable that exists under the exact name of a declared key but holds an unsupported kind of value is dropped with no problem, and the default stays in force. On Workers, `vars` may hold JSON arrays and objects, so an array binding for a list key is ignored even though `ConfigurationValue.text` accepts a list of items. The docs say other kinds are ignored, but the operator gets no signal that the setting had no effect.",
+        "origin": "introduced",
+        "path": "source/core/packages/config/src/environment-layer.ts",
+        "roots": [
+          5065937148
+        ],
+        "severity": "AMBER",
+        "start_line": 17
+      },
+      "fingerprint": "4816ee7090af",
+      "fix_files": [
+        "source/core/packages/config/src/environment-layer.ts",
+        "source/core/packages/config/src/environment-layer.test.ts",
+        "source/core/packages/config/README.md",
+        "docs/guides/config.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 17,
+      "loses": "The operator of a Worker: a list setting given as a JSON array has no effect and nothing reports it, so production runs on the default, such as a localhost origin list.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/config/src/environment-layer.ts",
+      "reachable_by": "docs/guides/config.md:166",
+      "reason": "environment-layer.ts:17 passes on only strings, numbers and booleans, so a JSON array in a Worker's vars under the exact name of a declared list key is dropped with no problem and the default stays. The Workers guide hands the whole env to environmentLayer and shows JSON vars that are not strings, list keys are a documented kind of default, and the loader already accepts a list as its items (types.ts:11, load-configuration.ts:21-24). A JSON array for a list key is therefore an ordinary value. The documented and tested rule that an unrelated binding, such as a KV namespace, is ignored can stay.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/config/src/environment-layer.test.ts: an array sets a string list and a number list",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-exposure",
+      "commit": "2b6fbe96522c7bac582c7856bf0be3ad75fdb5ca",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/config/src/load-configuration.ts:33",
+        "source/core/packages/redaction/src/url.ts:60-68",
+        "source/core/packages/observability/src/otel/run-in-span.ts:38-42"
+      ],
+      "finding": {
+        "category": "security:secret-exposure",
+        "failure_scenario": "The operator sets `APP_SERVER_PORT=postgres://orders:<90-character password>@db.internal/orders`, a connection URL under the wrong variable, with the documented `environmentLayer(\"APP\", process.env)`. `server.port` is a number, so `convert` calls `typeProblem`. `text.slice(0, 100)` keeps `postgres://orders:<first 82 characters of the password>` and drops the `@`. The ConfigurationError message then passes through the repository's own scan, for example `redactUrlsInText(error.message, policy)` in observability/src/otel/run-in-span.ts:41 when start-up runs in a span. `userinfoEnd` (redaction/src/url.ts:64-65) finds no `@` and returns -1, so nothing is replaced and most of the password is exported. Without the cut, the userinfo would have become [REDACTED]. The value enters through the variables or arguments the application hands to a layer. I found no in-tree caller that loads configuration inside a span; that step is an application's use of the two public APIs.",
+        "fingerprint": "e14e512079d7",
+        "issue": "A type error cuts the offending text to 100 characters and puts it in the error message without redacting URLs first. docs/THREAT_MODEL.md (base, \"Logs, errors and telemetry\") states the rule this breaks: \"URLs in free text are redacted before the text is truncated ... A cut or a detector that comes first can hide a password from the scan.\" When the cut lands before the `@` of a connection URL, the later `redactUrlsInText` pass no longer sees userinfo and lets the password through. An uncut URL would have been redacted there. The operator who sets the value already holds the secret. The exposure is to whoever reads the logs or trace backend. The question for the owner is whether to close the gap here, where the cut is made. The new accepted-risk row covers a quoted wrong-type value, but does not say that the cut defeats the downstream URL redaction.",
+        "origin": "introduced",
+        "path": "source/core/packages/config/src/load-configuration.ts",
+        "roots": [
+          5065937152
+        ],
+        "severity": "AMBER",
+        "start_line": 33
+      },
+      "fingerprint": "e14e512079d7",
+      "fix_files": [
+        "source/core/packages/config/src/load-configuration.ts",
+        "source/core/packages/config/src/load-configuration.test.ts",
+        "source/core/packages/config/package.json",
+        "source/core/pnpm-lock.yaml",
+        "source/core/packages/config/AGENTS.md",
+        "source/core/packages/config/README.md",
+        "docs/ARCHITECTURE.md",
+        "docs/THREAT_MODEL.md",
+        "docs/guides/config.md"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 33,
+      "loses": "The operator: most of a database password reaches whoever can read the start-up log or the trace backend, even where the repository's URL redaction runs over the message.",
+      "needs": [
+        {
+          "condition": "A connection URL is set under a key whose type is number or boolean",
+          "line": "source/core/packages/config/src/load-configuration.ts:46"
+        },
+        {
+          "condition": "The '@' ending the URL's userinfo lies beyond the first 100 characters",
+          "line": "source/core/packages/config/src/load-configuration.ts:8"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/config/src/load-configuration.ts",
+      "reachable_by": "docs/guides/config.md:26",
+      "reason": "typeProblem cuts the raw text to 100 characters (load-configuration.ts:33). For a connection URL whose '@' falls after the cut, userinfoEnd finds no '@' and returns -1 (redaction/src/url.ts:64-65), so a later redactUrlsInText, such as the one in runInSpan, leaves the password prefix in clear. Uncut, the userinfo would have been replaced. This breaks the repository's rule that URLs in free text are redacted before the text is truncated. The quoting recorded in ADR 0047 does not cover a cut that defeats the redaction, and the accepted-risk row is this change's own text, so neither settles it. The value can stay quoted with its URL credentials masked, so the fix keeps the behaviour.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/config/src/load-configuration.test.ts: a password in a quoted URL is redacted before the cut drops its @",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:diagnostic-lost",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/config/src/keys.ts:61-64",
+        "source/core/packages/config/src/load-configuration.ts:63-69",
+        "source/core/packages/config/src/arguments-layer.ts:43-44",
+        "source/core/packages/config/src/undeclared-names.test.ts:105-111",
+        "source/core/packages/config/src/arguments-layer.test.ts:41-43"
+      ],
+      "finding": {
+        "category": "correctness:diagnostic-lost",
+        "failure_scenario": "An application uses the documented custom-layer API with a layer that returns { key: 'database.prot', text: '1', source: 'vault' }. This is the shape exercised in undeclared-names.test.ts ('an unknown key of any layer is given by its source, without a key'). loadConfiguration calls mismatch, which has neither a name nor a holder, and start-up fails with only 'vault: unknown key' and no `key` in the problem. With several entries in that store, nothing says which is wrong, not even the section 'database' that KeyMatch.section already holds. In the same way, `--server.prot=1` yields only 'argument 1: unknown key'. That number counts from the array the application passed, so when a wrapper script or container entrypoint assembles the arguments, the operator has to reconstruct the list to find the typo.",
+        "fingerprint": "aa5ce8a15d6b",
+        "issue": "The leak is closed by removing the behaviour it concerned: no undeclared name is ever reported, even an ordinary typo. review-notes/proportionate-defenses.md says 'Removing or disabling the behaviour a finding is about is not a fix. Unless the task asked for it, raise it with the person.' The operator who writes the file or arguments already holds any secret placed there. What is lost is the ability to see which setting is wrong. For an application's own layer the loss is total: the loader has the given key but prints only `source`, and the README tells layer authors to keep undeclared names out of `source` and problems, so the bad key cannot be identified at all. The owner should confirm this trade.",
+        "origin": "introduced",
+        "path": "source/core/packages/config/src/load-configuration.ts",
+        "roots": [
+          5065937155
+        ],
+        "severity": "AMBER",
+        "start_line": 67
+      },
+      "fingerprint": "aa5ce8a15d6b",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 67,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/core/packages/config/src/load-configuration.ts",
+      "reachable_by": null,
+      "reason": "The scenario does not happen at HEAD. For a name that is neither declared nor nested under a value key, mismatch calls unknownKeyAt (load-configuration.ts:68), which prints the nearest declared section whenever there is one (keys.ts:61-64). A custom layer's 'database.prot' from 'vault' therefore gives 'vault: unknown key in \"database\"', not 'vault: unknown key'. The arguments layer calls the same function (arguments-layer.ts:43-44), so '--server.prot=1' gives 'argument 1: unknown key in \"server\"'. Tests assert both. This is the remedy the finding itself asks for. The undeclared name stays out on purpose, because it may be a misplaced secret, and a custom layer can give each value its own source to locate it more exactly.",
+      "redesigned_chain": "7722b9e44e9b",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "performance",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "879c1194e4cc",
+      "fix_files": [],
+      "line": 149,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/core/packages/config/src/file/yaml-file-layer.ts",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "1efdb711b219",
+      "fix_files": [],
+      "line": 157,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/core/packages/config/src/file/yaml-file-layer.ts",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "b78abafc9416f22747c9e0075a5853ddb313c66f",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T11:11:19Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "a88eae4eb8b273e098b2caf3fa397dd10efda04b",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "abcc931e14421dbfbaaeacf9a1c0093afe2255a1",
+        "d5736ec7c15ce78ef5aa1075ceedad07de7a73d6",
+        "2b6fbe96522c7bac582c7856bf0be3ad75fdb5ca"
+      ],
+      "fingerprints": [
+        "048039632b50",
+        "35023e6157d8",
+        "4816ee7090af",
+        "66101a2af81d",
+        "8527d80212ce",
+        "aa5ce8a15d6b",
+        "e14e512079d7"
+      ],
+      "head_after": "2b6fbe96522c7bac582c7856bf0be3ad75fdb5ca",
+      "head_before": "b78abafc9416f22747c9e0075a5853ddb313c66f",
+      "other_commits": [
+        {
+          "commit": "abcc931e14421dbfbaaeacf9a1c0093afe2255a1",
+          "reason": "A finding of the CI scan: a test built a regular expression from a variable."
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-27T11:16:34Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
