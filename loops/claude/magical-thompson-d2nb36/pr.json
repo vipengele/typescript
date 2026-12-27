@@ -1018,11 +1018,120 @@
   ],
   "max": 5,
   "open": {
+    "findings": {
+      "2887e97bbe00": {
+        "category": "security:path-traversal",
+        "end_line": 161,
+        "failure_scenario": "The document has a key such as `/buckets/{bucket}/{key}?uploads` or `/buckets/{bucket}/{key}#acl`. OpenAPI discourages these, but published documents use them to tell apart operations on one path, and neither `ApiShape` (any string path) nor the runtime rejects them. The application calls `api.delete(\"/buckets/{bucket}/{key}#acl\").path({ bucket: \"b\", key })` with `key` taken from an end user, who sends `..`. The last piece is `{key}#acl`, which fills to `..#acl`. `UNROUTABLE_SEGMENT` is anchored at both ends, so it does not match and nothing throws. `resolveUrl` (source/core/packages/http/src/url.ts:55) parses `<base>/buckets/b/..#acl`, whose pathname is `<base>/buckets/`. The DELETE goes to the parent route with the client's bearer token. The value enters through the public `path(values)` step (source/core/packages/openapi-client/src/request.ts, `createRequest`). I found no in-tree template with `?` or `#`; that a consumer's document has one is the unconfirmed step, and I traced the URL result by reading, not by running it.",
+        "fingerprint": "2887e97bbe00",
+        "issue": "The dot-segment guard tests the whole text between two `/` of the template. URL parsing ends a path segment at `?` or `#` as well. When a path key carries a literal `?` or `#` after a placeholder in its last segment, a value of `..`, `.` or empty text is not refused, and the URL parser then resolves it. An untrusted path value can therefore move a request, sent with the application's credentials, to a different route. This breaks the guarantee the change adds to docs/THREAT_MODEL.md, that such a segment \"is refused before anything is sent, so it cannot change the route\". The accepted `..` risk (ADR 0029) covers paths from the caller's own code, not parameter values.",
+        "origin": "introduced",
+        "path": "source/core/packages/openapi-client/src/parameters.ts",
+        "roots": [
+          5064474669
+        ],
+        "severity": "RED",
+        "start_line": 161
+      },
+      "3e007c4e5a4d": {
+        "category": "correctness",
+        "end_line": 174,
+        "failure_scenario": "An application calls `api.get(\"/export\").accept(\"text/csv\").send(ctx)`, a use documented in docs/guides/openapi-client.md. The server answers 200 with `Content-Type: text/csv; charset=iso-8859-1` and the byte 0xE9 for \"\u00e9\". `essence` reduces the type to `text/csv`, `matches` succeeds and `response.text()` decodes as UTF-8. The call resolves successfully with \"\\uFFFD\" in place of every accented character, and the original bytes are gone. The same happens for `application/xml; charset=windows-1252`.",
+        "fingerprint": "3e007c4e5a4d",
+        "issue": "An accepted text or XML answer is always decoded as UTF-8, because `Response.text()` ignores the `charset` of the Content-Type. `essence` strips that parameter first, so the client never notices the mismatch. The caller gets a silently and irreversibly corrupted string: undecodable bytes become U+FFFD. It cannot ask for a Blob instead, since `accept(\"text/csv\")` always gives a string. The guide says the body is \"read as a `string`\" and does not mention the UTF-8 assumption.",
+        "origin": "introduced",
+        "path": "source/core/packages/openapi-client/src/answer.ts",
+        "roots": [
+          5064474679
+        ],
+        "severity": "AMBER",
+        "start_line": 174
+      },
+      "701b4b716f05": {
+        "category": "security:information-exposure",
+        "end_line": 259,
+        "failure_scenario": "An application builds `const r = api.patch(\"/things/{thingId}\").path({ thingId: \"jane@example.com\" }).body(stream, \"application/octet-stream\")` with a `ReadableStream`, which the `HttpBody` type allows. It calls `r.send(ctx)` twice, for example a manual retry after a failure; requests are documented as immutable and reusable. The second send reaches `dispatch`, `wasSent` is true, and it rejects with `HttpConfigError: PATCH https://api.example.com/things/jane%40example.com: a one-shot body cannot be sent twice; ...`. The parameter value is in the message. No caller in the tree does this; the route is the public API.",
+        "fingerprint": "701b4b716f05",
+        "issue": "The package's AGENTS.md states the invariant \"No parameter value and nothing a server sent reaches an error message or its `cause`. A path in an error is the template.\" The template pre-resolution covers only URL resolution errors. The filled URL is then handed to the HTTP client, whose one-shot-body error (http/src/dispatch.ts:69) quotes `url.pathname`. The filled path parameter therefore lands in an error message, which logs write as is. The application itself supplies the value, so it gains no access; the harm is a path value in logs that the package promises to keep out. The question for the owner is whether to close the gap where the message is built, in dispatch.ts, or to narrow the invariant.",
+        "origin": "introduced",
+        "path": "source/core/packages/openapi-client/src/request.ts",
+        "roots": [
+          5064474684
+        ],
+        "severity": "AMBER",
+        "start_line": 256
+      },
+      "d27fa8304d80": {
+        "category": "performance:unbounded-buffer",
+        "end_line": 98,
+        "failure_scenario": "An upstream or a broken gateway answers any call with status 500, `Content-Type: application/problem+json` and a body that streams quickly without ending. `readAnswer` enters the refused-status branch and `readProblemText` appends every chunk to `text` until the 5 s timer fires. At 100 MB/s that is about 500 MB of buffered text for one failed call, and it is then discarded because the deadline expired. A few concurrent failing calls can exhaust a Node process. The trigger is the network answer to any `send` (request.ts `readAnswer(await builder.exchange(ctx), state)`).",
+        "fingerprint": "d27fa8304d80",
+        "issue": "The problem body of a refused answer is bounded in time (5 s) but not in size. It is concatenated whole into memory and then given to `JSON.parse`, although the caller did not ask for that body and only gets an error. A large or runaway error body can use hundreds of megabytes per call, and retries or concurrent calls multiply it. The response cache in the HTTP package puts a byte limit on its own background read (`readBounded`, `maxBodyBytes`); this read has none.",
+        "origin": "introduced",
+        "path": "source/core/packages/openapi-client/src/answer.ts",
+        "roots": [
+          5064474673
+        ],
+        "severity": "AMBER",
+        "start_line": 96
+      }
+    },
     "head": "455bab9229a6ff2f09bf1cd9563d66f10fa7ac36",
+    "locks": {
+      "2783ee2d9b6a": {
+        "category": "conventions:architecture",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      },
+      "2887e97bbe00": {
+        "category": "security:path-traversal",
+        "finding": "yes",
+        "harm": "security",
+        "needs": "The document has a path key with a literal ? or # after a placeholder in its last segment (source/core/packages/openapi-client/src/shape.ts:24)",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "RED"
+      },
+      "3e007c4e5a4d": {
+        "category": "correctness",
+        "finding": "yes",
+        "harm": "data",
+        "needs": "The server sends the accepted text in an encoding other than UTF-8 and declares it (source/core/packages/openapi-client/src/answer.ts:29)",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "701b4b716f05": {
+        "category": "security:information-exposure",
+        "finding": "yes",
+        "needs": "The application sends the same stream body a second time (source/core/packages/http/src/dispatch.ts:67)",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "d27fa8304d80": {
+        "category": "performance:unbounded-buffer",
+        "finding": "yes",
+        "needs": "The server answers with a problem body that is very large or streams without ending (source/core/packages/openapi-client/src/answer.ts:97)",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      }
+    },
     "pass": 2,
     "review_base": "0e6c6c995679cdb9e7ada02a1409fb47f253391a",
     "started": "2026-12-27T04:31:01Z",
-    "step": "pass"
+    "step": "pass",
+    "violations": [
+      {
+        "at": "2026-12-27T04:36:07Z",
+        "errors": [
+          "commit 84c63d042c11 is in this step's range and neither a reported fix nor other_commits names it"
+        ],
+        "head": "84c63d042c111439163dce7c34172dc334994197"
+      }
+    ]
   },
   "origin_base": "e829cbd7236e729b68e39e8d0046a7e3e2908289",
   "phase": "pr",
