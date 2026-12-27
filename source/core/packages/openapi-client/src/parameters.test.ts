@@ -217,6 +217,17 @@ describe("the path", () => {
     }
   });
 
+  it.each([
+    ["/a#acl", "/a?x=1#acl"],
+    ["/a?uploads", "/a?uploads&x=1"],
+    ["/a?uploads#acl", "/a?uploads&x=1#acl"],
+    ["/a?", "/a?x=1"],
+    ["/a#b?", "/a?x=1#b?"],
+  ])("writes the query of %s before the fragment, joined to the template's own", (path, expected) => {
+    expect(writeParameters("get", path, { query: { x: 1 } }).url).toBe(expected);
+    expect(writeParameters("get", path, {}).url).toBe(path);
+  });
+
   it("fills a placeholder whose name holds a ? or #", () => {
     expect(writeParameters("get", "/a/{b?}/{c#}", { path: { "b?": "x", "c#": "y" } }).url).toBe("/a/x/y");
     expect(refusalOf("/a/{b?}", { path: { "b?": ".." } })).toMatchObject({ location: "path", parameter: "b?" });

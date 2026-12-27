@@ -206,5 +206,12 @@ export function writeParameters(method: Method, path: string, values: ParameterV
     });
   }
 
-  return { url: query.length === 0 ? filled : `${filled}?${query.join("&")}`, headers };
+  // The query goes before the template's fragment, which is never sent, and joins a query the template
+  // holds. A bare `?` there is replaced.
+  const url =
+    query.length === 0
+      ? filled
+      : filled.replace(/\??(?=#|$)/, (_, at: number) => `${filled.slice(0, at).includes("?") ? "&" : "?"}${query.join("&")}`);
+
+  return { url, headers };
 }
