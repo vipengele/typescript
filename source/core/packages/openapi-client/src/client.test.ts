@@ -268,6 +268,19 @@ describe("send", () => {
     expect(sent).toHaveLength(0);
   });
 
+  test("keeps a path value out of the error for a one-shot body sent twice", async () => {
+    const { api, sent } = serve();
+    const request = api
+      .patch("/things/{thingId}")
+      .path({ thingId: "jane@example.com" })
+      .body(new ReadableStream() as unknown as Blob, "application/octet-stream");
+    await request.send(ctx);
+    const error = (await request.send(ctx).catch((e: unknown) => e)) as Error;
+    expect(error).toSatisfy(isHttpConfigError);
+    expect(`${error.message} ${String(error.cause)}`).not.toContain("jane");
+    expect(sent).toHaveLength(1);
+  });
+
   test("rejects with what a filter throws", async () => {
     const thrown = new Error("from a filter");
     const failing = filter({

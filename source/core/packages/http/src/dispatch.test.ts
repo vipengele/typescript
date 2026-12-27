@@ -135,6 +135,7 @@ describe("dispatch", () => {
 
     expect(isHttpConfigError(error)).toBe(true);
     expect((error as Error).message).toContain("cannot be sent twice");
+    expect((error as Error).message).not.toContain(ctx.request.url.pathname);
     expect(calls).toHaveLength(1);
   });
 
