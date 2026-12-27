@@ -90,6 +90,22 @@ components:
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-observability run build'
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-http run build'
 
+  - name: core-httpserver
+    dir: source/core/packages/httpserver
+    runner: vitest
+    # httpserver imports @vipengele/ts-core-common, @vipengele/ts-core-redaction and
+    # @vipengele/ts-core-observability, and its tests @vipengele/ts-core-http, through their
+    # package.json `exports`, which point at dist/ — lydite's vitest runner has no build graph, so
+    # the builds run here, each after everything it is built against.
+    depends_on: [core-common, core-redaction, core-resilience, core-observability, core-http]
+    setup:
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-common run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-redaction run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-resilience run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-observability run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-http run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-httpserver run build'
+
 # Each project's own vitest.shared.ts (source/<project>/vitest.shared.ts) is the
 # Node+Chromium preset every package under that project imports — real TypeScript,
 # but a workspace-root file no package's own `dir` contains, so it is an orphan

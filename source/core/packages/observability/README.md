@@ -1544,4 +1544,7 @@ const redaction = composePolicies(secretKeys, { keys: ["email", "sessionRef"] })
 runInSpan(ctx, "place order", placeOrder, { redaction });
 ```
 
+`recordFailure(span, thrown, policy)`, which records a thrown value on a span this way, is
+framework-internal, not for application use.
+
 To open a span for each outgoing HTTP call, see `clientSpanFilter` in `@vipengele/ts-core-http/otel`.

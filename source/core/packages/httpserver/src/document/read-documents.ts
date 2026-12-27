@@ -1,0 +1,78 @@
+import type { StartupProblem } from "../errors";
+import { isObject, own } from "./json";
+import { type DeclaredOperation, readOperations } from "./operations";
+import { type Report, walk } from "./walk";
+
+/** What the documents of a server declare, and everything that keeps them from being served. */
+export type ReadDocuments = {
+  /**
+   * The operations of every document that can be read, in the order of the documents, without a later
+   * document's duplicates. They may be served only when no problem is found, here or by a later check.
+   */
+  readonly operations: readonly DeclaredOperation[];
+  /**
+   * The {@link operationKey} of every declared operation, duplicates included. It is `undefined` when a
+   * document could not be read, since what that one declares is unknown.
+   */
+  readonly declared: ReadonlySet<string> | undefined;
+  readonly problems: readonly StartupProblem[];
+};
+
+/** Tells operations apart by method, in upper case, and by path as the document writes it. */
+export function operationKey(method: string, path: string): string {
+  return `${method} ${path}`;
+}
+
+/** Reads parsed OpenAPI 3.1 documents, which may hold anything, and lists every problem of all of them. */
+export function readDocuments(documents: readonly unknown[]): ReadDocuments {
+  const problems: StartupProblem[] = [];
+  const declared = new Set<string>();
+  const operations = new Map<string, DeclaredOperation>();
+  let complete = true;
+  for (const [index, document] of documents.entries()) {
+    const read = readDocument(document, index, problems);
+    complete &&= read !== undefined;
+    for (const operation of read ?? []) {
+      const { method, template, pointer } = operation;
+      declared.add(operationKey(method, template.path));
+      const key = operationKey(method, template.shape);
+      const first = operations.get(key);
+      if (first === undefined) {
+        operations.set(key, operation);
+      } else {
+        const message = `${method} ${template.path} is declared by document ${first.document} as ${first.template.path}`;
+        problems.push({ kind: "duplicate_operation", document: index, pointer, message });
+      }
+    }
+  }
+  return { operations: [...operations.values()], declared: complete ? declared : undefined, problems };
+}
+
+/** Returns `undefined` for a document that cannot be read: one that is invalid or that a `$ref` leaves. */
+function readDocument(document: unknown, index: number, problems: StartupProblem[]): DeclaredOperation[] | undefined {
+  const reported = new Set<string>();
+  let readable = true;
+  // Paths that share an object lead to it more than once.
+  const report: Report = (kind, pointer, message) => {
+    const key = JSON.stringify([kind, pointer, message]);
+    if (!reported.has(key)) {
+      reported.add(key);
+      problems.push({ kind, document: index, pointer, message });
+    }
+    readable &&= kind !== "invalid_document" && kind !== "external_ref";
+  };
+
+  if (!isObject(document)) {
+    report("invalid_document", "", "a document must be a parsed object");
+    return undefined;
+  }
+  const version = own(document, "openapi");
+  if (typeof version !== "string" || !/^3\.1\.\d+(?:-.+)?$/.test(version)) {
+    // The rules of another version are not those checked below.
+    report("invalid_document", "/openapi", "the version must be 3.1, written such as 3.1.0");
+    return undefined;
+  }
+  walk(document, report);
+  const operations = readOperations(document, index, report);
+  return readable ? operations : undefined;
+}

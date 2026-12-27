@@ -43,8 +43,13 @@ function describeFailure(thrown: unknown, policy: RedactionPolicy | null): Seria
   };
 }
 
-/** Records `thrown` on `span` as an exception and marks the span failed. */
-function recordFailure(span: Span, thrown: unknown, policy: RedactionPolicy | null): void {
+/**
+ * Records `thrown` on `span` as an exception, redacted with `policy` or as given when it is `null`, and
+ * marks the span failed.
+ *
+ * Framework-internal, not for application use.
+ */
+export function recordFailure(span: Span, thrown: unknown, policy: RedactionPolicy | null): void {
   const { type, message, stack, code } = describeFailure(thrown, policy);
   span.recordException({
     name: type,

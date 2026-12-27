@@ -1,14 +1,20 @@
-import { isValidServiceName } from "@vipengele/ts-core-common/execution-context";
+import {
+  CORRELATION_ID_HEADER,
+  isValidServiceName,
+  UPSTREAM_ID_HEADER,
+  UPSTREAM_SERVICE_HEADER,
+} from "@vipengele/ts-core-common/execution-context";
 import { detectRuntime, type Runtime } from "@vipengele/ts-core-common/runtime";
 import { Scope } from "@vipengele/ts-core-common/scope";
 import { filter, Order } from "./filter";
 
-const CORRELATION_ID_HEADER = "x-correlation-id";
-const UPSTREAM_ID_HEADER = "x-upstream-id";
-const UPSTREAM_SERVICE_HEADER = "x-upstream-service";
+// Lowercase, as `Headers` lists a name: the pairs recorded under `CORRELATION_HEADERS` carry these.
+const CORRELATION_HEADER = CORRELATION_ID_HEADER.toLowerCase();
+const UPSTREAM_HEADER = UPSTREAM_ID_HEADER.toLowerCase();
+const SERVICE_HEADER = UPSTREAM_SERVICE_HEADER.toLowerCase();
 
 /** The headers the filter owns: a value the request already carries under one of them is never sent. */
-const OWNED_HEADERS = [CORRELATION_ID_HEADER, UPSTREAM_ID_HEADER, UPSTREAM_SERVICE_HEADER, "x-service-name"] as const;
+const OWNED_HEADERS = [CORRELATION_HEADER, UPSTREAM_HEADER, SERVICE_HEADER, "x-service-name"] as const;
 
 /**
  * The key in `HttpContext.attributes` the filter records what it did to the headers it owns under, for
@@ -49,12 +55,12 @@ export const correlationFilter = filter({
       headers.delete(name);
     }
     if (execution.correlationId !== undefined) {
-      headers.set(CORRELATION_ID_HEADER, execution.correlationId);
+      headers.set(CORRELATION_HEADER, execution.correlationId);
     }
-    headers.set(UPSTREAM_ID_HEADER, execution.id);
+    headers.set(UPSTREAM_HEADER, execution.id);
     const service = execution.serviceName ?? Scope.resource()["service.name"];
     if (isValidServiceName(service)) {
-      headers.set(UPSTREAM_SERVICE_HEADER, service);
+      headers.set(SERVICE_HEADER, service);
     }
     const recorded: CorrelationHeaders = OWNED_HEADERS.map((name) => [name, headers.get(name)]);
     ctx.attributes.set(CORRELATION_HEADERS, recorded);

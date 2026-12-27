@@ -17,6 +17,7 @@ where records and requests get their identity.
 flowchart LR
   ts["ts (umbrella)"] --> openapi["openapi-client"] & http & resilience & redaction & common
   openapi --> http & common
+  httpserver --> observability & redaction & common
   http --> resilience & redaction & common
   http -. "./logging only" .-> observability
   observability --> resilience & redaction & common
@@ -35,17 +36,22 @@ flowchart LR
 | `source/core/packages/auth` | verification of incoming identity tokens, one sub-path per provider | `common` |
 | `source/core/packages/config` | typed configuration from defaults, the environment and arguments; `./file` adds a YAML file | `common`; `yaml`, from `./file` only |
 | `source/core/packages/openapi-client` | the **OpenAPI Client**: the **API Shape** types, their openapi-typescript adapter and the request builder over an application's `HttpClient` | `common`, `http` |
+| `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, routing, refusals, health, `./cloudflare` and `./otel`; private, so not published | `common`, `redaction`, `observability` |
 | `source/ts/packages/ts` | re-exports, and no code of its own | `common`, `redaction`, `resilience`, `http`, `openapi-client` |
 
-`@opentelemetry/api` is an optional peer of `http` and `observability`. `yaml` is a dependency of
-`config`, and the first third-party runtime dependency in `source/core`. No package has another.
-(ADR 0047)
+`@opentelemetry/api` is an optional peer of `http`, `httpserver` and `observability`. `yaml` is a
+dependency of `config`, and the first third-party runtime dependency in `source/core`. No package has
+another. (ADR 0047)
 
 A log call goes from `observability/src/logger/logger.ts` (level, sinks, sampling, rate limit) to
 `emit.ts`, which builds, redacts and freezes the **Log Record** and hands it to each **Sink**. A captured
 error goes through the stages of `observability/src/errors/pipeline.ts` to a **Transport**. A request
 goes from `http/src/request-builder.ts` through the sorted filters of `chain.ts` to `dispatch.ts`, the
-only place that sends it.
+only place that sends it. A request to a server goes from a host adapter (`httpserver/src/cloudflare`)
+through the stages of `httpserver/src/pipeline.ts`: context and Request ID, hardening, health,
+authentication, routing, authorization, request shape, handler, response shape, then the access record.
+The authentication and shape stages pass everything through, and authorization refuses every Operation
+with security in effect.
 
 ## Invariants
 
@@ -65,6 +71,12 @@ only place that sends it.
   (ADR 0032)
 - **Invariant:** `./logger` never imports from `./errors`, and `./errors` takes only types from
   `./logger`. (`no-errors-import.node.test.ts` holds the first half)
+- **Invariant:** an HTTP server exposes the Operations of its documents and its health endpoints, and
+  nothing else. (ADR 0044)
+- **Invariant:** every rule of the server is in the core of `httpserver`, and a host adapter only
+  translates requests and responses. (ADRs 0044, 0047)
+- **Invariant:** nothing at module scope of `httpserver`, or in building a server, draws a random value
+  or starts a timer, which workerd refuses there. (`httpserver/src/cloudflare/workerd.node.test.ts`)
 - **Invariant:** `auth` depends only on `common`, and the umbrella does not re-export it. (ADR 0042)
 - **Invariant:** `config` never reads `process.env` or `process.argv`, and only its `./file` imports
   `yaml`. (ADR 0047, `config/src/file/isolation.node.test.ts` holds the second half)
@@ -86,7 +98,8 @@ The libraries meet the outside at `fetch` (`http/src/dispatch.ts`, the token sou
 the transports and `delivery` of `observability`, and Google's signing keys in `auth`), at the console,
 at IndexedDB (the **Offline Queue** and the **Response Store**), at `localStorage`, the page URL and
 `VPG_LOG` for log levels, at `BroadcastChannel` and Web Locks between tabs, and at the globals that
-automatic breadcrumbs wrap. `config` meets it at the YAML file its `./file` reads through
+automatic breadcrumbs wrap. Requests come in at `HttpServer.handle` (`httpserver/src/pipeline.ts`).
+`config` meets the outside at the YAML file its `./file` reads through
 `process.getBuiltinModule("node:fs")`, and at the environment and command-line arguments, which the
 application reads and hands to a layer. What crosses each is in the [threat model](THREAT_MODEL.md).
 
