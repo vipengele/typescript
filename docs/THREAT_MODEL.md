@@ -95,9 +95,8 @@ party does not extend to the content of a change under review. That is untrusted
 - The text of an unexpected error of a handler is logged and never answered. A `RequestRefusedError`'s
   `message` and `errors` are answered, its `cause` is not (`httpserver/src/pipeline.ts`).
 - The health endpoints are open to anyone, and each request runs the checks, so a flood loads what they
-  reach. [Issue #283](https://github.com/vipengele/typescript/issues/283) tracks it, and a finding about
-  it defers to that issue. A failed check's name and error are logged, and the answer is one word
-  (`httpserver/src/health/health.ts`).
+  reach; [issue #283](https://github.com/vipengele/typescript/issues/283) tracks it. A failed check's
+  name and error are logged, and the answer is one word (`httpserver/src/health/health.ts`).
 
 ## Mechanisms to reuse
 
