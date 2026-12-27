@@ -119,5 +119,5 @@ export function loadConfiguration<T extends object>(defaults: T, ...layers: Conf
   if (problems.length > 0) {
     throw new ConfigurationError(problems);
   }
-  return Object.freeze({ value: build(root, values) as T, sources });
+  return Object.freeze({ value: build(root, values) as Configuration<T>["value"], sources });
 }

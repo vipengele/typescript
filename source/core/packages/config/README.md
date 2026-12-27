@@ -37,6 +37,10 @@ and its type, and are not modified. A later layer wins over an earlier one, key 
 the shape and property names of the defaults and is deeply frozen. `sources` maps each key to
 `defaults` or to the source of its value.
 
+The type of `value` is that of the defaults with each value widened to what the loader keeps: a
+literal such as `"info" | "debug"` is `string`, a number or boolean literal is `number` or `boolean`,
+and a tuple or `as const` list is a list of any length. Check a narrower set of values yourself.
+
 It throws a `ConfigurationError`, code `config.invalid`, whose `problems` hold every problem found as
 `{ key?, source, message }`. The message has one line for each. Test for it with
 `isConfigurationError`. Only text that is not of the key's number or boolean type is quoted,
@@ -58,7 +62,8 @@ always separates levels. Two defaults with the same matched key or the same envi
 | boolean | `true`, `false`, `1` or `0`, ignoring case |
 | array of one of these | a list, or text split on `,` with each item trimmed; empty text is an empty list |
 
-A nested plain object declares nested keys. An empty array holds strings. Any other default fails the
+A nested plain object declares nested keys. An empty array holds strings, whatever its declared type:
+`[] as number[]` is typed `number[]` but is loaded as strings. Any other default fails the
 load. A later layer replaces a list whole. Text for a key that declares nested keys, or nested keys
 under a key that holds a value, is a type error.
 

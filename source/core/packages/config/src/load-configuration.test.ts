@@ -210,6 +210,47 @@ describe("result", () => {
     expectTypeOf(value).toEqualTypeOf<typeof defaults>();
     expectTypeOf(sources).toEqualTypeOf<ReadonlyMap<string, string>>();
   });
+
+  test("widens literal types to what the loader keeps", () => {
+    const defaults = { level: "info" as "info" | "debug", retries: 3 as const, debug: false as const, modes: ["a"] as ("a" | "b")[] };
+    const { value } = loadConfiguration(defaults, layerOf({ level: "bogus", retries: "4", debug: "true", modes: "c" }));
+
+    expect(value).toEqual({ level: "bogus", retries: 4, debug: true, modes: ["c"] });
+    expectTypeOf(value).toEqualTypeOf<{ level: string; retries: number; debug: boolean; modes: string[] }>();
+  });
+
+  test("promises no literal or length for an as const default", () => {
+    const defaults = { server: { host: "a", ports: [1, 2], flags: [true], none: [] } } as const;
+    const { value } = loadConfiguration(defaults, layerOf({ "server.ports": "3" }));
+
+    expect(value.server.ports).toEqual([3]);
+    expectTypeOf(value).toEqualTypeOf<{
+      readonly server: {
+        readonly host: string;
+        readonly ports: readonly number[];
+        readonly flags: readonly boolean[];
+        readonly none: readonly string[];
+      };
+    }>();
+  });
+
+  test("types an empty default list as strings", () => {
+    const { value } = loadConfiguration({ hosts: [] });
+
+    expectTypeOf(value).toEqualTypeOf<{ hosts: string[] }>();
+  });
+
+  test("keeps the optional and readonly modifiers of an interface", () => {
+    interface Settings {
+      readonly level: "info" | "debug";
+      port?: number;
+      server: { hosts: string[] };
+    }
+    const defaults: Settings = { level: "info", server: { hosts: ["a"] } };
+    const { value } = loadConfiguration(defaults);
+
+    expectTypeOf(value).toEqualTypeOf<{ readonly level: string; port?: number; server: { hosts: string[] } }>();
+  });
 });
 
 describe("names of Object.prototype members", () => {

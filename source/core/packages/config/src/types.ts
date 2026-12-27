@@ -30,9 +30,29 @@ export interface ConfigurationLayer {
   read(keys: readonly ConfigurationKey[]): LayerReading;
 }
 
+/**
+ * What a loaded `T` is sure to hold. A value is converted to the runtime type of its default, so no
+ * literal type or list length holds, and an empty default list holds strings.
+ */
+type Loaded<T> = T extends string
+  ? string
+  : T extends number
+    ? number
+    : T extends boolean
+      ? boolean
+      : T extends readonly (infer Item)[]
+        ? T extends unknown[]
+          ? LoadedItem<Item>[]
+          : readonly LoadedItem<Item>[]
+        : T extends object
+          ? { [Name in keyof T]: Loaded<T[Name]> }
+          : T;
+
+type LoadedItem<Item> = [Item] extends [never] ? string : Loaded<Item>;
+
 export interface Configuration<T> {
-  /** The defaults' shape and property names, deeply frozen. */
-  readonly value: T;
+  /** The defaults' shape and property names, each value widened to what the loader keeps, deeply frozen. */
+  readonly value: Loaded<T>;
   /** Canonical key to the source of its value. */
   readonly sources: ReadonlyMap<string, string>;
 }

@@ -61,7 +61,10 @@ Map(6) {
 }
 ```
 
-`config` has the type, the shape and the property names of the defaults, and is deeply frozen.
+`config` has the shape and the property names of the defaults, and is deeply frozen. Its type is that
+of the defaults with each value widened to what the loader keeps: a literal such as
+`"info" | "debug"` is `string`, a number or boolean literal is `number` or `boolean`, and a tuple or
+`as const` list is a list of any length. Check a narrower set of values yourself.
 `sources` maps each key to where its value came from. Log it to see why a setting is what it is.
 
 The package never reads `process.env` or `process.argv`. You hand a layer what it reads. Pass
@@ -90,7 +93,8 @@ There are no single-dash arguments.
 ## Values
 
 A default is a string, a finite number, a boolean, a nested plain object, or an array of strings,
-numbers or booleans. An empty array holds strings.
+numbers or booleans. An empty array holds strings, whatever its declared type: `[] as number[]` is
+typed `number[]` but is loaded as strings.
 
 - A number is a finite decimal. An empty string, hex and `Infinity` are refused.
 - A boolean is `true`, `false`, `1` or `0`, ignoring case.
