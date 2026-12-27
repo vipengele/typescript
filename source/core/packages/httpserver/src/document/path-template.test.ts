@@ -21,6 +21,7 @@ describe("parsePathTemplate", () => {
     ["/a b", "percent-encoded"],
     ["/a?b", "percent-encoded"],
     ["/a%2", "percent-encoded"],
+    ["/caf%c3%a9", "upper-case hex digits"],
     ["/{}", "unsupported parameter {}"],
     ["/{x:.*}", "unsupported parameter {x:.*}"],
     ["/{x*}", "unsupported parameter {x*}"],
