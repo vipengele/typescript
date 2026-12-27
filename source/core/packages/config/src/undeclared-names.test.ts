@@ -116,14 +116,12 @@ test("an unknown key of any layer is given by its source, without a key", () => 
 });
 
 test.each([
-  ["Database: {prot: 1}", "database"],
-  ["Database.prot: 1", "database"],
-  ["API-Tokens:\n  a: {b: {c: 1}}", "api_tokens"],
-  ["database: {password: {<<: 1}}", "database"],
-])("%j names the nearest declared section by its canonical name", (yaml, section) => {
-  expect(errorOfFile(yaml).problems.map((problem) => problem.message)).toEqual([
-    expect.stringMatching(new RegExp(`^config\\.yaml:\\d: unknown key in "${section}"$`)),
-  ]);
+  ["Database: {prot: 1}", 1, "database"],
+  ["Database.prot: 1", 1, "database"],
+  ["API-Tokens:\n  a: {b: {c: 1}}", 2, "api_tokens"],
+  ["database: {password: {<<: 1}}", 1, "database"],
+])("%j names the nearest declared section by its canonical name", (yaml, line, section) => {
+  expect(errorOfFile(yaml).problems.map((problem) => problem.message)).toEqual([`config.yaml:${line}: unknown key in "${section}"`]);
 });
 
 test.each([
