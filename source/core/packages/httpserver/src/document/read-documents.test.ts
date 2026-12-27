@@ -224,7 +224,12 @@ describe("references", () => {
       ["external_ref 0 /components/schemas/S/properties/a/$ref", "external_ref 0 /components/schemas/S/properties/b/$ref"],
     ],
     ["to nothing", schema({ $ref: "#/components/schemas/None" }), ["invalid_document 0 /components/schemas/S/$ref"]],
-    ["to an anchor", schema({ $anchor: "a", $ref: "#a" }), ["invalid_document 0 /components/schemas/S/$ref"]],
+    ["to an anchor of no schema", schema({ $anchor: "a", $ref: "#b" }), ["invalid_document 0 /components/schemas/S/$ref"]],
+    [
+      "to an anchor from a response",
+      get({ responses: { "200": { $ref: "#a" } } }),
+      ["invalid_document 0 /paths/~1a/get/responses/200/$ref"],
+    ],
     ["to the whole document", schema({ $ref: "#" }), ["invalid_document 0 /components/schemas/S/$ref"]],
     [
       "to the member of a prototype",
@@ -281,7 +286,7 @@ describe("references", () => {
     [
       "in a cycle of schemas",
       doc({ components: { schemas: { A: { $ref: "#/components/schemas/B" }, B: { $ref: "#/components/schemas/A" } } } }),
-      [],
+      ["invalid_schema 0 /components/schemas/A"],
     ],
     [
       "beside members it replaces",
@@ -356,8 +361,33 @@ describe("schemas", () => {
     expect(places(schema({ properties: { items: { type: "array" } } }))).toEqual([]);
   });
 
-  it("leaves a keyword of the wrong type to the compiler of schemas", () => {
-    expect(places(schema({ properties: 7, allOf: {}, not: null, anyOf: [7] }))).toEqual([]);
+  it("are compiled whether they are used or not, and only those the server reads", () => {
+    const wrong = { type: "text" };
+    const content = { "a/b": { schema: wrong } };
+    const document = doc({
+      components: { schemas: { S: wrong }, headers: { H: { schema: { ...wrong } } } },
+      webhooks: { w: { post: { requestBody: { content: { "a/b": { schema: { ...wrong } } } } } } },
+      ...get({ requestBody: { content }, responses: { "200": { $ref: "#/x-r" } } }),
+      "x-r": { description: "", content: { "a/b": { schema: { ...wrong } } } },
+    });
+    expect(places(document).sort()).toEqual([
+      "invalid_schema 0 /components/schemas/S/type",
+      "invalid_schema 0 /x-r/content/a~1b/schema/type",
+    ]);
+  });
+
+  it("are found by the object the document writes them as", () => {
+    const written = { type: "string" };
+    const { schemas, operations } = readDocuments([api({}), get({ requestBody: { content: { "a/b": { schema: written } } } }), 7]);
+    expect(schemas.map(({ size }) => size)).toEqual([0, 1, 0]);
+    expect(schemas[1]?.get(written)?.type).toEqual(new Set(["string"]));
+    expect(operations[0]?.requestBody?.content[0]?.schema?.value).toBe(written);
+  });
+
+  it("that do not compile leave the operations of their document declared", () => {
+    const { declared, operations } = readDocuments([get({ requestBody: { content: { "a/b": { schema: { type: 7 } } } } })]);
+    expect([...(declared ?? [])]).toEqual(["GET /a"]);
+    expect(operations).toHaveLength(1);
   });
 });
 
@@ -371,7 +401,8 @@ describe("parts the server never reads", () => {
   });
 
   it("may not leave the document, but may refer to nothing", () => {
-    const callbacks = { c: { $ref: "o.json" }, d: { $ref: "#/none" } };
+    const content = { "a/b": { schema: { $ref: "#/none" } } };
+    const callbacks = { c: { $ref: "o.json" }, d: { $ref: "#/none" }, e: { "{$url}": { post: { requestBody: { content } } } } };
     expect(places(get({ callbacks }))).toEqual(["external_ref 0 /paths/~1a/get/callbacks/c/$ref"]);
   });
 

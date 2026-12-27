@@ -2,7 +2,7 @@ import { child } from "../document/json";
 import type { JsonNode } from "./reader";
 
 /** The most UTF-8 bytes a pointer to a value of a body has. */
-const MAX_POINTER_BYTES = 1024;
+export const MAX_POINTER_BYTES = 1024;
 
 const encoder = new TextEncoder();
 

@@ -1,6 +1,6 @@
 import { child } from "../document/json";
 import { compare, isInteger, isMultipleOf, parseNumber } from "../json/number";
-import { pointerOf } from "../json/pointer";
+import { MAX_POINTER_BYTES, pointerOf } from "../json/pointer";
 import type { JsonNode, JsonString } from "../json/reader";
 import { childrenOf, Identities } from "./equality";
 import type { Schema, SchemaObject } from "./schema";
@@ -10,8 +10,6 @@ export type Failure = { readonly pointer: string; readonly message: string };
 export type Judgement = { readonly valid: true } | { readonly valid: false; readonly failures: readonly Failure[] };
 
 const MAX_FAILURES = 100;
-/** The bound `pointerOf` keeps. */
-const MAX_POINTER_BYTES = 1024;
 
 /** The items or members of a value that a schema evaluated, for `unevaluatedItems` and `unevaluatedProperties`. */
 type Evaluated = ReadonlySet<JsonNode> | "all";
