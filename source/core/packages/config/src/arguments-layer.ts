@@ -23,6 +23,8 @@ export function argumentsLayer(args: readonly string[], options: { aliases?: Rea
           const source = `argument ${index + 1}`;
           const reason = argument.startsWith("-") ? "single-dash arguments are not accepted" : "unexpected positional argument";
           problems.push({ source, message: `${source}: ${reason}` });
+          // Without `=`, it may be a mistyped name whose value comes next.
+          valueExpected = !argument.includes("=");
           continue;
         }
         const equals = argument.indexOf("=");
