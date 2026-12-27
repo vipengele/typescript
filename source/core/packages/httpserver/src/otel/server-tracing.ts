@@ -1,6 +1,6 @@
 import { type Attributes, context, propagation, SpanKind, SpanStatusCode, type TextMapGetter, trace } from "@opentelemetry/api";
 import { recordFailure } from "@vipengele/ts-core-observability/otel";
-import { secretKeys } from "@vipengele/ts-core-redaction";
+import { type RedactionPolicy, redactUrlsInText, secretKeys } from "@vipengele/ts-core-redaction";
 import type { TracedRequest, Tracing } from "../builder";
 
 const TRACER_NAME = "@vipengele/ts-core-httpserver";
@@ -13,6 +13,15 @@ const headerGetter: TextMapGetter<Headers> = {
   keys: (headers) => [...headers.keys()],
   get: (headers, name) => headers.get(name) ?? undefined,
 };
+
+export interface ServerTracingOptions {
+  /**
+   * The policy a failed request's thrown error and the span's `url.path` are redacted with:
+   * `secretKeys` when absent, and `null` for none. The logger's and reporter's policies are not picked
+   * up. `url.path` reaches the tracing with its URLs redacted with `secretKeys` whatever this is.
+   */
+  readonly redaction?: RedactionPolicy | null;
+}
 
 /** The span's name and the attributes known when a request arrives. No query is among them. */
 function describe({ method, path, route }: TracedRequest): { name: string; attributes: Attributes } {
@@ -38,7 +47,9 @@ function describe({ method, path, route }: TracedRequest): { name: string; attri
  * or by the method alone when no operation matched, and carries the HTTP semantic conventions'
  * `http.request.method`, `url.path`, `http.route` and `http.response.status_code`. A status of 500 or
  * more marks it failed; a 4xx does not. The thrown error of a failed request is recorded on it,
- * redacted with `secretKeys`.
+ * redacted with `options.redaction`, the URLs in its message and stack included: userinfo, and each
+ * query and fragment parameter whose name it matches. The URLs inside `url.path` are redacted with it
+ * too.
  *
  * When OpenTelemetry has an active span already, as when the application's own instrumentation opened
  * one, that span is renamed and annotated instead, and is left for its owner to end.
@@ -47,10 +58,11 @@ function describe({ method, path, route }: TracedRequest): { name: string; attri
  * the request is answered, where a context manager is registered. A browser and a Worker have none by
  * default, so a handler there reaches the span through its context alone.
  */
-export function serverTracing(): Tracing {
+export function serverTracing({ redaction = secretKeys }: ServerTracingOptions = {}): Tracing {
   return {
     startSpan(ctx, request) {
-      const { name, attributes } = describe(request);
+      const path = redaction === null ? request.path : redactUrlsInText(request.path, redaction);
+      const { name, attributes } = describe({ ...request, path });
       const active = trace.getActiveSpan();
       const parent = active === undefined ? propagation.extract(context.active(), request.headers, headerGetter) : context.active();
       const span = active ?? trace.getTracer(TRACER_NAME).startSpan(name, { kind: SpanKind.SERVER, attributes }, parent);
@@ -67,7 +79,7 @@ export function serverTracing(): Tracing {
             if (error === undefined) {
               span.setStatus({ code: SpanStatusCode.ERROR });
             } else {
-              recordFailure(span, error, secretKeys);
+              recordFailure(span, error, redaction);
             }
           }
           if (active === undefined) {

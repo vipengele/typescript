@@ -2,10 +2,11 @@
 import { context, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
+import { composePolicies, secretKeys } from "@vipengele/ts-core-redaction";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TracedRequest } from "../builder";
 import { HttpServer, RequestRefusedError } from "../index";
-import { serverTracing } from "./index";
+import { type ServerTracingOptions, serverTracing } from "./index";
 import { registerTracing } from "./tracing.test-support";
 
 const { spans, startSpan } = registerTracing();
@@ -87,6 +88,28 @@ describe("serverTracing", () => {
     expect(spans[0]?.status).toEqual({ code: SpanStatusCode.ERROR, message });
     expect(spans[0]?.exceptions).toMatchObject([{ name: "TypeError", message, code: "E_REACH" }]);
     expect(JSON.stringify(spans[0]?.exceptions)).not.toContain("hunter2");
+  });
+
+  const url = "https://example.com/?apikey=k3y&token=abc";
+  const composed = composePolicies(secretKeys, { keys: ["apikey"] });
+
+  it.each<[string, ServerTracingOptions, string]>([
+    ["a composed policy", { redaction: composed }, "https://example.com/?apikey=[REDACTED]&token=[REDACTED]"],
+    ["the default policy", {}, "https://example.com/?apikey=k3y&token=[REDACTED]"],
+    ["no policy", { redaction: null }, url],
+  ])("redacts the URLs of url.path and of a thrown error with %s", (_, options, redacted) => {
+    serverTracing(options)
+      .startSpan(ExecutionContext.root().newUnitOfWork("test"), {
+        method: "GET",
+        path: `/proxy/${url}`,
+        route: undefined,
+        headers: new Headers(),
+      })
+      .end(500, new Error(`cannot reach ${url}`));
+
+    expect(spans[0]?.attributes["url.path"]).toBe(`/proxy/${redacted}`);
+    expect(spans[0]?.status?.message).toBe(`cannot reach ${redacted}`);
+    expect(spans[0]?.exceptions).toMatchObject([{ message: `cannot reach ${redacted}` }]);
   });
 
   it.each([

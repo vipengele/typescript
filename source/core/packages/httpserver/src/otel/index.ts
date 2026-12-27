@@ -1,2 +1,2 @@
 // The `./otel` entry point of the package.
-export { serverTracing } from "./server-tracing";
+export { type ServerTracingOptions, serverTracing } from "./server-tracing";

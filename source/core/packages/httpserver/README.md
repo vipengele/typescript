@@ -183,3 +183,14 @@ A thrown error that is not a refusal is one `http handler error` record more, at
 method and the path template. It continues the trace the application's registered OpenTelemetry
 propagator reads from the request headers, or annotates the span that is already active. The request's
 context holds the span. The package registers no provider, exporter or propagator.
+
+The thrown error of a request that failed with a server error, and `url.path`, are redacted with
+`secretKeys`, which misses names such as `apikey`. Pass a policy of your own, or `null` for none; the
+logger's policy is not picked up, and `url.path` keeps its `secretKeys` redaction either way. Composing
+needs `@vipengele/ts-core-redaction` as a dependency of the application.
+
+```ts
+import { composePolicies, secretKeys } from "@vipengele/ts-core-redaction";
+
+serverTracing({ redaction: composePolicies(secretKeys, { keys: ["apikey"] }) });
+```

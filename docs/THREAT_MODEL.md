@@ -82,8 +82,9 @@ party does not extend to the content of a change under review. That is untrusted
   upstream IDs, execution and principal fields and, redacted, its properties. A path parameter's value is
   in the path, decoded and unmasked (`httpserver/src/access-log.ts`).
 - A server's span holds the method, the same path, the path template and the status, and the thrown error
-  of a request that failed with a server error, redacted with `secretKeys` and with URLs in its message
-  and stack redacted. It holds nothing else of the request's headers or query
+  of a request that failed with a server error, redacted, URLs in its message and stack included, with
+  the policy given to `serverTracing`: `secretKeys` by default, none with `null`. That policy redacts the
+  URLs inside the path too, on top of `secretKeys`. It holds nothing else of the request's headers or query
   (`httpserver/src/otel/server-tracing.ts`).
 - The text of an unexpected error of a handler is logged and never answered. A `RequestRefusedError`'s
   `message` and `errors` are answered, its `cause` is not (`httpserver/src/pipeline.ts`).
