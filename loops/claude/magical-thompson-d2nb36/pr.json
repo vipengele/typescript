@@ -1403,9 +1403,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "No caller or document pairs FormData with a media type other than multipart/form-data. The runtime sends an intact multipart body with a matching label, the guide documents it, and only the developer who wrote the contradictory call is affected.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/openapi-client/src/request.ts:249",
@@ -1493,13 +1494,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "cad1e3d2c1f8be62188d776a9695a7641505827f",
-    "pass": 4,
-    "review_base": null,
-    "started": "2026-12-27T04:48:34Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "e829cbd7236e729b68e39e8d0046a7e3e2908289",
   "phase": "pr",
   "steps": [
@@ -1579,6 +1574,19 @@
       "pass": 4,
       "recorded": "2026-12-27T04:48:32Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "fb27e3425e40"
+      ],
+      "head_after": "cad1e3d2c1f8be62188d776a9695a7641505827f",
+      "head_before": "cad1e3d2c1f8be62188d776a9695a7641505827f",
+      "pass": 4,
+      "recorded": "2026-12-27T04:49:04Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
