@@ -131,7 +131,8 @@ function queryPairs(name: string, parts: Parts, { style, explode }: ParameterSty
  *
  * Throws an {@link OpenApiRequestError} for a missing path parameter, for a path segment holding a
  * parameter that fills to nothing or to a dot segment, which would change the route, for a value that
- * cannot be written or encoded, and for a query object writing a name that is another parameter's.
+ * cannot be written or encoded, and for a query parameter writing a name that the template's query holds
+ * or, from an object, that is another parameter's.
  */
 export function writeParameters(method: Method, path: string, values: ParameterValues, styles?: ParameterStyles): WrittenParameters {
   // The error takes no cause: what an engine throws here quotes the value.
@@ -170,11 +171,18 @@ export function writeParameters(method: Method, path: string, values: ParameterV
   });
   const filled = filledPath + afterPath.replace(PLACEHOLDER, (_, name: string) => fill(name));
 
-  // Only an object writes names other than its parameter's. One that is also another parameter's, given
-  // or not, lets the object's source choose that parameter's value. Names are compared exactly, once
-  // decoded: a server that ignores case or reads `owner[]` as `owner` can still take such a key for the
-  // parameter, which is the application's to rule out.
-  const taken = new Set<string>();
+  // What is sent ends before the fragment.
+  const hash = filled.indexOf("#");
+  const end = hash === -1 ? filled.length : hash;
+  const sent = filled.slice(0, end);
+  const mark = sent.indexOf("?");
+
+  // A name is written once: by the template's query, or by one parameter. Only an object writes names
+  // other than its parameter's, and one that is also another parameter's, given or not, lets the object's
+  // source choose that parameter's value. Names are compared exactly, once decoded: a server that ignores
+  // case or reads `owner[]` as `owner` can still take such a key for the parameter, which is the
+  // application's to rule out.
+  const taken = new Set(new URLSearchParams(mark === -1 ? "" : sent.slice(mark)).keys());
   const query = Object.entries(values.query ?? {}).flatMap(([name, value]) =>
     attempt("query", name, () => {
       const parts = partsOf(value, encodeURIComponent);
@@ -185,7 +193,7 @@ export function writeParameters(method: Method, path: string, values: ParameterV
       const pairs = queryPairs(encodeURIComponent(name), parts, style);
       for (const written of new Set(pairs.map(([written]) => decodeURIComponent(written)))) {
         if (taken.has(written) || (written !== name && Object.hasOwn(values.query as object, written))) {
-          throw new TypeError("the name of another parameter");
+          throw new TypeError("a name already spoken for");
         }
         taken.add(written);
       }
@@ -208,10 +216,8 @@ export function writeParameters(method: Method, path: string, values: ParameterV
 
   // The query goes before the template's fragment, which is never sent, and joins a query the template
   // holds. A bare `?` there is replaced.
-  const url =
-    query.length === 0
-      ? filled
-      : filled.replace(/\??(?=#|$)/, (_, at: number) => `${filled.slice(0, at).includes("?") ? "&" : "?"}${query.join("&")}`);
+  const head = sent.replace(/\?$/, "");
+  const url = query.length === 0 ? filled : `${head}${head.includes("?") ? "&" : "?"}${query.join("&")}${filled.slice(end)}`;
 
   return { url, headers };
 }

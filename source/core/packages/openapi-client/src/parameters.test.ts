@@ -113,6 +113,21 @@ describe("an object's names in the query", () => {
     expect(`${error.message} ${error.stack} ${JSON.stringify(error)}`).not.toMatch(/secret|owner/);
   });
 
+  it.each<[string, Record<string, unknown>, ParameterStyles?]>([
+    ["/things?action=list", { filter: { action: "delete" } }],
+    ["/?list={x}#top", { filter: { list: "other" } }],
+    ["/things?a%20b=1", { filter: { "a b": "2" } }],
+    ["/things?filter[owner]=u", { filter: { owner: "v" } }, { query: { filter: deep } }],
+    ["/things?filter=all", { filter: "mine" }],
+  ])("are refused when the query of %s holds one", (path, query, styles) => {
+    expect(refusalOf(path, { path: { x: "1" }, query }, styles)).toMatchObject({ location: "query", parameter: "filter" });
+  });
+
+  it("are written beside the template's query when it does not hold them", () => {
+    const { url } = writeParameters("get", "/things?action=list#action", { query: { filter: { state: "open" } } });
+    expect(url).toBe("/things?action=list&state=open#action");
+  });
+
   it("are written when no other parameter has them, its own name among them", () => {
     const { url } = writeParameters("get", "/t", { query: { owner: "u", filter: { filter: 1, state: "open" } } });
     expect(url).toBe("/t?owner=u&filter=1&state=open");

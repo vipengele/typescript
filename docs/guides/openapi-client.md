@@ -314,7 +314,8 @@ Query parameters take `style` (`form`, `spaceDelimited`, `pipeDelimited` or `dee
   OpenAPI's style table leaves them undefined.
 - The keys of an object in the default query style become query parameter names. A key equal to
   another parameter in the call is refused with `OpenApiRequestError`. A key naming a parameter that
-  is not in the call is still sent. The comparison is exact: a variant such as `Owner` or `owner[]` is
+  is not in the call is still sent. A query parameter or key equal to a name in the query the path
+  template holds, such as `action` in `/things?action=list`, is refused too. The comparison is exact: a variant such as `Owner` or `owner[]` is
   sent, and some servers read it as `owner`. **Always allow-list the keys of an object that comes from
   an untrusted source**, whether or not the parameter is in the call.
 - `undefined`, `null`, and lists and objects left with nothing are omitted from the query and headers,
@@ -337,8 +338,8 @@ Check with the guards, which match on `code`.
 `OpenApiRequestError` names the `method`, the `path` template, the `location` and the `parameter`,
 never the value. It covers a missing path parameter; a path segment that would be empty, `.` or `..`,
 which would change the route; a value no style writes, such as a nested object or a `Date`; a lone
-surrogate; a query object key equal to another parameter in the call; and a header value with a line break inside it or a character
-outside Latin-1. Whitespace around a header value, line breaks included, is trimmed instead.
+surrogate; a query object key equal to another parameter in the call; a query name the path template's
+own query holds; and a header value with a line break inside it or a character outside Latin-1. Whitespace around a header value, line breaks included, is trimmed instead.
 
 `OpenApiUnexpectedAnswerError` has `status`, `method`, `path` (the template) and `reason`: `"status"`,
 `"media-type"` or `"body"` (JSON that does not parse). `headers`, and `problem` when the server sent an
