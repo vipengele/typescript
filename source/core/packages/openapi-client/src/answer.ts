@@ -1,0 +1,151 @@
+import type { HttpResponse } from "@vipengele/ts-core-http";
+import { OpenApiUnexpectedAnswerError, type OpenApiUnexpectedAnswerErrorDetails } from "./errors";
+import type { Method } from "./shape";
+
+const PROBLEM = "application/problem+json";
+
+/** The statuses whose answer has no body, whatever its headers say. */
+const BODILESS: ReadonlySet<number> = new Set([204, 205, 304]);
+
+/** What a call returns and what it reads, as its request was built. */
+export type ExpectedAnswer = {
+  readonly method: Method;
+  /** The path template. */
+  readonly path: string;
+  /** The statuses returned besides 2xx. */
+  readonly handled: readonly number[];
+  /** The media type, or range, expected instead of JSON. */
+  readonly accepted?: string | undefined;
+  /** The caller's signal. */
+  readonly signal?: AbortSignal | undefined;
+};
+
+/** A media type in lower case, without its parameters. */
+function essence(mediaType: string): string {
+  return mediaType.replace(/;.*/s, "").trim().toLowerCase();
+}
+
+/** Whether `mediaType` is `application/json` or a `+json` type. */
+export function isJsonMediaType(mediaType: string): boolean {
+  const type = essence(mediaType);
+  return type === "application/json" || type.endsWith("+json");
+}
+
+function isTextMediaType(mediaType: string): boolean {
+  const type = essence(mediaType);
+  return type.startsWith("text/") || type === "application/xml" || type.endsWith("+xml");
+}
+
+/** Whether the essence `type` is in `range`: a media type, `image/*` or any other such range. */
+function matches(range: string, type: string): boolean {
+  const expected = essence(range);
+  if (expected === "*/*") {
+    return type !== "";
+  }
+  return expected.endsWith("/*") ? type.startsWith(expected.slice(0, -1)) : type === expected;
+}
+
+function noop(): void {}
+
+/**
+ * Cancels a body nobody reads, so its connection is released. The cancellation is not awaited: that of
+ * one branch of a tee, which a filter that clones the response leaves behind, settles only once the
+ * other branch is cancelled too.
+ */
+function discard(body: ReadableStream<Uint8Array> | ReadableStreamDefaultReader<Uint8Array> | null): void {
+  body?.cancel().catch(noop);
+}
+
+/** Whether `body` holds a byte. Reads no further than the first one, so a body that never ends is left at once. */
+async function hasBytes(body: ReadableStream<Uint8Array> | null): Promise<boolean> {
+  if (body === null) {
+    return false;
+  }
+  const reader = body.getReader();
+  let chunk = await reader.read();
+  while (!chunk.done && chunk.value.byteLength === 0) {
+    chunk = await reader.read();
+  }
+  discard(reader);
+  return !chunk.done;
+}
+
+/** The object `text` holds as JSON, or `undefined` when it holds no JSON object. */
+function parseProblem(text: string): Readonly<Record<string, unknown>> | undefined {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The Answer `response` gives a call. Its body is returned, read to its end or cancelled.
+ *
+ * Rejects with an {@link OpenApiUnexpectedAnswerError} for a status the call does not return, a body
+ * in a media type it does not read and a JSON body that does not parse. A read that fails rejects as
+ * it failed, except that of the problem of a refused status, which leaves the problem out.
+ */
+export async function readAnswer(response: HttpResponse, expected: ExpectedAnswer) {
+  const { method, path, handled, accepted, signal } = expected;
+  const { status, headers, raw } = response;
+  const type = essence(headers.get("content-type") ?? "");
+  const unexpected = (reason: OpenApiUnexpectedAnswerErrorDetails["reason"], problem?: OpenApiUnexpectedAnswerErrorDetails["problem"]) =>
+    new OpenApiUnexpectedAnswerError({ status, method: method.toUpperCase(), path, reason, headers, problem });
+  const answer = (body: unknown) => ({ status, headers, body });
+  const successful = status >= 200 && status < 300;
+
+  if (!successful && !handled.includes(status)) {
+    let problem: OpenApiUnexpectedAnswerErrorDetails["problem"];
+    if (type === PROBLEM) {
+      try {
+        problem = parseProblem(await response.text());
+      } catch (error) {
+        // A caller who aborts gets the abort, not a report of the answer it gave up on.
+        if (signal?.aborted) {
+          throw error;
+        }
+      }
+    } else {
+      discard(raw.body);
+    }
+    throw unexpected("status", problem);
+  }
+
+  if (method === "head" || BODILESS.has(status)) {
+    discard(raw.body);
+    return answer(undefined);
+  }
+
+  // A named refusal may be JSON whatever the call accepts.
+  if (isJsonMediaType(type) && (accepted === undefined || !successful)) {
+    const text = await response.text();
+    if (text === "") {
+      return answer(undefined);
+    }
+    try {
+      return answer(JSON.parse(text));
+    } catch {
+      // No cause: a parse error quotes the body.
+      throw unexpected("body");
+    }
+  }
+
+  if (accepted !== undefined && matches(accepted, type)) {
+    const body = isTextMediaType(accepted) ? await response.text() : await raw.blob();
+    const empty = typeof body === "string" ? body === "" : body.size === 0;
+    return answer(empty ? undefined : body);
+  }
+
+  // Any other body is unexpected unless it is empty. A problem is read whole, to be reported.
+  if (type === PROBLEM) {
+    const text = await response.text();
+    if (text !== "") {
+      throw unexpected("media-type", parseProblem(text));
+    }
+  } else if (await hasBytes(raw.body)) {
+    throw unexpected("media-type");
+  }
+  return answer(undefined);
+}

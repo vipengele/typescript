@@ -1,5 +1,7 @@
 import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
-import type { HttpBody } from "@vipengele/ts-core-http";
+import type { HttpBody, HttpClient, RequestBuilder } from "@vipengele/ts-core-http";
+import { isJsonMediaType, readAnswer } from "./answer";
+import { type ParameterStyles, type ParameterValues, writeParameters } from "./parameters";
 import type {
   ApiShape,
   ContentOf,
@@ -187,5 +189,71 @@ export interface OpenApiClientOptions<Api extends ApiShape> {
     readonly [Name in OperationName<Api>]?: Name extends `${infer M} ${infer Path}`
       ? OperationStyles<OperationAt<Api, Path, Extract<Lowercase<M>, Method>>>
       : never;
+  };
+}
+
+/** What a request holds until it is sent. Never changed: each step copies it. */
+type RequestState = {
+  readonly http: HttpClient;
+  readonly method: Method;
+  /** The path template. */
+  readonly path: string;
+  readonly styles: ParameterStyles | undefined;
+  readonly values: ParameterValues;
+  readonly body?: { readonly value: unknown; readonly mediaType: string } | undefined;
+  readonly handled: readonly number[];
+  readonly accepted?: string;
+  readonly signal?: AbortSignal;
+  readonly attributes: readonly (readonly [key: string | symbol, value: unknown])[];
+};
+
+/** A `FormData` body gets no `Content-Type` from here: the runtime writes it, with the boundary. */
+function withBody(builder: RequestBuilder, { value, mediaType }: NonNullable<RequestState["body"]>): RequestBuilder {
+  const typed = value instanceof FormData ? builder : builder.header("content-type", mediaType);
+  return isJsonMediaType(mediaType) ? typed.jsonBody(value) : typed.body(value as HttpBody);
+}
+
+/** Writes the request, sends it through the HTTP client and reads its Answer. Every failure rejects. */
+async function send(state: RequestState, ctx: ExecutionContext) {
+  const { http, method, path, styles, values, body, accepted, signal, attributes } = state;
+  const { url, headers } = writeParameters(method, path, values, styles);
+  let builder = http.request(method, url);
+  for (const [name, value] of headers) {
+    builder = builder.header(name, value);
+  }
+  builder = builder.header(
+    "accept",
+    accepted === undefined
+      ? "application/json, application/problem+json, */*;q=0.1"
+      : `${accepted}, application/json;q=0.9, application/problem+json;q=0.9`,
+  );
+  if (body !== undefined) {
+    builder = withBody(builder, body);
+  }
+  if (signal !== undefined) {
+    builder = builder.signal(signal);
+  }
+  for (const [key, value] of attributes) {
+    builder = builder.attribute(key, value);
+  }
+  return readAnswer(await builder.exchange(ctx), state);
+}
+
+/**
+ * The runtime of an {@link OpenApiRequest}. It is one object for every Operation, so its type is
+ * `unknown` here and the client states what it is.
+ */
+export function createRequest(state: RequestState): unknown {
+  const next = (changes: Partial<RequestState>) => createRequest({ ...state, ...changes });
+  return {
+    path: (path: object) => next({ values: { ...state.values, path } }),
+    query: (query: object) => next({ values: { ...state.values, query } }),
+    header: (header: object) => next({ values: { ...state.values, header } }),
+    body: (value: unknown, mediaType = "application/json") => next({ body: value === undefined ? undefined : { value, mediaType } }),
+    handle: (...handled: number[]) => next({ handled }),
+    accept: (accepted: string) => next({ accepted }),
+    signal: (signal: AbortSignal) => next({ signal }),
+    attribute: (key: string | symbol, value: unknown) => next({ attributes: [...state.attributes, [key, value]] }),
+    send: (ctx: ExecutionContext) => send(state, ctx),
   };
 }
