@@ -95,12 +95,19 @@ or is a `missing_handler` problem without one.
 | `kind` | The problem |
 |--------|-------------|
 | `invalid_document` | A document is not valid OpenAPI 3.1, in the parts the server reads. |
-| `invalid_schema` | A JSON Schema does not compile: a keyword holds a value it cannot have, a `pattern` or a name in `patternProperties` uses lookaround, a backreference or an inline modifier or repeats a group that can match nothing or in which the next character can be matched in more than one way, such as `(a+)+` (write `(\w+(\s\w+)*\s?)?` for `(\w+\s?)*`), two schemas share an `$id` or an anchor, or a schema refers back to itself without going into the value. |
+| `invalid_schema` | A JSON Schema does not compile: a keyword holds a value it cannot have, a `pattern` or a name in `patternProperties` uses lookaround, a backreference or an inline modifier or repeats a group that can match nothing or in which the next character can be matched in more than one way, two schemas share an `$id` or an anchor, or a schema refers back to itself without going into the value. |
 | `duplicate_operation` | One method and path is declared twice, the names of path parameters aside. |
 | `dynamic_ref`, `external_ref` | A use of `$dynamicRef`, or a `$ref` that leaves its document. |
 | `reserved_path` | A document declares `/livez` or `/readyz`. |
 | `missing_handler` | A declared operation has no handler, and there is no `catchAll`. |
 | `unknown_operation`, `duplicate_handler` | A handler names no declared operation, or one that has a handler. |
+
+A repeated group such as `(a+)+` is refused, and so are some patterns that match every text in one way. Rewrite them so
+that the next character decides each step:
+
+- for `(\w+\s?)*`, write `(\w+(\s\w+)*\s?)?`;
+- for the DNS name `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`, write
+  `^[a-z0-9]+(-+[a-z0-9]+)*(\.[a-z0-9]+(-+[a-z0-9]+)*)*$`.
 
 A misused builder method throws `HttpServerConfigError` (`code` `httpserver.config`, guard
 `isHttpServerConfigError`).

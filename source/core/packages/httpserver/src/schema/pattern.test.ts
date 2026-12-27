@@ -118,6 +118,27 @@ describe("a pattern is accepted", () => {
   });
 });
 
+describe("a pattern for DNS names", () => {
+  const usual = String.raw`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`;
+  const rewritten = String.raw`^[a-z0-9]+(-+[a-z0-9]+)*(\.[a-z0-9]+(-+[a-z0-9]+)*)*$`;
+
+  it("is refused in its usual form", () => {
+    expect(compilePattern(usual)).toBe(AMBIGUOUS);
+  });
+
+  it("matches the same names when rewritten", () => {
+    let longest = [""];
+    const names = [...longest];
+    for (let length = 1; length <= 5; length++) {
+      longest = longest.flatMap((name) => ["a", "-", "."].map((character) => name + character));
+      names.push(...longest);
+    }
+    const expected = new RegExp(usual, "u");
+    const expression = compilePattern(rewritten) as RegExp;
+    expect(names.map((name) => [name, expression.test(name)])).toEqual(names.map((name) => [name, expected.test(name)]));
+  });
+});
+
 describe("the characters of a repeated group", () => {
   /** Whether a run of `x` and then `y`, repeated, is one in which `x` and `y` are known to have no character in common. */
   const apart = (x: string, y: string): boolean => {
