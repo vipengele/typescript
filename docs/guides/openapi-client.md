@@ -250,6 +250,8 @@ declared under `*/*` or `application/*` and accepted as such is typed as a `Blob
 - `HEAD`, 204, 205 and 304 answers have an `undefined` body. `HEAD` and 304 answers are typed so.
 - **A 2xx the document does not declare is returned**, typed as one of the declared ones: the running
   client cannot tell them apart. An Operation with no exact 2xx declared types `status` as 200 to 206.
+  `2XX` beside an exact status types `status` as that one and 200 to 206, each with its own content
+  or else the range's. `default` beside an exact 2xx adds no status.
 - Nothing else about a body is checked. A JSON body that parses is returned as it is.
 
 ## Parameter styles

@@ -12,9 +12,11 @@ type ChangedApi = FromOpenApiTypescript<changedPaths>;
 type Thing = { id: string; name: string };
 type NotFound = { code: "thing_missing" };
 type Conflict = { code: "name_taken" | "thing_locked" };
+type Pending = { readyAt: string };
 
 /** A shape written by hand, for what the generated document does not hold. */
 type HandWrittenApi = {
+  "/partial": { get: Shape<{ 200: { "application/json": Thing }; "2XX": { "application/json": Pending } }> };
   "/refusals": { get: Shape<{ 404: { "application/json": NotFound } }> };
   "/parameters": {
     get: Shape<{ 200: { "Application/JSON; charset=utf-8": Thing }; 404: { "text/csv; charset=utf-8": string } }>;
@@ -525,6 +527,20 @@ describe("an answer", () => {
       } else {
         expectTypeOf(read.status).toEqualTypeOf<204>();
         expectTypeOf(read.body).toEqualTypeOf<undefined>();
+      }
+    });
+  });
+
+  test("has the statuses of 2XX beside an exact 2xx", () => {
+    checked(async () => {
+      const answer = await handWrittenApi.get("/partial").send(ctx);
+      expectTypeOf(answer.status).toEqualTypeOf<200 | 201 | 202 | 203 | 204 | 205 | 206>();
+      if (answer.status === 200) {
+        expectTypeOf(answer.body).not.toBeAny();
+        expectTypeOf(answer.body).toEqualTypeOf<Thing>();
+      } else {
+        expectTypeOf(answer.body).not.toBeAny();
+        expectTypeOf(answer.body).toEqualTypeOf<Pending>();
       }
     });
   });

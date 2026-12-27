@@ -53,10 +53,20 @@ type StatusesOf<Hundreds extends number> = `${Hundreds}${Digit}${Digit}` extends
 /** Every status a call names before it is returned. */
 type NamedStatus = StatusesOf<3 | 4 | 5>;
 
-/** The successful statuses an Operation can answer: the exact ones it declares, or 200 to 206 when it declares none. */
-export type SuccessStatus<Operation extends OperationShape> = [Extract<keyof Operation["answers"], StatusesOf<2>>] extends [never]
-  ? 200 | 201 | 202 | 203 | 204 | 205 | 206
-  : Extract<keyof Operation["answers"], StatusesOf<2>>;
+type UsualSuccessStatus = 200 | 201 | 202 | 203 | 204 | 205 | 206;
+
+/**
+ * The successful statuses an Operation can answer: the exact ones it declares, with 200 to 206 beside
+ * them under `2XX`, or 200 to 206 when it declares no exact one. `default` adds none to an exact one,
+ * as it conventionally describes errors.
+ */
+export type SuccessStatus<Operation extends OperationShape> =
+  | Extract<keyof Operation["answers"], StatusesOf<2>>
+  | ("2XX" extends keyof Operation["answers"]
+      ? UsualSuccessStatus
+      : [Extract<keyof Operation["answers"], StatusesOf<2>>] extends [never]
+        ? UsualSuccessStatus
+        : never);
 
 /** The statuses besides 2xx the document covers, exactly, by a range or by `default`. */
 export type HandledStatus<Operation extends OperationShape> =
