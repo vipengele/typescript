@@ -1067,16 +1067,241 @@
       "path": "source/core/packages/config/src/file/yaml-file-layer.ts",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": {
+        "head": "2b6fbe96522c7bac582c7856bf0be3ad75fdb5ca",
+        "time": "2026-12-27T13:10:17Z"
+      },
+      "accepted_by": "\"Accept both (Recommended)\", given in this session for finding ac5042d91898, which reports the same risk",
+      "category": "security:accepted-risk",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:accepted-risk",
+        "failure_scenario": "An operator swaps two variables and sets `APP_SERVER_PORT` to an API token. `environmentLayer` returns it, conversion to a number fails, and `typeProblem` prints up to the first 100 characters of the token in the `ConfigurationError` message. The guide's example passes that message to `console.error`, so it reaches the service log.",
+        "fingerprint": "2d0e9b3426fe",
+        "issue": "The change adds an accepted risk to the threat model, which review-notes/threat-model.md requires to be filed for the owner to confirm. It loosens the base rule that credentials are never logged ('Credentials, session and reset tokens, and contact details, email addresses included, never are') by letting any secret that is not a URL credential appear in a start-up error. The writer is the operator, who already holds the secret; what changes is that readers of the log see it. ADR 0047 at the base already describes this behaviour, so confirmation may be a formality.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "roots": [
+          5065974923
+        ],
+        "severity": "AMBER",
+        "start_line": 117
+      },
+      "fingerprint": "2d0e9b3426fe",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "2b6fbe96522c7bac582c7856bf0be3ad75fdb5ca",
+        "fingerprints": [
+          "e14e512079d7"
+        ]
+      },
+      "line": 117,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 2,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "The same risk the owner accepted, on unchanged behaviour.",
+      "risk": "Up to 100 characters of a secret set under a number or boolean key appear in the start-up error and in the log that prints it.",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "62441a31506adfe048d035038c64c1f08f20fa94",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/config/src/arguments-layer.ts:12",
+        "source/core/packages/config/src/arguments-layer.ts:28",
+        "source/core/packages/config/src/keys.ts:4-9",
+        "source/core/packages/config/src/defaults.ts:80-81"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "An application calls the public API with `argumentsLayer(args, { aliases: { v: \"debug\", V: \"version\" } })`, the usual command-line pair. Both match as `v`, so the map keeps only `V -> version`. `--v 2` then sets `version` to `2`, and `debug` can no longer be set through its alias. Likewise, with defaults `{ port: 1, server: { port: 80 } }` and `aliases: { port: \"server.port\" }`, `--port=9` sets `server.port` and leaves the declared `port` unreachable from the command line. No caller in the tree passes such aliases; the trigger is the documented `aliases` option.",
+        "fingerprint": "146f8f1200d8",
+        "issue": "Alias collisions are resolved silently. Aliases are keyed by `matchedKey`, which ignores case, `-` and `_`, so two aliases that differ only in those overwrite each other and the last wins. An alias equal to a declared key also takes that key's argument name, because the alias map is consulted first. The value lands in the wrong setting with no problem reported, whereas the same collision between defaults fails the load.",
+        "origin": "introduced",
+        "path": "source/core/packages/config/src/arguments-layer.ts",
+        "roots": [
+          5065974926
+        ],
+        "severity": "AMBER",
+        "start_line": 12
+      },
+      "fingerprint": "146f8f1200d8",
+      "fix_files": [
+        "source/core/packages/config/src/arguments-layer.ts",
+        "source/core/packages/config/src/arguments-layer.test.ts",
+        "source/core/packages/config/README.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 12,
+      "loses": "The operator of an application with such aliases: the argument's value is stored under the wrong setting, and the intended key cannot be set by its alias or its own name, with no problem reported.",
+      "needs": [
+        {
+          "condition": "The application declares two aliases that differ only in case, '-' or '_', or an alias that equals another declared key or section",
+          "line": "source/core/packages/config/src/arguments-layer.ts:12"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/core/packages/config/src/arguments-layer.ts",
+      "reachable_by": "source/core/packages/config/README.md:90",
+      "reason": "Aliases are put in a Map keyed by matchedKey, which drops case, '-' and '_'. Of `v` and `V` only the last survives, and nothing is reported. The alias map is also consulted before the declared keys, so an alias equal to another declared key takes over that key's argument name. The same collision between defaults is refused in declare. Short aliases are the documented use of the option, and v/V is a conventional command-line pair.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/config/src/arguments-layer.test.ts: an alias colliding with another name is a problem, with no argument given",
+      "tracked": null
+    },
+    {
+      "acceptance": {
+        "head": "2b6fbe96522c7bac582c7856bf0be3ad75fdb5ca",
+        "time": "2026-12-27T13:10:19Z"
+      },
+      "accepted_by": "\"urls are not ours to mask, passwords on urls are wrong and it's not ours to fix. It's an accepted standard that urls are logged, make sure that goes on the threat model\"",
+      "category": "security:secret-in-error",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:secret-in-error",
+        "failure_scenario": "The operator sets `APP_SERVER_PORT` to `postgres://orders:hun\"ter2@db.internal/orders` (wrong variable, unencoded password). It enters through `environmentLayer(\"APP\", process.env)` as docs/guides/config.md shows. `convertScalar(\"number\", text)` returns undefined and `typeProblem` calls `redactUrlsInText`. The run ends at the `\"`, giving `postgres://orders:hun`. `userinfoEnd` finds no `@` and returns -1, so nothing is replaced. The rest, `\"ter2@db.internal/orders`, holds no `://` and is copied as is. The error reads `server.port: invalid number \"postgres://orders:hun\\\"ter2@db.internal/orders\" from env APP_SERVER_PORT`, and the guide's start.ts prints it with console.error. A space, `<` or `>` in the password behaves the same.",
+        "fingerprint": "c2fb5f118277",
+        "issue": "The offending value is masked only with `redactUrlsInText`, a free-text scanner that ends a URL at whitespace, `\"`, `<` or `>` (`URL_TERMINATOR`, redaction/src/urls-in-text.ts:11). A configuration value is normally one whole URL. When its password holds one of those characters, the scanned run stops before the `@`, no userinfo is found, and the password is quoted unmasked in the start-up error. This breaks the condition the change writes into docs/THREAT_MODEL.md (\"a URL's credentials are masked\") and the rule there that credentials are never logged. The operator who sets the variable already holds the secret, but the failure exposes it to whoever reads the start-up logs.",
+        "origin": "introduced",
+        "path": "source/core/packages/config/src/load-configuration.ts",
+        "roots": [
+          5065974931
+        ],
+        "severity": "AMBER",
+        "start_line": 34
+      },
+      "fingerprint": "c2fb5f118277",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 34,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 2,
+      "path": "source/core/packages/config/src/load-configuration.ts",
+      "reachable_by": null,
+      "reason": "The owner decided that a URL is quoted as written and is not masked; the threat model says so.",
+      "risk": "A password written in a URL set under a number or boolean key appears in the start-up error and in the log that prints it.",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
+    },
+    {
+      "acceptance": {
+        "head": "2b6fbe96522c7bac582c7856bf0be3ad75fdb5ca",
+        "time": "2026-12-27T13:10:21Z"
+      },
+      "accepted_by": "\"urls are not ours to mask, passwords on urls are wrong and it's not ours to fix. It's an accepted standard that urls are logged, make sure that goes on the threat model\"",
+      "category": "security:secret-in-error",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:secret-in-error",
+        "failure_scenario": "The defaults declare `ports: [80]` and config.yaml, read by `yamlFileLayer` (yaml-file-layer.ts, `listItems`), holds `ports: [postgres://orders:hunter,two22@db.internal/orders]`. YAML yields two items, `postgres://orders:hunter` and `two22@db.internal/orders`. `text` is an array, so `whole` is false. Each item is redacted alone, and neither contains a scheme together with an `@`, so both are quoted unmasked: `ports: invalid number \"postgres://orders:hunter\"` and `ports: invalid number \"two22@db.internal/orders\"`. A scalar key leaks the same way: `server: {port: postgres://orders:hunter,two22@db.internal/orders}` prints `server.port: invalid number \"postgres://orders:hunter\"`. The existing comma test covers only a list given as one string.",
+        "fingerprint": "607522f9ab59",
+        "issue": "The guard against a comma cutting a URL password into unmasked pieces only covers text the loader splits itself. The YAML parser also splits unquoted flow-collection scalars at `,`, so the pieces arrive already cut, `redactUrlsInText` finds no `@` in the first one, and the password is printed in clear in the start-up error. This breaks the statement in docs/THREAT_MODEL.md that a type error quotes text 'with the credentials of its URLs redacted'. The writer of the file is the operator, who already holds the password; the failure hands it to whoever reads the start-up log. The question for the owner is whether to close the gap where it starts, in the file layer.",
+        "origin": "introduced",
+        "path": "source/core/packages/config/src/load-configuration.ts",
+        "roots": [
+          5065974932
+        ],
+        "severity": "AMBER",
+        "start_line": 65
+      },
+      "fingerprint": "607522f9ab59",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "2b6fbe96522c7bac582c7856bf0be3ad75fdb5ca",
+        "fingerprints": [
+          "e14e512079d7"
+        ]
+      },
+      "line": 65,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 2,
+      "path": "source/core/packages/config/src/load-configuration.ts",
+      "reachable_by": null,
+      "reason": "The owner decided that a URL is quoted as written and is not masked; the threat model says so.",
+      "risk": "A password written in a URL set under a number or boolean key appears in the start-up error and in the log that prints it.",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "dcf3bdde3e01",
+      "fix_files": [],
+      "line": 102,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/core/packages/config/src/load-configuration.ts",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "2b6fbe96522c7bac582c7856bf0be3ad75fdb5ca",
-    "pass": 2,
-    "review_base": "b78abafc9416f22747c9e0075a5853ddb313c66f",
-    "started": "2026-12-27T11:20:55Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "a88eae4eb8b273e098b2caf3fa397dd10efda04b",
   "phase": "pr",
   "steps": [
@@ -1105,6 +1330,31 @@
       ],
       "pass": 1,
       "recorded": "2026-12-27T11:16:34Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "0215c780c6e723ef5474fdbf086655270e812b3f",
+        "62441a31506adfe048d035038c64c1f08f20fa94"
+      ],
+      "fingerprints": [
+        "146f8f1200d8",
+        "2d0e9b3426fe",
+        "607522f9ab59",
+        "c2fb5f118277"
+      ],
+      "head_after": "62441a31506adfe048d035038c64c1f08f20fa94",
+      "head_before": "2b6fbe96522c7bac582c7856bf0be3ad75fdb5ca",
+      "other_commits": [
+        {
+          "commit": "0215c780c6e723ef5474fdbf086655270e812b3f",
+          "reason": "The owner decided that masking URLs is not this package's work: the masking of 2b6fbe9 and its dependency are removed and the threat model states the rule."
+        }
+      ],
+      "pass": 2,
+      "recorded": "2026-12-27T13:11:48Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
