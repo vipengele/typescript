@@ -77,10 +77,10 @@ type AcceptedBodyOf<MediaTypes, Accepted extends string> = Accepted extends stri
 /**
  * What the body of an answer is read as, or `never` when the call cannot return that answer because
  * it reads none of the declared media types. This restates the rule of `readAnswer`: JSON is parsed
- * without `accept`, and for a refusal whatever is accepted. A 304 has no body, whatever a range or
- * `default` declares.
+ * without `accept`, and for a refusal whatever is accepted. A 204, 205 or 304 has no body, whatever
+ * the document, a range or `default` declares.
  */
-type BodyOf<Operation extends OperationShape, Status extends number, Accepted extends string> = Status extends 304
+type BodyOf<Operation extends OperationShape, Status extends number, Accepted extends string> = Status extends 204 | 205 | 304
   ? undefined
   : [keyof ContentOf<Operation, Status>] extends [never]
     ? undefined

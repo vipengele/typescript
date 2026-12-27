@@ -561,6 +561,8 @@ describe("an answer", () => {
       if (report.status === 302) {
         expectTypeOf(report.body).not.toBeAny();
         expectTypeOf(report.body).toEqualTypeOf<{ location: string }>();
+      } else if (report.status === 204 || report.status === 205) {
+        expectTypeOf(report.body).toEqualTypeOf<undefined>();
       } else {
         expectTypeOf(report.body).not.toBeAny();
         expectTypeOf(report.body).toEqualTypeOf<{ total: number }>();
@@ -569,7 +571,12 @@ describe("an answer", () => {
       const health = await api.get("/health").send(ctx);
       expectTypeOf(health.status).toEqualTypeOf<200 | 201 | 202 | 203 | 204 | 205 | 206>();
       expectTypeOf(health.body).not.toBeAny();
-      expectTypeOf(health.body).toEqualTypeOf<{ state: "up" | "down" }>();
+      expectTypeOf(health.body).toEqualTypeOf<{ state: "up" | "down" } | undefined>();
+      if (health.status === 204 || health.status === 205) {
+        expectTypeOf(health.body).toEqualTypeOf<undefined>();
+      } else {
+        expectTypeOf(health.body).toEqualTypeOf<{ state: "up" | "down" }>();
+      }
     });
   });
 
@@ -767,6 +774,8 @@ describe("an answer", () => {
       if (answer.status === 200) {
         expectTypeOf(answer.body).not.toBeAny();
         expectTypeOf(answer.body).toEqualTypeOf<Thing>();
+      } else if (answer.status === 204 || answer.status === 205) {
+        expectTypeOf(answer.body).toEqualTypeOf<undefined>();
       } else {
         expectTypeOf(answer.body).not.toBeAny();
         expectTypeOf(answer.body).toEqualTypeOf<Pending>();
@@ -778,8 +787,12 @@ describe("an answer", () => {
     checked(async () => {
       const answer = await handWrittenApi.get("/refusals").send(ctx);
       expectTypeOf(answer.status).toEqualTypeOf<200 | 201 | 202 | 203 | 204 | 205 | 206>();
-      expectTypeOf(answer.body).not.toBeAny();
-      expectTypeOf(answer.body).toBeUnknown();
+      if (answer.status === 204 || answer.status === 205) {
+        expectTypeOf(answer.body).toEqualTypeOf<undefined>();
+      } else {
+        expectTypeOf(answer.body).not.toBeAny();
+        expectTypeOf(answer.body).toBeUnknown();
+      }
     });
   });
 

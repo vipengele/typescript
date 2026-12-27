@@ -283,11 +283,13 @@ accepted type, the refusal is typed as a `string` or `Blob` too.
   stream (`text/event-stream`) is rejected unread, empty or not, whatever `accept` names.
 - The `HttpClient`'s timeout ends when the response arrives, so a body that stalls is bounded only by
   `signal`.
-- `HEAD`, 204, 205 and 304 answers have an `undefined` body. `HEAD` and 304 answers are typed so.
+- `HEAD`, 204, 205 and 304 answers have an `undefined` body, and are typed so. The body of an
+  Operation declared only by `2XX` or `default` is therefore narrowed by `status`, or checked for
+  `undefined`, before use.
 - **A 2xx the document does not declare is returned**, typed as one of the declared ones: the running
   client cannot tell them apart. An Operation with no exact 2xx declared types `status` as 200 to 206.
   `2XX` beside an exact status types `status` as that one and 200 to 206, each with its own content
-  or else the range's. `default` beside an exact 2xx adds no status.
+  or else the range's, 204 and 205 excepted. `default` beside an exact 2xx adds no status.
 - Nothing else about a body is checked. A JSON body that parses is returned as it is.
 
 ## Parameter styles
