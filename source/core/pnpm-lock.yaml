@@ -208,6 +208,12 @@ importers:
 
   packages/common: {}
 
+  packages/config:
+    dependencies:
+      '@vipengele/ts-core-common':
+        specifier: workspace:*
+        version: link:../common
+
   packages/http:
     dependencies:
       '@vipengele/ts-core-common':
