@@ -170,6 +170,66 @@ describe("values", () => {
       `n: invalid number "\\"\\n${"x".repeat(98)}" from test`,
     ]);
   });
+
+  test("a password in a quoted URL is redacted before the cut drops its @", () => {
+    const password = "hunter2-".repeat(12);
+    const text = `postgres://orders:${password}@db.internal/orders`;
+    const problems = problemsOf(() => loadConfiguration({ server: { port: 80 } }, layerOf({ "server.port": text })));
+
+    expect(text.indexOf("@")).toBeGreaterThan(100);
+    expect(JSON.stringify(problems)).not.toContain("hunter2");
+    expect(problems[0]).toContain("@db.internal/orders");
+  });
+
+  test("a password holding a comma is not shown in pieces by a list key", () => {
+    const text = `postgres://${"orders:hunter,two22"}@db.internal/orders`;
+    const problems = problemsOf(() => loadConfiguration({ ports: [80] }, layerOf({ ports: text })));
+
+    expect(problems).toEqual([`ports: invalid number "postgres://${"[REDACTED]:[REDACTED]"}@db.internal/orders" from test`]);
+  });
+
+  test("each bad item of a list with nothing to redact has its own problem", () => {
+    const problems = problemsOf(() => loadConfiguration({ ports: [80] }, layerOf({ ports: "80,abc,x" })));
+
+    expect(problems).toEqual(['ports: invalid number "abc" from test', 'ports: invalid number "x" from test']);
+  });
+
+  test("each item of a list given as an array is redacted by itself", () => {
+    const url = `postgres://${"orders:hunter2"}@db.internal/orders`;
+    const problems = problemsOf(() => loadConfiguration({ ports: [80] }, layerOf({ ports: [url, "abc"] })));
+
+    expect(problems).toEqual([
+      `ports: invalid number "postgres://${"[REDACTED]:[REDACTED]"}@db.internal/orders" from test`,
+      'ports: invalid number "abc" from test',
+    ]);
+  });
+
+  test("a list longer than the redaction's cut is converted whole", () => {
+    const ports = Array.from({ length: 5000 }, (_, index) => index);
+    const { value } = loadConfiguration({ ports: [80] }, layerOf({ ports: ports.join(",") }));
+
+    expect(value.ports).toEqual(ports);
+  });
+
+  test("a bad item past the redaction's cut fails a long list", () => {
+    const text = `${"8080,".repeat(5000)}abc`;
+    const problems = problemsOf(() => loadConfiguration({ ports: [80] }, layerOf({ ports: text })));
+
+    expect(problems).toEqual([`ports: invalid number "${text.slice(0, 100)}" from test`]);
+  });
+
+  test.each([
+    [
+      "a URL with its userinfo masked",
+      `postgres://${"orders:hunter2"}@db.internal/orders`,
+      `postgres://${"[REDACTED]:[REDACTED]"}@db.internal/orders`,
+    ],
+    ["plain text unchanged", "abc", "abc"],
+  ])("quotes %s", (_, text, quoted) => {
+    const problems = problemsOf(() => loadConfiguration({ port: 80 }, layerOf({ port: text })));
+
+    expect(problems).toEqual([`port: invalid number "${quoted}" from test`]);
+  });
 });
 
 test("the problems of the defaults and of every layer come in one error", () => {

@@ -22,7 +22,7 @@ flowchart LR
   observability --> resilience & redaction & common
   resilience --> common
   auth --> common
-  config --> common
+  config --> redaction & common
 ```
 
 | Where | Purpose | Depends on |
@@ -33,7 +33,7 @@ flowchart LR
 | `source/core/packages/observability` | `./logger`, `./errors` and `./otel`; `src/delivery` and `src/otlp` are internal and shared by the first two | `common`, `redaction`, `resilience` |
 | `source/core/packages/http` | the client and its **Filter Chain**, OAuth2 in `src/auth`, `./response-cache`, `./logging` and `./otel` | `common`, `redaction`, `resilience`; `observability` as an optional peer |
 | `source/core/packages/auth` | verification of incoming identity tokens, one sub-path per provider | `common` |
-| `source/core/packages/config` | typed configuration from defaults, the environment and arguments; `./file` adds a YAML file | `common`; `yaml`, from `./file` only |
+| `source/core/packages/config` | typed configuration from defaults, the environment and arguments; `./file` adds a YAML file | `common`, `redaction`; `yaml`, from `./file` only |
 | `source/core/packages/openapi-client` | the **OpenAPI Client**: the **API Shape** types, their openapi-typescript adapter and the request builder over an application's `HttpClient` | `common`, `http` |
 | `source/ts/packages/ts` | re-exports, and no code of its own | `common`, `redaction`, `resilience`, `http`, `openapi-client` |
 

@@ -43,10 +43,11 @@ and a tuple or `as const` list is a list of any length. Check a narrower set of 
 
 It throws a `ConfigurationError`, code `config.invalid`, whose `problems` hold every problem found as
 `{ key?, source, message }`. The message has one line for each. Test for it with
-`isConfigurationError`. Only text that is not of the key's number or boolean type is quoted,
-JSON-escaped and cut to 100 characters. A name the defaults do not declare is never printed, since it
-may be a secret in the wrong place: the error gives its location. A declared key is named in its
-canonical spelling.
+`isConfigurationError`. Only text that is not of the key's number or boolean type is quoted: the
+credentials of a URL in it are masked, and it is JSON-escaped and cut to 100 characters. Any other
+secret in it is shown. A list given as one string that has a bad item, and that the masking or its
+length limit changes, is quoted whole, in one problem. A name the defaults do not declare is never printed, since it may be a secret
+in the wrong place: the error gives its location. A declared key is named in its canonical spelling.
 
 ## Keys
 

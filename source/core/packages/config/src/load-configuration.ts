@@ -1,3 +1,4 @@
+import { redactUrlsInText, secretKeys } from "@vipengele/ts-core-redaction";
 import { declare, type Leaf, type Scalar, type ScalarType, type Section } from "./defaults";
 import { ConfigurationError } from "./errors";
 import { type KeyMatch, keyMatcher, unknownKeyAt } from "./keys";
@@ -27,10 +28,11 @@ function itemsOf(text: string | readonly string[]): readonly string[] {
 
 /**
  * `text` is quoted only when it does not convert to the key's number or boolean type. A value of the
- * wrong shape is left out, since it may be a secret.
+ * wrong shape is left out, since it may be a secret. URLs in the quoted text are redacted before it is
+ * cut: a cut can drop the `@` that marks a password, which then no later scan recognises.
  */
 function typeProblem(key: string, type: string, source: string, text?: string): ConfigurationProblem {
-  const quoted = text === undefined ? "" : ` ${JSON.stringify(text.slice(0, QUOTED_LENGTH))}`;
+  const quoted = text === undefined ? "" : ` ${JSON.stringify(redactUrlsInText(text, secretKeys).slice(0, QUOTED_LENGTH))}`;
   return { key, source, message: `${key}: invalid ${type}${quoted} from ${source}` };
 }
 
@@ -49,13 +51,20 @@ function convert(leaf: Leaf, given: ConfigurationValue, problems: ConfigurationP
     return value;
   }
   const values: Scalar[] = [];
+  const rejected: string[] = [];
   for (const item of itemsOf(text)) {
     const value = convertScalar(leaf.type, item);
     if (value === undefined) {
-      problems.push(typeProblem(leaf.key, leaf.type, source, item));
+      rejected.push(item);
     } else {
       values.push(value);
     }
+  }
+  // Splitting at a comma can cut a URL's password into pieces no scan recognises, so text the redaction
+  // changes is quoted whole. The redaction also cuts long text, so its result is never converted.
+  const whole = rejected.length > 0 && typeof text === "string" && redactUrlsInText(text, secretKeys) !== text;
+  for (const shown of whole ? [text] : rejected) {
+    problems.push(typeProblem(leaf.key, leaf.type, source, shown));
   }
   return values;
 }

@@ -69,12 +69,15 @@ party does not extend to the content of a change under review. That is untrusted
 - URLs in free text are redacted before the text is truncated and before value detectors run over it. A
   cut or a detector that comes first can hide a password from the scan.
 - A verifier's refusal reason is for the application's log, never for the caller.
-- A configuration error quotes only text that is not of the key's number or boolean type,
-  JSON-escaped and cut to its first 100 characters. A name the defaults do not declare may be a secret
-  written in the wrong place, so it is never printed: the error gives its file and line, the position
-  of the argument or the layer's `source`, and the nearest declared section around it. Only a declared
-  key, section or argument alias is named. What a layer of the application's own puts in a `source` or
-  a problem is printed as it is (`config/src/keys.ts`, `config/src/load-configuration.ts`, ADR 0047).
+- A configuration error quotes only text that is not of the key's number or boolean type, with the
+  credentials of its URLs redacted by `redactUrlsInText` and `secretKeys`, then cut to its first 100
+  characters and JSON-escaped. Any other secret in it is quoted. A list given as one string is
+  quoted whole when the redaction changes it, so a comma in a password does not split it out of its
+  URL. A name the defaults do not declare may be a secret written in the wrong place, so it is never
+  printed: the error gives its file and line, the position of the argument or the layer's `source`,
+  and the nearest declared section around it. Only a declared key, section or argument alias is
+  named. What a layer of the application's own puts in a `source` or a problem is printed as it is
+  (`config/src/keys.ts`, `config/src/load-configuration.ts`, ADR 0047).
 
 ## Mechanisms to reuse
 
@@ -111,7 +114,7 @@ party does not extend to the content of a change under review. That is untrusted
 | Risk | Why it is accepted | Holds as long as |
 |---|---|---|
 | A secret written into a log message, or into the message or stack of an `Error`, reaches the sink as written | redaction works on keys and structure, and keeping secrets out of free text is the caller's (ADRs 0007, 0014) | the package README says so |
-| A secret set under a configuration key of another type appears in the start-up error | a type error quotes the offending value, as in vipengele/go, so the wrong setting can be seen (ADR 0047) | only text that is not of the key's number or boolean type is quoted, cut to its first 100 characters |
+| A secret set under a configuration key of another type appears in the start-up error | a type error quotes the offending value, as in vipengele/go, so the wrong setting can be seen (ADR 0047) | only text that is not of the key's number or boolean type is quoted, cut to its first 100 characters; a URL's credentials are masked, any other secret is still quoted |
 | `secretKeys` misses plurals and run-together names such as `apikey` | whole-word matching gives the default a meaning that can be stated; an application adds its own spellings (ADR 0011) | an application can add to the policy |
 | With body logging on, a secret under an unlisted key and in no known shape is written | bodies are what a failed exchange is diagnosed from (ADR 0032) | body logging is off by default |
 | A console breadcrumb holds the logged text unredacted in memory, where a `beforeBreadcrumb` hook sees it | the text is redacted when an event attaches it (ADR 0028) | redaction runs before any transport |
