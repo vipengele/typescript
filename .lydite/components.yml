@@ -65,6 +65,20 @@ components:
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-common run build'
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-auth run build'
 
+  - name: core-openapi-client
+    dir: source/core/packages/openapi-client
+    runner: vitest
+    # openapi-client imports @vipengele/ts-core-common and @vipengele/ts-core-http through their
+    # package.json `exports`, which point at dist/; lydite's vitest runner has no build graph, so
+    # the builds run here, http after everything it is built against.
+    depends_on: [core-common, core-redaction, core-resilience, core-observability, core-http]
+    setup:
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-common run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-redaction run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-resilience run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-observability run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-http run build'
+
 # Each project's own vitest.shared.ts (source/<project>/vitest.shared.ts) is the
 # Node+Chromium preset every package under that project imports — real TypeScript,
 # but a workspace-root file no package's own `dir` contains, so it is an orphan

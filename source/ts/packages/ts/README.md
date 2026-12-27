@@ -23,7 +23,11 @@ depends on a single package. It re-exports:
   filters, `HttpStatusError` and the other errors with their guards, and their types) and the root of
   `@vipengele/ts-core-resilience` (`createRetry`, `createTimeout`, `createCircuitBreaker`,
   `createRateLimiter`, `createBulkhead`, `compose`, `createRegistry`, `defaultRegistry`, the
-  `ResilienceError` family and their types).
+  `ResilienceError` family and their types);
+- the root of `@vipengele/ts-core-openapi-client` (`createOpenApiClient`, `OpenApiRequestError` and
+  `OpenApiUnexpectedAnswerError` with their guards, and the `ApiShape`, `FromOpenApiTypescript`,
+  `OpenApiAnswer`, `OpenApiClient`, `OpenApiClientOptions`, `OpenApiRequest`, `OperationShape` and
+  `ParameterStyle` types).
 
 Runtime detection, the logger, the error reporter, the http `./logging` and `./response-cache`
 sub-paths are not re-exported; import them from `@vipengele/ts-core-common/runtime`,

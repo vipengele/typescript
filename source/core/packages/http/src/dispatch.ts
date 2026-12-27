@@ -66,7 +66,7 @@ export const dispatch: Terminal = async (ctx: HttpContext): Promise<Response> =>
       const oneShot = body as ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>;
       if (wasSent(oneShot)) {
         throw new HttpConfigError(
-          `${method} ${url.origin}${url.pathname}: a one-shot body cannot be sent twice; a filter that retries must supply a fresh body`,
+          `${method} ${url.origin}: a one-shot body cannot be sent twice; a filter that retries must supply a fresh body`,
         );
       }
       markSent(oneShot);

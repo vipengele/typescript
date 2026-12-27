@@ -1,0 +1,252 @@
+# The document behind api.test-support.ts, which is the output of openapi-typescript 7.13.0 under
+# TypeScript 5.9.3, formatted by Biome and otherwise unedited. openapi-typescript does not start on
+# the TypeScript this workspace uses, so generate it in a directory outside the repository:
+#
+#   npm i openapi-typescript@7.13.0 typescript@5.9.3
+#   npx openapi-typescript api.yaml -o api.test-support.ts
+#
+# changed-api.test-support.ts is made the same way from the document this command prints: a path
+# removed, a parameter renamed and a code changed.
+#
+#   sed -e '/^  \/report:/,/^  \/export:/{/^  \/export:/!d}' -e 's/name: owner,/name: ownerId,/' -e 's/name_taken/name_in_use/' api.yaml
+openapi: 3.1.0
+info:
+  title: Things
+  version: 1.0.0
+paths:
+  /things:
+    get:
+      parameters:
+        - { name: owner, in: query, required: true, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: tag, in: query, schema: { type: array, items: { type: string } } }
+        - { name: sort, in: query, schema: { type: string, enum: [name, age] } }
+        - { name: X-Tenant, in: header, required: true, schema: { type: string } }
+        - { name: X-Trace, in: header, schema: { type: string } }
+        - { name: ACCEPT, in: header, required: true, schema: { type: string } }
+        - { name: content-type, in: header, required: true, schema: { type: string } }
+        - { name: Authorization, in: header, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The things of an owner.
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Thing" } }
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewThing" }
+          multipart/form-data:
+            schema: { type: object, properties: { file: { type: string } } }
+          application/vnd.thing+json:
+            schema: { $ref: "#/components/schemas/VendorThing" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Thing" }
+        "202":
+          description: Accepted, with nothing to say yet.
+    options:
+      responses:
+        "204":
+          description: The methods, in a header.
+  /things/{thingId}:
+    parameters:
+      - { name: thingId, in: path, required: true, schema: { type: string } }
+    get:
+      parameters:
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      responses:
+        "200":
+          description: The thing.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Thing" }
+        "304":
+          description: Not modified.
+        "404":
+          description: No such thing.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/NotFound" }
+    head:
+      responses:
+        "200":
+          description: The thing exists.
+          content:
+            image/svg+xml:
+              schema: { type: string }
+        "404":
+          description: No such thing.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/NotFound" }
+    put:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewThing" }
+      responses:
+        "200":
+          description: Replaced.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Thing" }
+        "409":
+          description: In conflict.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Conflict" }
+        4XX:
+          description: Refused.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Refused" }
+        default:
+          description: Failed.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/ThingPatch" }
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "204":
+          description: Changed.
+        "400":
+          description: Refused, in words.
+          content:
+            text/plain:
+              schema: { type: string }
+        5XX:
+          description: Failed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      responses:
+        "204":
+          description: Deleted.
+  /things/{thingId}/logo:
+    get:
+      parameters:
+        - { name: thingId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The logo.
+          content:
+            image/svg+xml:
+              schema: { type: string }
+        "404":
+          description: No such thing.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/NotFound" }
+  /report:
+    get:
+      responses:
+        2XX:
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+        3XX:
+          description: Elsewhere.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Elsewhere" }
+  /export:
+    get:
+      responses:
+        "200":
+          description: The export, in the media type asked for.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+            text/csv:
+              schema: { type: string }
+            application/xml:
+              schema: { type: string }
+            application/pdf:
+              schema: { type: string, format: binary }
+            image/*:
+              schema: { type: string, format: binary }
+        "202":
+          description: Still being made.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Pending" }
+        "406":
+          description: Not in that media type.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Refused" }
+            text/csv:
+              schema: { type: string }
+  /health:
+    get:
+      responses:
+        default:
+          description: The state of the service.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+components:
+  schemas:
+    Thing:
+      type: object
+      required: [id, name]
+      properties: { id: { type: string }, name: { type: string } }
+    NewThing:
+      type: object
+      required: [name]
+      properties: { name: { type: string } }
+    VendorThing:
+      type: object
+      required: [vendor]
+      properties: { vendor: { type: string } }
+    ThingPatch:
+      type: object
+      required: [rename]
+      properties: { rename: { type: string } }
+    Report:
+      type: object
+      required: [total]
+      properties: { total: { type: integer } }
+    Pending:
+      type: object
+      required: [readyAt]
+      properties: { readyAt: { type: string } }
+    Elsewhere:
+      type: object
+      required: [location]
+      properties: { location: { type: string } }
+    Health:
+      type: object
+      required: [state]
+      properties: { state: { type: string, enum: [up, down] } }
+    NotFound:
+      type: object
+      required: [code]
+      properties: { code: { type: string, enum: [thing_missing] } }
+    Conflict:
+      type: object
+      required: [code]
+      properties: { code: { type: string, enum: [name_taken, thing_locked] } }
+    Refused:
+      type: object
+      required: [refusal]
+      properties: { refusal: { type: string } }
+    Problem:
+      type: object
+      required: [title]
+      properties: { title: { type: string } }

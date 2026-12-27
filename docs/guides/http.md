@@ -3,7 +3,9 @@
 A guide to building a client, writing filters, authenticating, adding resilience, logging and
 testing. The package README is the reference for every option; this guide says how the parts fit.
 The umbrella `@vipengele/ts` re-exports the root of `@vipengele/ts-core-http`; `./logging`, `./otel` and
-`./response-cache` are imported from `@vipengele/ts-core-http` itself.
+`./response-cache` are imported from `@vipengele/ts-core-http` itself. To call an API through types
+generated from its OpenAPI document, over a client built here, see the
+[OpenAPI client guide](openapi-client.md).
 
 ## A client and its requests
 
