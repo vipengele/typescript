@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { environmentLayer, loadConfiguration } from "./index";
+import { problemsOf } from "./problems.test-support";
 
 const defaults = { server: { maxRetries: 3 }, name: "x" };
 
@@ -26,8 +27,28 @@ test("an empty variable is a value", () => {
   expect(loadConfiguration(defaults, environmentLayer("APP", { APP_NAME: "" })).value.name).toBe("");
 });
 
-test("a value that is not a string is ignored", () => {
-  const layer = environmentLayer("APP", { APP_NAME: { get: () => "kv" }, APP_SERVER_MAX_RETRIES: 7 });
+test("a number sets a number key and a boolean sets a boolean key", () => {
+  const layer = environmentLayer("APP", { APP_RETRIES: 5, APP_VERBOSE: true });
+
+  expect(loadConfiguration({ retries: 3, verbose: false }, layer).value).toEqual({ retries: 5, verbose: true });
+});
+
+test("a number sets a string key to its text", () => {
+  expect(loadConfiguration(defaults, environmentLayer("APP", { APP_NAME: 7 })).value.name).toBe("7");
+});
+
+test("a number for a boolean key is a type error", () => {
+  const layer = environmentLayer("APP", { APP_VERBOSE: 5 });
+
+  expect(problemsOf(() => loadConfiguration({ verbose: false }, layer))).toEqual([expect.stringContaining("env APP_VERBOSE")]);
+});
+
+test.each([
+  ["an object such as a KV namespace", { get: () => "kv" }],
+  ["null", null],
+  ["undefined", undefined],
+])("%s is ignored", (_kind, binding) => {
+  const layer = environmentLayer("APP", { APP_NAME: binding, APP_SERVER_MAX_RETRIES: binding });
 
   expect(loadConfiguration(defaults, layer).value).toEqual(defaults);
 });

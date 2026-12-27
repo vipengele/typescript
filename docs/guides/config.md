@@ -164,7 +164,9 @@ export default {
 ```
 
 With the variables `APP_GREETING = "Hi"` and `APP_RETRY_MAX_ATTEMPTS = "5"`, it answers
-`Hi, 5 attempts`. A binding that is not a string, such as a KV namespace, is ignored.
+`Hi, 5 attempts`. A number or a boolean, as `"vars": { "APP_RETRY_MAX_ATTEMPTS": 5 }` gives, is read
+as its text and converted like a string. A binding of any other kind, such as a KV namespace, is
+ignored.
 
 The root entry carries no YAML parser. Only `@vipengele/ts-core-config/file` imports `yaml`, so a
 bundle that does not import it does not carry it. Where there is no file system, as in a browser,

@@ -67,8 +67,9 @@ under a key that holds a value, is a type error.
 ### `environmentLayer(prefix, variables)`
 
 Reads `server.max_retries` from `<prefix>_SERVER_MAX_RETRIES`, or from `SERVER_MAX_RETRIES` with an
-empty prefix. It looks up only the names of declared keys. A variable set to `""` is a value. A value
-that is not a string is ignored.
+empty prefix. It looks up only the names of declared keys. A variable set to `""` is a value. A number
+or a boolean is read as its text and converted like a string. Any other value that is not a string is
+ignored.
 
 ### `argumentsLayer(args, options?)`
 
