@@ -25,18 +25,26 @@ function itemsOf(text: string | readonly string[]): readonly string[] {
   return text === "" ? [] : text.split(",").map((item) => item.trim());
 }
 
-function typeProblem(key: string, type: string, { text, source }: ConfigurationValue): ConfigurationProblem {
-  const quoted = JSON.stringify(String(text).slice(0, QUOTED_LENGTH));
-  return { key, source, message: `${key}: invalid ${type} ${quoted} from ${source}` };
+/**
+ * `text` is quoted only when it does not convert to the key's number or boolean type. A value of the
+ * wrong shape is left out, since it may be a secret.
+ */
+function typeProblem(key: string, type: string, source: string, text?: string): ConfigurationProblem {
+  const quoted = text === undefined ? "" : ` ${JSON.stringify(text.slice(0, QUOTED_LENGTH))}`;
+  return { key, source, message: `${key}: invalid ${type}${quoted} from ${source}` };
 }
 
 /** The converted value of `given`, or `undefined` with its problems added to `problems`. */
 function convert(leaf: Leaf, given: ConfigurationValue, problems: ConfigurationProblem[]): Scalar | readonly Scalar[] | undefined {
-  const { text } = given;
+  const { text, source } = given;
   if (!leaf.list) {
-    const value = typeof text === "string" ? convertScalar(leaf.type, text) : undefined;
+    if (typeof text !== "string") {
+      problems.push(typeProblem(leaf.key, `${leaf.type} (a list)`, source));
+      return undefined;
+    }
+    const value = convertScalar(leaf.type, text);
     if (value === undefined) {
-      problems.push(typeProblem(leaf.key, leaf.type, given));
+      problems.push(typeProblem(leaf.key, leaf.type, source, text));
     }
     return value;
   }
@@ -44,7 +52,7 @@ function convert(leaf: Leaf, given: ConfigurationValue, problems: ConfigurationP
   for (const item of itemsOf(text)) {
     const value = convertScalar(leaf.type, item);
     if (value === undefined) {
-      problems.push(typeProblem(leaf.key, leaf.type, { ...given, text: item }));
+      problems.push(typeProblem(leaf.key, leaf.type, source, item));
     } else {
       values.push(value);
     }
@@ -57,7 +65,9 @@ function mismatch(match: Exclude<KeyMatch, { kind: "value" }> | undefined, given
     const { key, source } = given;
     return { key, source, message: `${source}: unknown key ${JSON.stringify(key)}` };
   }
-  return match.kind === "section" ? typeProblem(match.key, "section", given) : typeProblem(match.key.key, "nested key", given);
+  return match.kind === "section"
+    ? typeProblem(match.key, "section", given.source)
+    : typeProblem(match.key.key, "nested key", given.source);
 }
 
 function build(section: Section, values: ReadonlyMap<string, Scalar | readonly Scalar[]>): object {

@@ -47,8 +47,8 @@ describe("errors", () => {
     [["--server"], "argument --server: missing value"],
     [["-psecret"], "argument 1: single-dash arguments are not accepted"],
     [["--debug", "secret"], "argument 2: unexpected positional argument"],
-    [["--server=secret"], 'server: invalid section "secret" from argument --server'],
-    [["--name.first", "b"], 'name: invalid nested key "b" from argument --name.first'],
+    [["--server=secret"], "server: invalid section from argument --server"],
+    [["--name.first", "b"], "name: invalid nested key from argument --name.first"],
   ])("%j", (args, problem) => {
     expect(problemsOf(() => load(args))).toEqual([problem]);
   });

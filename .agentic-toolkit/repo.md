@@ -194,7 +194,8 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     (ADR-0047). `loadConfiguration(defaults, ...layers)` takes its keys and types from the defaults,
     lets a later layer win key by key, and returns the deeply frozen `value` with the `sources` of its
     keys; every problem of every layer is in one `ConfigurationError` (`code` `config.invalid`,
-    `isConfigurationError`), and only a type error quotes a value. `environmentLayer(prefix, variables)`
+    `isConfigurationError`), and only text that is not of the key's number or boolean type is quoted.
+    `environmentLayer(prefix, variables)`
     reads `server.max_retries` from `PREFIX_SERVER_MAX_RETRIES`, `argumentsLayer(args, { aliases })`
     reads `--key=value`, `--key value` and a bare boolean `--key`, and `./file`'s `yamlFileLayer(path)`
     reads a YAML file, or reports that files cannot be read where there is no file system. The package

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { environmentLayer, loadConfiguration } from "../index";
+import { type ConfigurationError, environmentLayer, isConfigurationError, loadConfiguration } from "../index";
 import { problemsOf } from "../problems.test-support";
 import { yamlFileLayer } from "./index";
 
@@ -117,11 +117,30 @@ describe("problems", () => {
     ["server:\n  prot: 1", ['config.yaml:2: unknown key "server.prot"']],
     ["name: a\nprot: {}", ['config.yaml:2: unknown key "prot"']],
     ["server:\n  port: {}", ['config.yaml:2: key "server.port" without a value']],
-    ["server: 5", ['server: invalid section "5" from config.yaml:1']],
-    ["server.port:\n  deep: 1", ['server.port: invalid nested key "1" from config.yaml:2']],
+    ["server: 5", ["server: invalid section from config.yaml:1"]],
+    ["server.port:\n  deep: 1", ["server.port: invalid nested key from config.yaml:2"]],
     ["\nserver.port: abc", ['server.port: invalid number "abc" from config.yaml:2']],
   ])("%j is refused by key", (yaml, expected) => {
     expect(problems(yaml)).toEqual(expected);
+  });
+
+  test.each([
+    ["db:\n  password: { value: hunter2 }", "db.password: invalid nested key from config.yaml:2"],
+    ["db:\n  password: [hunter2]", "db.password: invalid string (a list) from config.yaml:2"],
+    ["db: hunter2", "db: invalid section from config.yaml:1"],
+  ])("%j is refused without its value", (yaml, message) => {
+    const path = write(yaml);
+    let thrown: unknown;
+    try {
+      loadConfiguration({ db: { password: "" } }, yamlFileLayer(path));
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(isConfigurationError(thrown)).toBe(true);
+    const { problems } = thrown as ConfigurationError;
+    expect(problems.map((problem) => problem.message.replaceAll(path, "config.yaml"))).toEqual([message]);
+    expect(JSON.stringify(problems)).not.toContain("hunter2");
   });
 
   test.each([

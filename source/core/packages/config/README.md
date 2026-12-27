@@ -39,7 +39,8 @@ the shape and property names of the defaults and is deeply frozen. `sources` map
 
 It throws a `ConfigurationError`, code `config.invalid`, whose `problems` hold every problem found as
 `{ key?, source, message }`. The message has one line for each. Test for it with
-`isConfigurationError`. Only a type error quotes a value, JSON-escaped and cut to 100 characters.
+`isConfigurationError`. Only text that is not of the key's number or boolean type is quoted,
+JSON-escaped and cut to 100 characters.
 
 ## Keys
 

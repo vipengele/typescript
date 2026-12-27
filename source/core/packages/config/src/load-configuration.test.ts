@@ -155,14 +155,14 @@ describe("values", () => {
     expect(Object.fromEntries(sources)).toEqual({ a: "one", b: "two", c: "defaults", list: "two" });
   });
 
-  test("items for a key holding one value are a type error", () => {
-    expect(problemsOf(() => loadConfiguration({ s: "" }, layerOf({ s: ["a", "b"] })))).toEqual(['s: invalid string "a,b" from test']);
+  test("items for a key holding one value are a type error that leaves them out", () => {
+    expect(problemsOf(() => loadConfiguration({ s: "" }, layerOf({ s: ["a", "b"] })))).toEqual(["s: invalid string (a list) from test"]);
   });
 
   test("text for a section and nested keys under a value are type errors", () => {
     const load = () => loadConfiguration({ server: { tls: { port: 1 } } }, layerOf({ Server: "a", "server.TLS.port.x.y": "b" }));
 
-    expect(problemsOf(load)).toEqual(['server: invalid section "a" from test', 'server.tls.port: invalid nested key "b" from test']);
+    expect(problemsOf(load)).toEqual(["server: invalid section from test", "server.tls.port: invalid nested key from test"]);
   });
 
   test("a quoted value is JSON-escaped and cut to 100 characters", () => {
