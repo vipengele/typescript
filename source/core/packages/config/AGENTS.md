@@ -20,7 +20,8 @@ Typed configuration from layers. Entry points: `.` (`loadConfiguration`, `enviro
   before this package's tests run, and `yaml`, which only `./file` imports: the root entry must load
   without it (`src/file/isolation.node.test.ts` bundles the built `dist/`, so tests run after `build`).
 - The file layer hands on each scalar's text as written, never the parser's converted value, and
-  never passes on the parser's error messages, which can quote the file.
+  never passes on the parser's error messages, which can quote the file. It names a duplicate key or a
+  key without a value only when it is a declared key or section, since its text may hold a value.
 
 ## Layout
 

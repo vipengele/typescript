@@ -88,8 +88,10 @@ A missing file and an empty one set nothing. These are errors, with the path and
 read, the line: a file that cannot be read, invalid YAML, a second document, a top level that is not
 a mapping, a duplicate key, an unknown key (`<<` included), a key or list item without a value
 (`null` and `~` included), a list or mapping inside a list, a key that is not a scalar, an explicit
-tag, and an alias that is unresolved, recursive or expands too far. Where there is no file system, the
-layer reports that files cannot be read.
+tag, and an alias that is unresolved, recursive or expands too far. A duplicate key and a key without
+a value are named only when they are a declared key or section, since in `{password:x}` the value is
+part of the key; otherwise the error gives the line alone. Where there is no file system, the layer
+reports that files cannot be read.
 
 ### Your own layer
 

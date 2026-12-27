@@ -82,10 +82,27 @@ function readText(path: string, text: string, keys: readonly ConfigurationKey[])
   const given = new Set<string>();
   const open = new Set<unknown>();
 
+  // A name that is no declared key or section may hold a value: `{password:x}` in a flow mapping is one
+  // key with no value. Such a name is left out of the problem.
+  const reportNamed = (node: unknown, key: string, named: (quoted: string) => string, unnamed: string): void => {
+    const found = match(key);
+    if (found === undefined || found.kind === "nested") {
+      report(node, unnamed);
+    } else {
+      report(node, named(JSON.stringify(key)), key);
+    }
+  };
+  const duplicate = (node: unknown, key: string): void => {
+    reportNamed(node, key, (quoted) => `duplicate key ${quoted}`, "a duplicate key");
+  };
+  const valueless = (node: unknown, key: string): void => {
+    reportNamed(node, key, (quoted) => `key ${quoted} without a value`, "a key without a value");
+  };
+
   const set = (node: unknown, key: string, value: string | readonly string[]): void => {
     const matched = matchedKey(key);
     if (given.has(matched)) {
-      report(node, `duplicate key ${JSON.stringify(key)}`, key);
+      duplicate(node, key);
     } else {
       given.add(matched);
       values.push({ key, text: value, source: at(node) });
@@ -117,15 +134,14 @@ function readText(path: string, text: string, keys: readonly ConfigurationKey[])
       }
       const name = nameNode.source as string;
       const key = prefix + name;
-      const quoted = JSON.stringify(key);
       if (names.has(name)) {
-        report(pair.key, `duplicate key ${quoted}`, key);
+        duplicate(pair.key, key);
         continue;
       }
       names.add(name);
       const node = resolve(pair.value);
       if (name === "<<") {
-        report(pair.key, `unknown key ${quoted}`, key);
+        report(pair.key, `unknown key ${JSON.stringify(key)}`, key);
       } else if (isMap(node) && node.items.length > 0) {
         if (open.has(node)) {
           report(pair.value, "recursive alias", key);
@@ -140,12 +156,12 @@ function readText(path: string, text: string, keys: readonly ConfigurationKey[])
         if (found === undefined) {
           set(pair.key, key, "");
         } else if (found.kind !== "section") {
-          report(pair.key, `key ${quoted} without a value`, key);
+          valueless(pair.key, key);
         }
       } else if (isSeq(node)) {
         set(pair.key, key, listItems(node.items, key));
       } else if (!isScalar(node) || node.value === null) {
-        report(pair.key, `key ${quoted} without a value`, key);
+        valueless(pair.key, key);
       } else {
         set(pair.key, key, node.source as string);
       }

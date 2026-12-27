@@ -100,7 +100,8 @@ numbers or booleans. An empty array holds strings.
 - An environment variable set to `""` is a value.
 
 A missing file and an empty one set nothing. In a file, `null`, `~` and a key with nothing after it
-are errors, and so is a key the defaults do not declare.
+are errors, and so is a key the defaults do not declare. Put a space after each colon: in
+`{password:x}` the whole of `password:x` is one key with no value.
 
 ## Errors
 
@@ -138,7 +139,9 @@ Only text that is not of the key's number or boolean type is quoted, list items 
 and cut to 100 characters. A secret given to a number or boolean key therefore appears in the error.
 No other problem quotes a value: an argument is named up to its `=`, or by its position. It is named by its position when it does not start with `--`, or when
 it starts with `--`, names no declared key or alias, and follows an argument without `=` that still
-wants a value, a boolean wanting none. A secret that starts with `--` is therefore not printed.
+wants a value, a boolean wanting none. A secret that starts with `--` is therefore not printed. In a
+file, a duplicate key and a key without a value are named only when they are a declared key or
+section.
 
 ## Workers
 

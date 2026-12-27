@@ -157,6 +157,34 @@ describe("problems", () => {
     expect(problems(yaml)).toEqual(['config.yaml:1: key "name" without a value']);
   });
 
+  const noValue = "config.yaml:1: a key without a value";
+  const twice = "config.yaml:1: a duplicate key";
+  const nested = "database.password: invalid nested key from config.yaml:1";
+
+  test.each([
+    ["database: {password:hunter2, port: 5432}", [noValue]],
+    ['database: {password:"hunter2"}', [noValue]],
+    ["database: {password: {hunter2}}", [noValue]],
+    ["database: {password: {hunter2: {}}}", [noValue]],
+    ["database: {password:hunter2, password:hunter2}", [noValue, twice]],
+    ["database: {password: {hunter2, hunter2}}", [noValue, twice]],
+    ["database: {password: {hunter2: 1, hunter2: 2}}", [twice, nested]],
+    ["database: {password: {hunter2: 1}, password.hunter2: 2}", [twice, nested]],
+  ])("%j does not quote a name that may hold a value", (yaml, expected) => {
+    const path = write(yaml);
+    let thrown: unknown;
+    try {
+      loadConfiguration({ database: { password: "", port: 0 } }, yamlFileLayer(path));
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(isConfigurationError(thrown)).toBe(true);
+    const { problems } = thrown as ConfigurationError;
+    expect(problems.map((problem) => problem.message.replaceAll(path, "config.yaml"))).toEqual(expected);
+    expect(JSON.stringify(problems)).not.toContain("hunter2");
+  });
+
   test("a list item must be a scalar with a value", () => {
     expect(problems("tags:\n  - ~\n  -\n  - [x]\n  - {a: 1}\n")).toEqual([
       'config.yaml:2: key "tags" has a list item without a value',
