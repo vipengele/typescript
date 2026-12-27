@@ -120,6 +120,7 @@ A misused builder method throws `HttpServerConfigError` (`code` `httpserver.conf
 - Where any operation is secured, an unknown path and an undeclared method are answered with that same
   401, without `Allow`, so that a caller without credentials cannot map which paths exist. Where none
   is, they are 404 and 405. The health paths and open operations answer either way.
+- That 401 carries no `WWW-Authenticate`, since the server has no authenticator whose scheme it could name.
 - The server checks neither the `Host` nor the `Origin` of a request, and answers no CORS preflight of
   its own.
 

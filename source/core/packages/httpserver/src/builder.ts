@@ -36,7 +36,7 @@ export interface RequestSpan {
   end(status: number, error?: unknown): void;
 }
 
-/** Traces the requests of a server, the health paths excepted. Nothing it throws is caught. */
+/** Traces the requests of a server, the health paths excepted. What `startSpan` or a span's `end` throws is not caught. */
 export interface Tracing {
   /** Opens a span for a request, or adopts a server span already active. */
   startSpan(ctx: ExecutionContext, request: TracedRequest): RequestSpan;

@@ -23,7 +23,7 @@ export type ServerRequest = {
 
 /**
  * Returns what answers the requests of a server: the stages a request goes through, in their order.
- * The answer never rejects.
+ * The answer rejects only when `Tracing.startSpan` or `RequestSpan.end` throws.
  */
 export function createPipeline(definition: ServerDefinition): (request: ServerRequest) => Promise<Response> {
   const match = createMatcher(definition.operations);
