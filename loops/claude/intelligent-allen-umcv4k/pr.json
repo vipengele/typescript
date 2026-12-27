@@ -1548,16 +1548,138 @@
       "path": "source/core/packages/config/src/file/yaml-file-layer.ts",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": {
+        "head": "7538ad4581565d66b6c6931321ab6c43d8816f48",
+        "time": "2026-12-27T22:28:53Z"
+      },
+      "accepted_by": "\"urls are not ours to mask, passwords on urls are wrong and it's not ours to fix. It's an accepted standard that urls are logged, make sure that goes on the threat model\"; for the secret under a key of another type, \"Accept both (Recommended)\", given for finding ac5042d91898",
+      "category": "security:threat-model-loosened",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:threat-model-loosened",
+        "failure_scenario": "An operator sets APP_SERVER_PORT=postgres://svc:pa55@db/orders by swapping two variables. The application passes process.env to environmentLayer, as docs/guides/config.md documents. convertScalar refuses the text, and typeProblem in source/core/packages/config/src/load-configuration.ts puts its first 100 characters into ConfigurationError.message without passing them through redactUrlsInText. The documented start.ts prints error.message, so the database password reaches the start-up log, where anyone who can read logs sees it. Under the base rule the URL would have been redacted before the cut.",
+        "fingerprint": "265de792e0d0",
+        "issue": "The change edits the threat model to loosen a logging rule and accept a new risk that its own code relies on, so the owner has to confirm it (review-notes/threat-model.md: 'a loosened logging rule or a newly accepted risk is a finding that names what it loosens'). At the base, 'URLs in free text are redacted before the text is truncated' and credentials are never logged. The edit exempts configuration errors from the URL rule and adds two accepted risks: a secret, and a URL password, appearing in the start-up error. ADR 0047, cited for the rule, records only that a type error quotes the offending value. It says nothing about leaving URL credentials unmasked. The writer is the operator, who already holds the credential, so this is AMBER: is this gap worth closing where the value is quoted, or does the owner accept it?",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "roots": [
+          5068805494
+        ],
+        "severity": "AMBER",
+        "start_line": 146
+      },
+      "fingerprint": "265de792e0d0",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 146,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 4,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "The owner decided that a URL is quoted as written and is not masked, asked for the threat model to say so, and accepted the quoting of a value of another type.",
+      "risk": "A secret, or a password written in a URL, set under a number or boolean key appears in the start-up error and in the log that prints it.",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
+    },
+    {
+      "acceptance": {
+        "head": "7538ad4581565d66b6c6931321ab6c43d8816f48",
+        "time": "2026-12-27T22:28:55Z"
+      },
+      "accepted_by": "\"urls are not ours to mask, passwords on urls are wrong and it's not ours to fix. It's an accepted standard that urls are logged, make sure that goes on the threat model\"; for the secret under a key of another type, \"Accept both (Recommended)\", given for finding ac5042d91898",
+      "category": "security:secret-exposure",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:secret-exposure",
+        "failure_scenario": "An operator swaps two variables and sets APP_SERVER_PORT=postgres://svc:hunter2@db.internal/prod, where the default of server.port is a number. `environmentLayer` hands the text on, `convertScalar` returns undefined, and `typeProblem` builds: server.port: invalid number \"postgres://svc:hunter2@db.internal/prod\" from env APP_SERVER_PORT. The guide's own start.ts prints error.message with console.error, so the database password reaches the log collector and everyone who can read it. Under the base rule the userinfo would have been redacted. The entry point is the environment the application passes to `environmentLayer` (docs/guides/config.md example). A file or argument value takes the same path.",
+        "fingerprint": "d45c66bc9e99",
+        "issue": "The change loosens a logging rule of the threat model and accepts a new risk, which the owner must confirm (review-notes/threat-model.md). The base document says 'URLs in free text are redacted before the text is truncated' and lists `redactUrlsInText` as the mechanism to reuse. This edit exempts configuration errors from that rule and adds an accepted-risk row for passwords in URLs. The base ADR 0047 accepts only that a secret given to a key of another type appears in the start-up error. It does not mention URLs or an exemption from URL redaction. `typeProblem` in config/src/load-configuration.ts therefore quotes `text.slice(0, QUOTED_LENGTH)` with no redaction. The value is written by the operator, who already holds the password, so writing it gains them nothing. The failure does expose the password to whoever reads the start-up logs. The question for the owner is whether this exemption is wanted.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "roots": [
+          5068805497
+        ],
+        "severity": "AMBER",
+        "start_line": 86
+      },
+      "fingerprint": "d45c66bc9e99",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 86,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 4,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "The owner decided that a URL is quoted as written and is not masked, asked for the threat model to say so, and accepted the quoting of a value of another type.",
+      "risk": "A secret, or a password written in a URL, set under a number or boolean key appears in the start-up error and in the log that prints it.",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
+    },
+    {
+      "category": "performance",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "0c7ff0b578f5",
+      "fix_files": [],
+      "line": 79,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 4,
+      "path": "source/core/packages/config/src/file/yaml-file-layer.ts",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "b5279e04663d",
+      "fix_files": [],
+      "line": 28,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 4,
+      "path": "source/core/packages/config/src/keys.ts",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "7538ad4581565d66b6c6931321ab6c43d8816f48",
-    "pass": 4,
-    "review_base": "62441a31506adfe048d035038c64c1f08f20fa94",
-    "started": "2026-12-27T22:28:34Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "a88eae4eb8b273e098b2caf3fa397dd10efda04b",
   "phase": "pr",
   "steps": [
@@ -1644,6 +1766,20 @@
       "pass": 3,
       "recorded": "2026-12-27T13:18:42Z",
       "step": "check",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "265de792e0d0",
+        "d45c66bc9e99"
+      ],
+      "head_after": "7538ad4581565d66b6c6931321ab6c43d8816f48",
+      "head_before": "7538ad4581565d66b6c6931321ab6c43d8816f48",
+      "pass": 4,
+      "recorded": "2026-12-27T22:28:57Z",
+      "step": "pass",
       "unfixed": [],
       "warnings": []
     }
