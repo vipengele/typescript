@@ -29,6 +29,12 @@ const DELIMITERS = { spaceDelimited: "%20", pipeDelimited: "|" } as const;
 
 const PLACEHOLDER = /\{([^{}]*)\}/g;
 
+/** A template up to its first `?` or `#` outside a placeholder, where URL parsing ends the path. */
+const TEMPLATE_PATH = /^(?:\{[^{}]*\}|[^?#])*/;
+
+/** A segment of a template's path. URL parsing reads `\` as `/`. */
+const TEMPLATE_SEGMENT = /(?:\{[^{}]*\}|[^/\\])+/g;
+
 /** An empty segment, or a dot segment as URL parsing reads one, where `%2e` is a dot. */
 const UNROUTABLE_SEGMENT = /^(?:\.|%2e){0,2}$/i;
 
@@ -149,21 +155,20 @@ export function writeParameters(method: Method, path: string, values: ParameterV
       return simple(parts, own(styles?.path, name)?.explode ?? false);
     });
 
-  // An encoded value holds no `/`, so the template's segments are the filled path's segments.
-  const filled = path
-    .split("/")
-    .map((segment) => {
-      let first: string | undefined;
-      const written = segment.replace(PLACEHOLDER, (_, name: string) => {
-        first ??= name;
-        return fill(name);
-      });
-      if (first !== undefined && UNROUTABLE_SEGMENT.test(written)) {
-        throw refusal("path", first);
-      }
-      return written;
-    })
-    .join("/");
+  // An encoded value holds no `/`, `\`, `?` or `#`, so the template's segments are the filled path's segments.
+  const afterPath = path.replace(TEMPLATE_PATH, "");
+  const filledPath = path.slice(0, path.length - afterPath.length).replace(TEMPLATE_SEGMENT, (segment) => {
+    let first: string | undefined;
+    const written = segment.replace(PLACEHOLDER, (_, name: string) => {
+      first ??= name;
+      return fill(name);
+    });
+    if (first !== undefined && UNROUTABLE_SEGMENT.test(written)) {
+      throw refusal("path", first);
+    }
+    return written;
+  });
+  const filled = filledPath + afterPath.replace(PLACEHOLDER, (_, name: string) => fill(name));
 
   // Only an object writes names other than its parameter's. One that is also another parameter's, given
   // or not, lets the object's source choose that parameter's value. Names are compared exactly, once

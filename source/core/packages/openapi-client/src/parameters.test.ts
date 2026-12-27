@@ -196,6 +196,32 @@ describe("the path", () => {
     expect(refusalOf(path, { path: values })).toMatchObject({ location: "path", parameter });
   });
 
+  describe.each(["/buckets/{bucket}/{key}#acl", "/buckets/{bucket}/{key}?uploads", "/buckets/{bucket}\\{key}"])("of %s", (path) => {
+    const pathnameOf = (url: string) => new URL(url, "http://api.test").pathname;
+
+    it.each(["..", ".", ""])("refuses %j, which would change the route", (key) => {
+      expect(refusalOf(path, { path: { bucket: "b", key } })).toMatchObject({ location: "path", parameter: "key" });
+      expect(pathnameOf(path.replace("{bucket}", "b").replace("{key}", key))).toMatch(/^\/buckets\/(b\/)?$/);
+    });
+
+    it("takes an ordinary value", () => {
+      const { url } = writeParameters("get", path, { path: { bucket: "b", key: "k" } });
+      expect(url).toBe(path.replace("{bucket}", "b").replace("{key}", "k"));
+      expect(pathnameOf(url)).toBe("/buckets/b/k");
+    });
+  });
+
+  it.each(["..", ".", ""])("takes %j after the template's first ? or #, where it is no segment", (x) => {
+    for (const path of ["/?list={x}", "/?{x}", "/a?b=/{x}", "/a#/{x}", "/a#b?/{x}/c"]) {
+      expect(writeParameters("get", path, { path: { x } }).url).toBe(path.replace("{x}", x));
+    }
+  });
+
+  it("fills a placeholder whose name holds a ? or #", () => {
+    expect(writeParameters("get", "/a/{b?}/{c#}", { path: { "b?": "x", "c#": "y" } }).url).toBe("/a/x/y");
+    expect(refusalOf("/a/{b?}", { path: { "b?": ".." } })).toMatchObject({ location: "path", parameter: "b?" });
+  });
+
   it("leaves the template's own segments as they are", () => {
     expect(writeParameters("get", "/a/./{id}//", { path: { id: "x" } }).url).toBe("/a/./x//");
     expect(writeParameters("get", "/a/{x}.{y}", { path: { x: "", y: "json" } }).url).toBe("/a/.json");
