@@ -4,6 +4,7 @@ import { type Decimal, parseNumber } from "../json/number";
 import type { JsonContainer, JsonNode } from "../json/reader";
 import { ValueSet } from "./equality";
 import { formats } from "./formats";
+import { compilePattern } from "./pattern";
 import type { JsonType, Schema, SchemaObject } from "./schema";
 
 const TYPES: readonly unknown[] = ["null", "boolean", "number", "integer", "string", "array", "object"] satisfies JsonType[];
@@ -46,8 +47,10 @@ export function compileSchemas({ schemas, references }: DocumentSchemas, report:
       const entries = named(held).map(([name, member]) => [name, read(member, child(at, name))] as const);
       return new Map(entries.filter((entry): entry is [string, T & {}] => isPresent(entry[1])));
     };
-  const pattern: Read<RegExp> = (held, at) =>
-    (typeof held === "string" ? compilePattern(held) : undefined) ?? invalid(at, "must be a regular expression");
+  const pattern: Read<RegExp> = (held, at) => {
+    const expression = typeof held === "string" ? compilePattern(held) : "must be a regular expression";
+    return typeof expression === "string" ? invalid(at, expression) : expression;
+  };
   const patternMap: Read<NonNullable<SchemaObject["patternProperties"]>> = (held, at) =>
     Array.from(mapOf(schema)(held, at) ?? [], ([name, subschema]) => {
       const expression = pattern(name, child(at, name));
@@ -158,14 +161,6 @@ function isPresent<T>(value: T | undefined): value is T & {} {
 /** Tells a plain object, a module's included, from a `Date`, a `Map` and the like, whatever realm it is of. */
 function isPlainObject(value: unknown): value is JsonObject {
   return ["[object Object]", "[object Module]"].includes(Object.prototype.toString.call(value));
-}
-
-function compilePattern(source: string): RegExp | undefined {
-  try {
-    return new RegExp(source, "u");
-  } catch {
-    return undefined;
-  }
 }
 
 /** The subschemas that judge the same value as the schema does. */

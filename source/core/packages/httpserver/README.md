@@ -95,7 +95,7 @@ or is a `missing_handler` problem without one.
 | `kind` | The problem |
 |--------|-------------|
 | `invalid_document` | A document is not valid OpenAPI 3.1, in the parts the server reads. |
-| `invalid_schema` | A JSON Schema does not compile: a keyword holds a value it cannot have, two schemas share an `$id` or an anchor, or a schema refers back to itself without going into the value. |
+| `invalid_schema` | A JSON Schema does not compile: a keyword holds a value it cannot have, a `pattern` or a name in `patternProperties` uses lookaround, a backreference or an inline modifier or repeats a group that can match nothing or in which the next character can be matched in more than one way, such as `(a+)+` (write `(\w+(\s\w+)*\s?)?` for `(\w+\s?)*`), two schemas share an `$id` or an anchor, or a schema refers back to itself without going into the value. |
 | `duplicate_operation` | One method and path is declared twice, the names of path parameters aside. |
 | `dynamic_ref`, `external_ref` | A use of `$dynamicRef`, or a `$ref` that leaves its document. |
 | `reserved_path` | A document declares `/livez` or `/readyz`. |

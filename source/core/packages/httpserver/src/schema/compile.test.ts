@@ -105,7 +105,7 @@ describe("a value of the wrong kind is reported at its place", () => {
       (name) => [name, [-1, 1.5, "1", Number.POSITIVE_INFINITY, null]] as [string, unknown[]],
     ),
     ["uniqueItems", [1, null]],
-    ["pattern", ["(", "\\a", 7, null]],
+    ["pattern", ["(", "\\a", "(a+)+", 7, null]],
     ["format", [7, null]],
     ["required", ["a", [1], ["a", "a"], new Array(1), {}, null]],
     ["dependentRequired", [7, [], null]],
@@ -126,6 +126,7 @@ describe("a value of the wrong kind is reported at its place", () => {
     [{ properties: { "a/b": 7 } }, "/properties/a~1b"],
     [{ properties: { a: new Date(0) } }, "/properties/a"],
     [{ patternProperties: { "(": {} } }, "/patternProperties/("],
+    [{ patternProperties: { "(a|aa)*": {} } }, "/patternProperties/(a|aa)*"],
     [{ patternProperties: { a: 7 } }, "/patternProperties/a"],
     [{ dependentRequired: { a: ["b", "b"] } }, "/dependentRequired/a"],
     [{ $defs: { a: 7 } }, "/$defs/a"],
@@ -137,13 +138,21 @@ describe("a value of the wrong kind is reported at its place", () => {
   });
 
   it("with every other problem, none of which quotes the value", () => {
-    const schema = { type: "secret", minLength: -1, enum: "secret", properties: { a: { pattern: "(secret" } }, $dynamicRef: "#secret" };
+    const schema = {
+      type: "secret",
+      minLength: -1,
+      enum: "secret",
+      properties: { a: { pattern: "(secret" }, b: { pattern: "(secret|s)+" }, c: { pattern: "(secret)\\1" } },
+      $dynamicRef: "#secret",
+    };
     const { problems } = readDocuments([doc({ S: schema })]);
     expect(problems.map(({ kind, pointer }) => `${kind} ${pointer}`).sort()).toEqual([
       "dynamic_ref /components/schemas/S/$dynamicRef",
       "invalid_schema /components/schemas/S/enum",
       "invalid_schema /components/schemas/S/minLength",
       "invalid_schema /components/schemas/S/properties/a/pattern",
+      "invalid_schema /components/schemas/S/properties/b/pattern",
+      "invalid_schema /components/schemas/S/properties/c/pattern",
       "invalid_schema /components/schemas/S/type",
     ]);
     expect(JSON.stringify(problems)).not.toContain("secret");
