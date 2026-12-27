@@ -32,7 +32,8 @@ export interface ConfigurationLayer {
 
 /**
  * What a loaded `T` is sure to hold. A value is converted to the runtime type of its default, so no
- * literal type or list length holds, and an empty default list holds strings.
+ * literal type or list length holds. The exception is an empty default list: it is loaded as strings
+ * whatever its declared item type, so `[] as number[]` is typed `number[]` and holds strings.
  */
 type Loaded<T> = T extends string
   ? string
@@ -51,7 +52,11 @@ type Loaded<T> = T extends string
 type LoadedItem<Item> = [Item] extends [never] ? string : Loaded<Item>;
 
 export interface Configuration<T> {
-  /** The defaults' shape and property names, each value widened to what the loader keeps, deeply frozen. */
+  /**
+   * The defaults' shape and property names, each value widened to what the loader keeps, deeply
+   * frozen. The exception is an empty default list: it is loaded as strings whatever its declared
+   * item type, so `[] as number[]` is typed `number[]` and holds strings.
+   */
   readonly value: Loaded<T>;
   /** Canonical key to the source of its value. */
   readonly sources: ReadonlyMap<string, string>;

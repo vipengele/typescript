@@ -62,10 +62,13 @@ always separates levels. Two defaults with the same matched key or the same envi
 | boolean | `true`, `false`, `1` or `0`, ignoring case |
 | array of one of these | a list, or text split on `,` with each item trimmed; empty text is an empty list |
 
-A nested plain object declares nested keys. An empty array holds strings, whatever its declared type:
-`[] as number[]` is typed `number[]` but is loaded as strings. Any other default fails the
-load. A later layer replaces a list whole. Text for a key that declares nested keys, or nested keys
-under a key that holds a value, is a type error.
+A list of numbers or booleans needs at least one default item to be converted and checked. An empty
+array holds strings, whatever its declared type: `[] as number[]` is typed `number[]` but is loaded
+as strings.
+
+A nested plain object declares nested keys. Any other default fails the load. A later layer replaces
+a list whole. Text for a key that declares nested keys, or nested keys under a key that holds a
+value, is a type error.
 
 ## Layers
 
