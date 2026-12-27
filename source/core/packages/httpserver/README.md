@@ -102,6 +102,9 @@ or is a `missing_handler` problem without one.
 | `missing_handler` | A declared operation has no handler, and there is no `catchAll`. |
 | `unknown_operation`, `duplicate_handler` | A handler names no declared operation, or one that has a handler. |
 
+The schemas of a document are compiled only when it has no `invalid_document` or `external_ref` problem, so their
+`invalid_schema` problems can appear once those are fixed.
+
 A repeated group such as `(a+)+` is refused, and so are some patterns that match every text in one way. Rewrite them so
 that the next character decides each step:
 
