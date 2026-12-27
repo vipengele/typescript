@@ -1398,16 +1398,102 @@
       "path": "source/core/packages/http/src/dispatch.ts",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/openapi-client/src/request.ts:249",
+        "docs/guides/openapi-client.md:189-190",
+        "docs/guides/openapi-client.md:220-222",
+        "source/core/packages/openapi-client/src/client.test.ts:140-141",
+        "source/core/packages/openapi-client/src/types.test.ts:226"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 244,
+        "failure_scenario": "A document declares a request body only under application/x-www-form-urlencoded, for example a token or login form. The application calls `api.post(\"/login\").body(new FormData(form), \"application/x-www-form-urlencoded\").send(ctx)`. BodyArguments types the value as HttpBody, which includes FormData, so it compiles. withBody skips the header because the value is FormData, and fetch sends multipart/form-data with a boundary. The server answers 415 or reads an empty form. The same happens for multipart/mixed or an octet-stream declaration. No in-tree caller does this; the entry point is the public body(value, mediaType) step documented in docs/guides/openapi-client.md.",
+        "fingerprint": "fb27e3425e40",
+        "issue": "The Content-Type is dropped for every FormData value, whatever media type the call named. FormData is part of HttpBody, so it also type-checks for any other declared non-JSON type. The named type is then silently replaced by the runtime's multipart/form-data. The caller gets no compile error and no OpenApiRequestError, and the server receives a format the call did not state.",
+        "origin": "introduced",
+        "path": "source/core/packages/openapi-client/src/request.ts",
+        "roots": [
+          5064530179
+        ],
+        "severity": "AMBER",
+        "start_line": 243
+      },
+      "fingerprint": "fb27e3425e40",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "2b37873ba5808d4f53e3230fa253f594a1fa16fa",
+        "fingerprints": [
+          "7429a6829851",
+          "e2c3d5f81c41",
+          "0b2d467f5d7c"
+        ]
+      },
+      "line": 243,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched the repository for FormData, and the docs for urlencoded and multipart. The only calls that give the client a FormData body are client.test.ts:141, types.test.ts:226 and the guide's example, all under multipart/form-data. Nobody else loses by it: the server refuses or misses the form in the developer's own first call, and sending the named type instead would mislabel the bytes.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "source/core/packages/openapi-client/src/request.ts",
+      "reachable_by": null,
+      "reason": "Nothing shipped or documented gives a FormData body under another media type than multipart/form-data. FormData is only ever serialised as multipart/form-data, so the body goes out intact and correctly labelled, and only the developer who wrote the contradictory pair is affected.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "04da7e5d3c90",
+      "fix_files": [],
+      "line": 49,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 4,
+      "path": "source/core/packages/openapi-client/src/parameters.ts",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "08db67250c69",
+      "fix_files": [],
+      "line": 1,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 4,
+      "path": "source/core/packages/http/src/dispatch.ts",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "cad1e3d2c1f8be62188d776a9695a7641505827f",
-    "pass": 4,
-    "review_base": "84c63d042c111439163dce7c34172dc334994197",
-    "started": "2026-12-27T04:47:52Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "e829cbd7236e729b68e39e8d0046a7e3e2908289",
   "phase": "pr",
   "steps": [
@@ -1473,6 +1559,19 @@
       "head_before": "84c63d042c111439163dce7c34172dc334994197",
       "pass": 3,
       "recorded": "2026-12-27T04:43:42Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "fb27e3425e40"
+      ],
+      "head_after": "cad1e3d2c1f8be62188d776a9695a7641505827f",
+      "head_before": "cad1e3d2c1f8be62188d776a9695a7641505827f",
+      "pass": 4,
+      "recorded": "2026-12-27T04:48:32Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
