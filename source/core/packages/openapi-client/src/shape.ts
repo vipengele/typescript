@@ -164,13 +164,18 @@ export type RangeBody<Content, MediaType extends string, Raw> = {
   ? Value
   : never;
 
-/** The members of `MediaType` that share a media type with `Accepted`, where either can be a range. */
+/**
+ * The members of `MediaType` that share a media type with `Accepted`, where either can be a range. An
+ * event stream is none of them: it is never read.
+ */
 export type OverlappingMediaType<MediaType, Accepted extends string> = MediaType extends string
-  ? Essence<MediaType> extends EssenceIn<Accepted>
-    ? MediaType
-    : Essence<Accepted> extends EssenceIn<MediaType>
+  ? [EventStreamMediaType<MediaType>] extends [never]
+    ? Essence<MediaType> extends EssenceIn<Accepted>
       ? MediaType
-      : never
+      : Essence<Accepted> extends EssenceIn<MediaType>
+        ? MediaType
+        : never
+    : never
   : never;
 
 /** What a body that is not JSON is read as. */

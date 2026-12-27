@@ -28,6 +28,15 @@ type HandWrittenApi = {
   "/feeds": { get: Shape<{ 200: { "application/*+xml": string }; 404: { "application/atom+xml": string } }> };
   "/any-refusal": { get: Shape<{ 200: { "application/json": Thing; "text/csv": string }; 404: { "*/*": NotFound } }> };
   "/events": { get: Shape<{ 200: { "Text/Event-Stream; charset=utf-8": string; "text/csv": string } }> };
+  "/streams": {
+    get: Shape<{
+      200: { "text/event-stream": string };
+      201: { "text/*": string };
+      202: { "*/*": Thing };
+      404: { "Text/Event-Stream; charset=utf-8": string };
+      409: { "text/event-stream": string; "text/plain": string };
+    }>;
+  };
   "/json-refusal": { get: Shape<{ 200: { "*/*": Thing }; 201: { "application/json": Thing }; 404: { "application/json": NotFound } }> };
   "/image-body": { post: Shape<Record<never, never>, { "Image/*; q=1": string; "image/png": string }> };
   "/patch-body": { post: Shape<Record<never, never>, { "application/*+json": Thing; "application/merge-patch+json": Conflict }> };
@@ -375,6 +384,17 @@ describe("accept of an event stream", () => {
       handWrittenApi.get("/events").accept("Text/Event-Stream; charset=utf-8");
       // @ts-expect-error nor under its bare name
       handWrittenApi.get("/events").accept("text/event-stream");
+    });
+  });
+
+  test("leaves a status declared only as one out of the answers", () => {
+    checked(async () => {
+      const text = await handWrittenApi.get("/streams").accept("text/*").handle(404, 409).send(ctx);
+      expectTypeOf(text.status).toEqualTypeOf<201 | 202 | 409>();
+      expectTypeOf(text.body).toEqualTypeOf<string>();
+
+      const any = await handWrittenApi.get("/streams").accept("*/*").handle(404).send(ctx);
+      expectTypeOf(any.status).toEqualTypeOf<201 | 202>();
     });
   });
 });
