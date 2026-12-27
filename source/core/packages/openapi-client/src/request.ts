@@ -236,6 +236,8 @@ function withBody(builder: RequestBuilder, { value, mediaType }: NonNullable<Req
 /** Writes the request, sends it through the HTTP client and reads its Answer. Every failure rejects. */
 async function send(state: RequestState, ctx: ExecutionContext) {
   const { http, method, path, styles, values, body, accepted, signal, attributes } = state;
+  // `request` quotes a URL it cannot resolve, so the template is resolved before any value is written.
+  http.request(method, path);
   const { url, headers } = writeParameters(method, path, values, styles);
   let builder = http.request(method, url);
   for (const [name, value] of headers) {

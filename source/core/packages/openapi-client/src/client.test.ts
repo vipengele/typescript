@@ -197,8 +197,15 @@ describe("send", () => {
 
   test("rejects with what the HTTP client throws for a missing base URL", async () => {
     const api = createOpenApiClient<Api>(HttpClient.builder().build());
-    const result = api.get("/health").send(ctx);
-    await expect(result).rejects.toSatisfy(isHttpConfigError);
+    const results = [
+      api.get("/things").query({ owner: "jane@example.com" }).header({ "X-Tenant": "t" }).send(ctx),
+      api.get("/things/{thingId}").path({ thingId: "secret-id" }).send(ctx),
+    ];
+    for (const result of results) {
+      const error: unknown = await result.catch((thrown: unknown) => thrown);
+      expect(error).toSatisfy(isHttpConfigError);
+      expect((error as Error).message).not.toMatch(/jane|secret-id/);
+    }
   });
 
   test("rejects with what the HTTP client throws for a body that does not serialize", async () => {
