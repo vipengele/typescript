@@ -1,0 +1,727 @@
+{
+  "branch": "claude/magical-thompson-d2nb36",
+  "carried_in": [
+    {
+      "finding": {
+        "category": "correctness",
+        "confidence": "high",
+        "corroboration": 1,
+        "end_line": 155,
+        "evidence": "        ? \"application/json\" extends Essence<MediaType>\n          ? never\n          : Raw",
+        "failure_scenario": "The document declares an upload body under `model/*`. The caller follows the form the guide recommends (docs/guides/openapi-client.md:203) and types.test.ts asserts compiles: `.body(file, file.type as `model/${string}`)`. The user picks a glTF file whose Blob type is the registered type `model/gltf+json`. `RangeBodyOf` finds the template is not a `JsonMediaType` and that `application/json` does not extend it, so it accepts the Blob as `Raw`. In request.ts:246, `isJsonMediaType(\"model/gltf+json\")` is true, so `typed.jsonBody(blob)` sends `{}` as `model/gltf+json`. A string body is instead JSON-quoted a second time. The same happens for any `+json` type under `image/${string}`, or for `application/vnd.${string}` under `application/*`.",
+        "fingerprint": "7429a6829851",
+        "id": "f1",
+        "issue": "The guard against a template media type that may or may not be JSON only checks whether `application/json` fits it. The runtime (`isJsonMediaType`) also serializes every `+json` type. So a template such as `image/${string}` or `model/${string}` is typed as taking a raw `HttpBody`, yet at run time it can hold a `+json` type. `withBody` then calls `jsonBody` on the Blob, and `JSON.stringify(blob)` is `{}`. The file is silently replaced by `{}` on the wire: data loss with no error on the client.",
+        "origin": "introduced",
+        "path": "source/core/packages/openapi-client/src/shape.ts",
+        "reviewer": "unified",
+        "severity": "RED",
+        "start_line": 151,
+        "suggestion": "Make the type-level guard and the runtime agree. Either also reject templates that some `+json` type fits, or have `withBody` choose serialization in a way that never passes a Blob, stream or other raw `HttpBody` given under a non-JSON-typed template to `jsonBody`. Add a runtime test that sends a Blob with `\"model/gltf+json\" as `model/${string}``, and correct the guide's bullet on types known only at run time.",
+        "unverified": false
+      },
+      "fingerprint": "7429a6829851",
+      "outcome": "carried",
+      "reason": "The types refuse a template only when application/json fits it, while the run time serializes every +json type. The chain has had its redesign, so the pull request's review takes it on.",
+      "redesigned_chain": "527ea46afeeb",
+      "tried": [
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "527ea46afeeb7906f78b613315c3d229debc31d3",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [],
+          "finding": {
+            "category": "correctness",
+            "confidence": "high",
+            "corroboration": 1,
+            "end_line": 212,
+            "evidence": "  const typed = value instanceof FormData ? builder : builder.header(\"content-type\", mediaType);",
+            "failure_scenario": "The document declares `requestBody: { content: { \"image/*\": { schema: { type: string, format: binary } } } }`. `BodyArguments` yields only `[value: HttpBody, mediaType: \"image/*\"]`, so `body(pngBlob, \"image/png\")` does not compile. The caller writes `body(pngBlob, \"image/*\")`, and `withBody` calls `builder.header(\"content-type\", \"image/*\")`, overriding the Blob's own `image/png`. The request goes out with `Content-Type: image/*`. The guide's Limits section does not list this. Entry point: the public `body(value, mediaType)` step.",
+            "fingerprint": "fb27e3425e40",
+            "id": "f2",
+            "issue": "A request body declared under a media type range is sent with the range itself as its `Content-Type`. OpenAPI 3.1 allows ranges as `requestBody.content` keys, and `body` accepts only the declared key, so the caller has no way to state the concrete type. The server receives an invalid `Content-Type` and will typically reject the upload or store it with the wrong type.",
+            "origin": "introduced",
+            "path": "source/core/packages/openapi-client/src/request.ts",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 212,
+            "suggestion": "When the declared key is a range, let the caller give the concrete type (for example accept a string matching the range in `BodyArguments`), or leave the header to a Blob's own `type`. At least refuse a range at run time and list it under Limits.",
+            "unverified": false
+          },
+          "fingerprint": "fb27e3425e40",
+          "fix_files": [
+            "source/core/packages/openapi-client/src/request.ts",
+            "source/core/packages/openapi-client/src/answer.ts",
+            "source/core/packages/openapi-client/src/client.test.ts",
+            "docs/guides/openapi-client.md"
+          ],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "line": 212,
+          "loses": "The application and its user: an upload is refused or stored under a wrong media type.",
+          "needs": [],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 1,
+          "path": "source/core/packages/openapi-client/src/request.ts",
+          "reachable_by": "docs/guides/openapi-client.md:165",
+          "reason": "A body under a media type range gets no Content-Type from the client, so the Blob's own is sent.",
+          "risk": null,
+          "severity": "AMBER",
+          "test": "leaves the Content-Type of a body under a media type range to the runtime",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "d756e33e3bbf8c6cac338af30ed84d4f4b8434e9",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [],
+          "finding": {
+            "category": "correctness",
+            "confidence": "high",
+            "corroboration": 1,
+            "end_line": 234,
+            "evidence": "  const typed = value instanceof FormData || essence(mediaType).endsWith(\"/*\") ? builder : builder.header(\"content-type\", mediaType);",
+            "failure_scenario": "The document declares a request body under `application/*+json`. `BodyArguments` treats it as JSON, so `api.post(p).body(value, \"application/*+json\").send(ctx)` compiles. `essence(\"application/*+json\").endsWith(\"/*\")` is false, so the builder sets `content-type: application/*+json`, and `jsonBody` keeps it because a content type is already present. The server receives a wildcard as the type of a concrete body, and one that matches on concrete media types refuses it with a 415. No in-tree caller does this; it is reached through the public `body(value, mediaType)` API.",
+            "fingerprint": "0f4600ea9c67",
+            "id": "f4",
+            "issue": "A JSON suffix range such as `application/*+json` is not recognised as a range. It is sent as the literal request header `Content-Type: application/*+json`, which names no concrete type. ASP.NET Core documents commonly declare request bodies under this key. The range check tests only for a trailing `/*`, while `isJsonMediaType` accepts the value as JSON.",
+            "origin": "introduced",
+            "path": "source/core/packages/openapi-client/src/request.ts",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 233,
+            "suggestion": "Treat any essence containing `*` as a range. For a JSON one, send `application/json` explicitly instead of the range.",
+            "unverified": false
+          },
+          "fingerprint": "0f4600ea9c67",
+          "fix_files": [
+            "source/core/packages/openapi-client/src/request.ts",
+            "source/core/packages/openapi-client/src/client.test.ts",
+            "docs/guides/openapi-client.md"
+          ],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "lands_on": {
+            "commit": "527ea46afeeb7906f78b613315c3d229debc31d3",
+            "fingerprints": [
+              "fb27e3425e40"
+            ]
+          },
+          "line": 233,
+          "loses": "An application sending a JSON body declared under application/*+json: a server that matches concrete types refuses it.",
+          "needs": [
+            {
+              "condition": "The document declares the request body under a suffix range and the caller names that key",
+              "line": "source/core/packages/openapi-client/src/request.ts:45"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 2,
+          "path": "source/core/packages/openapi-client/src/request.ts",
+          "reachable_by": "docs/guides/openapi-client.md:165",
+          "reason": "Any media type holding a wildcard is a range and is never written as the Content-Type.",
+          "risk": null,
+          "severity": "AMBER",
+          "test": "sends a body under a JSON suffix range as application/json",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "1d39f5bcd9d36c3c606ba6024dddfaed923af5a9",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 230,
+            "evidence": " * writes the body's own, the boundary of the one and the type of a `Blob` for the other. A JSON body\n * declared under a range, such as `application/*+json`, is sent as the HTTP client's `application/json`.",
+            "failure_scenario": "A document declares a required requestBody with only `application/*+json`, for example a PATCH endpoint taking `application/merge-patch+json` or a vendor type. The user calls `.body(value, \"application/*+json\").send(ctx)`, the only form that compiles. The request goes out with `Content-Type: application/json`. A server that enforces its document answers 415, and no step of the builder can correct the type. How strictly a given server matches the suffix range is the unconfirmed step.",
+            "fingerprint": "f522e1dc3234",
+            "id": "f2",
+            "issue": "A body declared under `application/*+json` is sent as `application/json`, which that range does not include, since it covers only types with a `+json` suffix. The caller also cannot name the concrete type: `body` accepts only the declared key, and header parameters named Content-Type are stripped from the shape and overwritten. An Operation that declares only this range therefore cannot be called with a content type its document allows.",
+            "origin": "introduced",
+            "path": "source/core/packages/openapi-client/src/request.ts",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 226,
+            "suggestion": "Let the caller give a concrete type for a JSON suffix range, for example by accepting a `Blob` that carries its own type, as the other ranges do. Otherwise, state in the guide's Limits that such an Operation cannot be sent with a `+json` type.",
+            "unverified": false
+          },
+          "fingerprint": "f522e1dc3234",
+          "fix_files": [
+            "source/core/packages/openapi-client/src/request.ts",
+            "source/core/packages/openapi-client/src/shape.ts",
+            "source/core/packages/openapi-client/src/answer.ts",
+            "source/core/packages/openapi-client/src/client.test.ts",
+            "source/core/packages/openapi-client/src/types.test.ts",
+            "docs/guides/openapi-client.md"
+          ],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "lands_on": {
+            "commit": "d756e33e3bbf8c6cac338af30ed84d4f4b8434e9",
+            "fingerprints": [
+              "0f4600ea9c67"
+            ]
+          },
+          "line": 226,
+          "loses": "An application whose body is declared only as application/*+json cannot send a type the document allows.",
+          "needs": [
+            {
+              "condition": "The document declares the body only under the JSON suffix range",
+              "line": "source/core/packages/openapi-client/src/request.ts:46"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 3,
+          "path": "source/core/packages/openapi-client/src/request.ts",
+          "reachable_by": "docs/guides/openapi-client.md:193",
+          "reason": "The caller names the concrete media type a declared range covers, and exactly that is sent.",
+          "redesign": true,
+          "risk": null,
+          "severity": "AMBER",
+          "test": "sends a JSON body under a range of %s as JSON under the type given",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "1d39f5bcd9d36c3c606ba6024dddfaed923af5a9",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [],
+          "finding": {
+            "category": "correctness",
+            "confidence": "high",
+            "corroboration": 1,
+            "end_line": 231,
+            "evidence": "  const typed = value instanceof FormData || essence(mediaType).includes(\"*\") ? builder : builder.header(\"content-type\", mediaType);\n  return isJsonMediaType(mediaType) ? typed.jsonBody(value) : typed.body(value as HttpBody);",
+            "failure_scenario": "An application builds `HttpClient.builder().header(\"content-type\", \"text/plain\")`, the configuration client.test.ts:94 uses, and calls `.body({vendor:\"v\"}, \"application/*+json\")`, which `BodyArguments` accepts for a document declaring that range. `essence(mediaType).includes(\"*\")` is true, so no header is set. In http/src/request-builder.ts:191-197 `headers` starts from `config.headers`, `headers.has(\"content-type\")` is true, and the default is not replaced. The request carries JSON labelled `text/plain`, and the server rejects or misparses it. The new test at client.test.ts:138 uses a client without a default header, so it does not catch this.",
+            "fingerprint": "87e6967c98a0",
+            "id": "f1",
+            "issue": "A JSON body declared under a suffix range (`application/*+json`) gets no Content-Type from `withBody`, which leaves it to `jsonBody`. `jsonBody` adds `application/json` only when no content-type is present, so a default content-type on the HttpClient wins. The JSON is then sent mislabelled, although the function's comment and the guide both state it is sent as `application/json`. Every other JSON body overrides the client default, and client.test.ts:91 tests that (\"over a content-type the client sets\"). The guide's warning about default headers covers only `FormData` and `Blob` bodies.",
+            "origin": "introduced",
+            "path": "source/core/packages/openapi-client/src/request.ts",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 230,
+            "suggestion": "For a JSON media type containing `*`, set the header explicitly: `builder.header(\"content-type\", \"application/json\")`. Leave the header unset only for `FormData` and non-JSON ranges. Extend the test with a client that has a default content-type.",
+            "unverified": false
+          },
+          "fingerprint": "87e6967c98a0",
+          "fix_files": [
+            "source/core/packages/openapi-client/src/request.ts",
+            "source/core/packages/openapi-client/src/shape.ts",
+            "source/core/packages/openapi-client/src/answer.ts",
+            "source/core/packages/openapi-client/src/client.test.ts",
+            "source/core/packages/openapi-client/src/types.test.ts",
+            "docs/guides/openapi-client.md"
+          ],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "lands_on": {
+            "commit": "d756e33e3bbf8c6cac338af30ed84d4f4b8434e9",
+            "fingerprints": [
+              "0f4600ea9c67"
+            ]
+          },
+          "line": 230,
+          "loses": "An application whose HttpClient has a default content-type sends JSON under the wrong media type.",
+          "needs": [
+            {
+              "condition": "The HttpClient was built with a default content-type that is not JSON",
+              "line": "docs/guides/openapi-client.md:191"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 3,
+          "path": "source/core/packages/openapi-client/src/request.ts",
+          "reachable_by": "docs/guides/openapi-client.md:193",
+          "reason": "Every body but FormData sets its Content-Type explicitly, so a client default never labels it.",
+          "redesign": true,
+          "risk": null,
+          "severity": "AMBER",
+          "test": "sends a JSON body under a range of %s as JSON under the type given",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "check_reason": "A range with a narrower or exact JSON declaration beside it is documented normal use (docs/guides/openapi-client.md:201-202), so only one unlikely condition is left, and one condition with harm silent is fixed. Covering never asks whether another declaration lies within a template, so the wrong value type compiles.",
+          "commit": null,
+          "decision": "dismiss",
+          "dismissal_check": "overturn",
+          "escalation": null,
+          "evidence": [
+            "source/core/packages/openapi-client/src/shape.ts:127-133",
+            "source/core/packages/openapi-client/src/types.test.ts:42",
+            "docs/guides/openapi-client.md:194-205",
+            "source/core/packages/openapi-client/src/types.test.ts:286-307"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 155,
+            "evidence": "  ? Narrowest<Covering<keyof Content, MediaType>> extends infer Declared",
+            "failure_scenario": "The body is declared as `{ \"application/*+json\": Thing; \"application/merge-patch+json\": Conflict }`, the shape of `/patch-body` in types.test.ts. The caller writes `.body(thing, type as `application/${string}+json`)`, where `type` is `application/merge-patch+json` at run time. The template does not extend the exact literal, so `Covering` returns only the range and `RangeBodyOf` yields `Thing`. A `Thing` is sent as `application/merge-patch+json`, although the literal form of the same call is rejected by the tests. Likewise, `${string}/${string}+json` under `/any-body` takes the `*/*` value even when the text is an `application/\u2026+json` type. No caller in the tree passes such a template; the guide documents asserting a template for run-time types.",
+            "fingerprint": "0b2d467f5d7c",
+            "id": "f2",
+            "issue": "A JSON template media type is given the value of the narrowest range the whole template fits. A narrower or exact declaration that the run-time text may name is ignored. This breaks the guide's rule that \"a type the document also declares exactly takes its own value\". The wrong schema compiles and is sent without any error on the client.",
+            "origin": "introduced",
+            "path": "source/core/packages/openapi-client/src/shape.ts",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 149,
+            "suggestion": "For a template `MediaType`, return `never` (or the intersection of the values) when another member of `Content` lies within the template, and add `@ts-expect-error` cases for it.",
+            "unverified": false
+          },
+          "fingerprint": "0b2d467f5d7c",
+          "fix_files": [],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "1d39f5bcd9d36c3c606ba6024dddfaed923af5a9",
+            "fingerprints": [
+              "f522e1dc3234",
+              "87e6967c98a0"
+            ]
+          },
+          "line": 149,
+          "loses": null,
+          "needs": [
+            {
+              "condition": "The document declares a JSON-covering range and, beside it, a JSON type or narrower range within it that has a different schema; in the tree only hand-written type-test shapes do",
+              "line": "source/core/packages/openapi-client/src/types.test.ts:42"
+            },
+            {
+              "condition": "The caller gives a statically typed JSON value under a +json media type known only at run time, asserted as a template, and the text names the separately declared type; the guide shows the assertion only for a file's type",
+              "line": "docs/guides/openapi-client.md:203"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": "unlikely",
+          "not_worth_fixing": true,
+          "origin": "introduced",
+          "outcome": "carried",
+          "pass": 4,
+          "path": "source/core/packages/openapi-client/src/shape.ts",
+          "reachable_by": null,
+          "reason": "The typing gap is real but takes two independent unlikely conditions at once. The value given is serialized and sent intact under the type given; only a compile-time mismatch goes unreported.",
+          "redesign": true,
+          "risk": null,
+          "severity": "AMBER",
+          "test": null,
+          "tracked": null
+        }
+      ]
+    },
+    {
+      "finding": {
+        "category": "correctness",
+        "confidence": "medium",
+        "corroboration": 1,
+        "end_line": 155,
+        "evidence": "  ? Narrowest<Covering<keyof Content, MediaType>> extends infer Declared",
+        "failure_scenario": "The body is declared as `{ \"application/*+json\": Thing; \"application/merge-patch+json\": Conflict }`, the shape of `/patch-body` in types.test.ts. The caller writes `.body(thing, type as `application/${string}+json`)`, where `type` is `application/merge-patch+json` at run time. The template does not extend the exact literal, so `Covering` returns only the range and `RangeBodyOf` yields `Thing`. A `Thing` is sent as `application/merge-patch+json`, although the literal form of the same call is rejected by the tests. Likewise, `${string}/${string}+json` under `/any-body` takes the `*/*` value even when the text is an `application/\u2026+json` type. No caller in the tree passes such a template; the guide documents asserting a template for run-time types.",
+        "fingerprint": "0b2d467f5d7c",
+        "id": "f2",
+        "issue": "A JSON template media type is given the value of the narrowest range the whole template fits. A narrower or exact declaration that the run-time text may name is ignored. This breaks the guide's rule that \"a type the document also declares exactly takes its own value\". The wrong schema compiles and is sent without any error on the client.",
+        "origin": "introduced",
+        "path": "source/core/packages/openapi-client/src/shape.ts",
+        "reviewer": "unified",
+        "severity": "AMBER",
+        "start_line": 149,
+        "suggestion": "For a template `MediaType`, return `never` (or the intersection of the values) when another member of `Content` lies within the template, and add `@ts-expect-error` cases for it.",
+        "unverified": false
+      },
+      "fingerprint": "0b2d467f5d7c",
+      "outcome": "carried",
+      "reason": "The typing gap is real but takes two independent unlikely conditions at once. The value given is serialized and sent intact under the type given; only a compile-time mismatch goes unreported.",
+      "redesigned_chain": "527ea46afeeb",
+      "tried": [
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "527ea46afeeb7906f78b613315c3d229debc31d3",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [],
+          "finding": {
+            "category": "correctness",
+            "confidence": "high",
+            "corroboration": 1,
+            "end_line": 212,
+            "evidence": "  const typed = value instanceof FormData ? builder : builder.header(\"content-type\", mediaType);",
+            "failure_scenario": "The document declares `requestBody: { content: { \"image/*\": { schema: { type: string, format: binary } } } }`. `BodyArguments` yields only `[value: HttpBody, mediaType: \"image/*\"]`, so `body(pngBlob, \"image/png\")` does not compile. The caller writes `body(pngBlob, \"image/*\")`, and `withBody` calls `builder.header(\"content-type\", \"image/*\")`, overriding the Blob's own `image/png`. The request goes out with `Content-Type: image/*`. The guide's Limits section does not list this. Entry point: the public `body(value, mediaType)` step.",
+            "fingerprint": "fb27e3425e40",
+            "id": "f2",
+            "issue": "A request body declared under a media type range is sent with the range itself as its `Content-Type`. OpenAPI 3.1 allows ranges as `requestBody.content` keys, and `body` accepts only the declared key, so the caller has no way to state the concrete type. The server receives an invalid `Content-Type` and will typically reject the upload or store it with the wrong type.",
+            "origin": "introduced",
+            "path": "source/core/packages/openapi-client/src/request.ts",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 212,
+            "suggestion": "When the declared key is a range, let the caller give the concrete type (for example accept a string matching the range in `BodyArguments`), or leave the header to a Blob's own `type`. At least refuse a range at run time and list it under Limits.",
+            "unverified": false
+          },
+          "fingerprint": "fb27e3425e40",
+          "fix_files": [
+            "source/core/packages/openapi-client/src/request.ts",
+            "source/core/packages/openapi-client/src/answer.ts",
+            "source/core/packages/openapi-client/src/client.test.ts",
+            "docs/guides/openapi-client.md"
+          ],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "line": 212,
+          "loses": "The application and its user: an upload is refused or stored under a wrong media type.",
+          "needs": [],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 1,
+          "path": "source/core/packages/openapi-client/src/request.ts",
+          "reachable_by": "docs/guides/openapi-client.md:165",
+          "reason": "A body under a media type range gets no Content-Type from the client, so the Blob's own is sent.",
+          "risk": null,
+          "severity": "AMBER",
+          "test": "leaves the Content-Type of a body under a media type range to the runtime",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "d756e33e3bbf8c6cac338af30ed84d4f4b8434e9",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [],
+          "finding": {
+            "category": "correctness",
+            "confidence": "high",
+            "corroboration": 1,
+            "end_line": 234,
+            "evidence": "  const typed = value instanceof FormData || essence(mediaType).endsWith(\"/*\") ? builder : builder.header(\"content-type\", mediaType);",
+            "failure_scenario": "The document declares a request body under `application/*+json`. `BodyArguments` treats it as JSON, so `api.post(p).body(value, \"application/*+json\").send(ctx)` compiles. `essence(\"application/*+json\").endsWith(\"/*\")` is false, so the builder sets `content-type: application/*+json`, and `jsonBody` keeps it because a content type is already present. The server receives a wildcard as the type of a concrete body, and one that matches on concrete media types refuses it with a 415. No in-tree caller does this; it is reached through the public `body(value, mediaType)` API.",
+            "fingerprint": "0f4600ea9c67",
+            "id": "f4",
+            "issue": "A JSON suffix range such as `application/*+json` is not recognised as a range. It is sent as the literal request header `Content-Type: application/*+json`, which names no concrete type. ASP.NET Core documents commonly declare request bodies under this key. The range check tests only for a trailing `/*`, while `isJsonMediaType` accepts the value as JSON.",
+            "origin": "introduced",
+            "path": "source/core/packages/openapi-client/src/request.ts",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 233,
+            "suggestion": "Treat any essence containing `*` as a range. For a JSON one, send `application/json` explicitly instead of the range.",
+            "unverified": false
+          },
+          "fingerprint": "0f4600ea9c67",
+          "fix_files": [
+            "source/core/packages/openapi-client/src/request.ts",
+            "source/core/packages/openapi-client/src/client.test.ts",
+            "docs/guides/openapi-client.md"
+          ],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "lands_on": {
+            "commit": "527ea46afeeb7906f78b613315c3d229debc31d3",
+            "fingerprints": [
+              "fb27e3425e40"
+            ]
+          },
+          "line": 233,
+          "loses": "An application sending a JSON body declared under application/*+json: a server that matches concrete types refuses it.",
+          "needs": [
+            {
+              "condition": "The document declares the request body under a suffix range and the caller names that key",
+              "line": "source/core/packages/openapi-client/src/request.ts:45"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 2,
+          "path": "source/core/packages/openapi-client/src/request.ts",
+          "reachable_by": "docs/guides/openapi-client.md:165",
+          "reason": "Any media type holding a wildcard is a range and is never written as the Content-Type.",
+          "risk": null,
+          "severity": "AMBER",
+          "test": "sends a body under a JSON suffix range as application/json",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "1d39f5bcd9d36c3c606ba6024dddfaed923af5a9",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 230,
+            "evidence": " * writes the body's own, the boundary of the one and the type of a `Blob` for the other. A JSON body\n * declared under a range, such as `application/*+json`, is sent as the HTTP client's `application/json`.",
+            "failure_scenario": "A document declares a required requestBody with only `application/*+json`, for example a PATCH endpoint taking `application/merge-patch+json` or a vendor type. The user calls `.body(value, \"application/*+json\").send(ctx)`, the only form that compiles. The request goes out with `Content-Type: application/json`. A server that enforces its document answers 415, and no step of the builder can correct the type. How strictly a given server matches the suffix range is the unconfirmed step.",
+            "fingerprint": "f522e1dc3234",
+            "id": "f2",
+            "issue": "A body declared under `application/*+json` is sent as `application/json`, which that range does not include, since it covers only types with a `+json` suffix. The caller also cannot name the concrete type: `body` accepts only the declared key, and header parameters named Content-Type are stripped from the shape and overwritten. An Operation that declares only this range therefore cannot be called with a content type its document allows.",
+            "origin": "introduced",
+            "path": "source/core/packages/openapi-client/src/request.ts",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 226,
+            "suggestion": "Let the caller give a concrete type for a JSON suffix range, for example by accepting a `Blob` that carries its own type, as the other ranges do. Otherwise, state in the guide's Limits that such an Operation cannot be sent with a `+json` type.",
+            "unverified": false
+          },
+          "fingerprint": "f522e1dc3234",
+          "fix_files": [
+            "source/core/packages/openapi-client/src/request.ts",
+            "source/core/packages/openapi-client/src/shape.ts",
+            "source/core/packages/openapi-client/src/answer.ts",
+            "source/core/packages/openapi-client/src/client.test.ts",
+            "source/core/packages/openapi-client/src/types.test.ts",
+            "docs/guides/openapi-client.md"
+          ],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "lands_on": {
+            "commit": "d756e33e3bbf8c6cac338af30ed84d4f4b8434e9",
+            "fingerprints": [
+              "0f4600ea9c67"
+            ]
+          },
+          "line": 226,
+          "loses": "An application whose body is declared only as application/*+json cannot send a type the document allows.",
+          "needs": [
+            {
+              "condition": "The document declares the body only under the JSON suffix range",
+              "line": "source/core/packages/openapi-client/src/request.ts:46"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 3,
+          "path": "source/core/packages/openapi-client/src/request.ts",
+          "reachable_by": "docs/guides/openapi-client.md:193",
+          "reason": "The caller names the concrete media type a declared range covers, and exactly that is sent.",
+          "redesign": true,
+          "risk": null,
+          "severity": "AMBER",
+          "test": "sends a JSON body under a range of %s as JSON under the type given",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "1d39f5bcd9d36c3c606ba6024dddfaed923af5a9",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [],
+          "finding": {
+            "category": "correctness",
+            "confidence": "high",
+            "corroboration": 1,
+            "end_line": 231,
+            "evidence": "  const typed = value instanceof FormData || essence(mediaType).includes(\"*\") ? builder : builder.header(\"content-type\", mediaType);\n  return isJsonMediaType(mediaType) ? typed.jsonBody(value) : typed.body(value as HttpBody);",
+            "failure_scenario": "An application builds `HttpClient.builder().header(\"content-type\", \"text/plain\")`, the configuration client.test.ts:94 uses, and calls `.body({vendor:\"v\"}, \"application/*+json\")`, which `BodyArguments` accepts for a document declaring that range. `essence(mediaType).includes(\"*\")` is true, so no header is set. In http/src/request-builder.ts:191-197 `headers` starts from `config.headers`, `headers.has(\"content-type\")` is true, and the default is not replaced. The request carries JSON labelled `text/plain`, and the server rejects or misparses it. The new test at client.test.ts:138 uses a client without a default header, so it does not catch this.",
+            "fingerprint": "87e6967c98a0",
+            "id": "f1",
+            "issue": "A JSON body declared under a suffix range (`application/*+json`) gets no Content-Type from `withBody`, which leaves it to `jsonBody`. `jsonBody` adds `application/json` only when no content-type is present, so a default content-type on the HttpClient wins. The JSON is then sent mislabelled, although the function's comment and the guide both state it is sent as `application/json`. Every other JSON body overrides the client default, and client.test.ts:91 tests that (\"over a content-type the client sets\"). The guide's warning about default headers covers only `FormData` and `Blob` bodies.",
+            "origin": "introduced",
+            "path": "source/core/packages/openapi-client/src/request.ts",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 230,
+            "suggestion": "For a JSON media type containing `*`, set the header explicitly: `builder.header(\"content-type\", \"application/json\")`. Leave the header unset only for `FormData` and non-JSON ranges. Extend the test with a client that has a default content-type.",
+            "unverified": false
+          },
+          "fingerprint": "87e6967c98a0",
+          "fix_files": [
+            "source/core/packages/openapi-client/src/request.ts",
+            "source/core/packages/openapi-client/src/shape.ts",
+            "source/core/packages/openapi-client/src/answer.ts",
+            "source/core/packages/openapi-client/src/client.test.ts",
+            "source/core/packages/openapi-client/src/types.test.ts",
+            "docs/guides/openapi-client.md"
+          ],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "lands_on": {
+            "commit": "d756e33e3bbf8c6cac338af30ed84d4f4b8434e9",
+            "fingerprints": [
+              "0f4600ea9c67"
+            ]
+          },
+          "line": 230,
+          "loses": "An application whose HttpClient has a default content-type sends JSON under the wrong media type.",
+          "needs": [
+            {
+              "condition": "The HttpClient was built with a default content-type that is not JSON",
+              "line": "docs/guides/openapi-client.md:191"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 3,
+          "path": "source/core/packages/openapi-client/src/request.ts",
+          "reachable_by": "docs/guides/openapi-client.md:193",
+          "reason": "Every body but FormData sets its Content-Type explicitly, so a client default never labels it.",
+          "redesign": true,
+          "risk": null,
+          "severity": "AMBER",
+          "test": "sends a JSON body under a range of %s as JSON under the type given",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": null,
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/core/packages/openapi-client/src/shape.ts:151-155",
+            "source/core/packages/openapi-client/src/request.ts:244-247",
+            "source/core/packages/openapi-client/src/answer.ts:29-32"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "high",
+            "corroboration": 1,
+            "end_line": 155,
+            "evidence": "        ? \"application/json\" extends Essence<MediaType>\n          ? never\n          : Raw",
+            "failure_scenario": "The document declares an upload body under `model/*`. The caller follows the form the guide recommends (docs/guides/openapi-client.md:203) and types.test.ts asserts compiles: `.body(file, file.type as `model/${string}`)`. The user picks a glTF file whose Blob type is the registered type `model/gltf+json`. `RangeBodyOf` finds the template is not a `JsonMediaType` and that `application/json` does not extend it, so it accepts the Blob as `Raw`. In request.ts:246, `isJsonMediaType(\"model/gltf+json\")` is true, so `typed.jsonBody(blob)` sends `{}` as `model/gltf+json`. A string body is instead JSON-quoted a second time. The same happens for any `+json` type under `image/${string}`, or for `application/vnd.${string}` under `application/*`.",
+            "fingerprint": "7429a6829851",
+            "id": "f1",
+            "issue": "The guard against a template media type that may or may not be JSON only checks whether `application/json` fits it. The runtime (`isJsonMediaType`) also serializes every `+json` type. So a template such as `image/${string}` or `model/${string}` is typed as taking a raw `HttpBody`, yet at run time it can hold a `+json` type. `withBody` then calls `jsonBody` on the Blob, and `JSON.stringify(blob)` is `{}`. The file is silently replaced by `{}` on the wire: data loss with no error on the client.",
+            "origin": "introduced",
+            "path": "source/core/packages/openapi-client/src/shape.ts",
+            "reviewer": "unified",
+            "severity": "RED",
+            "start_line": 151,
+            "suggestion": "Make the type-level guard and the runtime agree. Either also reject templates that some `+json` type fits, or have `withBody` choose serialization in a way that never passes a Blob, stream or other raw `HttpBody` given under a non-JSON-typed template to `jsonBody`. Add a runtime test that sends a Blob with `\"model/gltf+json\" as `model/${string}``, and correct the guide's bullet on types known only at run time.",
+            "unverified": false
+          },
+          "fingerprint": "7429a6829851",
+          "fix_files": [
+            "source/core/packages/openapi-client/src/request.ts",
+            "source/core/packages/openapi-client/src/shape.ts",
+            "source/core/packages/openapi-client/src/client.test.ts",
+            "source/core/packages/openapi-client/src/types.test.ts",
+            "docs/guides/openapi-client.md"
+          ],
+          "gap_because": null,
+          "harm": "data",
+          "issue": null,
+          "lands_on": {
+            "commit": "1d39f5bcd9d36c3c606ba6024dddfaed923af5a9",
+            "fingerprints": [
+              "f522e1dc3234",
+              "87e6967c98a0"
+            ]
+          },
+          "line": 151,
+          "loses": "The application's user loses the uploaded file: {} is sent and may be stored in its place, with no error on the client.",
+          "needs": [
+            {
+              "condition": "The run-time media type under a range outside application/* is a +json type, such as model/gltf+json",
+              "line": "source/core/packages/openapi-client/src/answer.ts:31"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "carried",
+          "pass": 4,
+          "path": "source/core/packages/openapi-client/src/shape.ts",
+          "reachable_by": "docs/guides/openapi-client.md:203",
+          "reason": "The types refuse a template only when application/json fits it, while the run time serializes every +json type. The chain has had its redesign, so the pull request's review takes it on.",
+          "redesign": true,
+          "risk": null,
+          "severity": "RED",
+          "test": null,
+          "tracked": null
+        }
+      ]
+    }
+  ],
+  "created": "2026-12-27T04:18:54Z",
+  "entries": [],
+  "max": 5,
+  "open": null,
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
