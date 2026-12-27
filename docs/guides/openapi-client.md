@@ -162,13 +162,14 @@ reused.
 |------|---------------|
 | `path(values)`, `query(values)`, `header(values)` | the declared parameters of that location, all in one call; a second call replaces the first |
 | `body(value)` | the declared `application/json` body; `undefined` sends none, where the body is optional |
-| `body(value, mediaType)` | another declared media type: a `+json` type takes its declared value and is sent as JSON, any other takes what the HTTP client sends as it is |
+| `body(value, mediaType)` | another declared media type: a `+json` type takes its declared value and is sent as JSON, any other takes what the HTTP client sends as it is. Under a declared range, `mediaType` is a concrete type in it |
 | `handle(...statuses)` | the statuses besides 2xx to return |
 | `accept(mediaType)` | a declared answer that is not JSON |
 | `signal(signal)`, `attribute(key, value)` | passed to the HTTP client's request unchanged |
 | `send(ctx)` | the `ExecutionContext` of the call |
 
-A JSON body is `body(value)`; `body(value, "application/json")` does not compile.
+A JSON body is `body(value)`; `body(value, "application/json")` compiles only where a range
+covers that type and the document does not declare it.
 
 `send` is callable only when every required part is given. Until then its type names what is missing,
 and calling it fails with an error such as `Type '{ readonly missing: "path"; }' has no call signatures`.
@@ -185,13 +186,23 @@ running.body; // the declared array; the query is ?status=queued|running
 const started = await api.post("/executions").body({ name: "nightly" }).send(ctx);
 ```
 
-`Content-Type` is the body's media type, except that the client writes none for a `FormData` body or a
-body declared under a range such as `image/*`: the runtime writes the body's own. Give a body declared
-under a range as a `Blob` carrying its concrete type; raw bytes have no type of their own, so wrap them
-in one. **A default `content-type` header on the `HttpClient` is still sent with either body**, where it
-breaks a `FormData` boundary and replaces a `Blob`'s type, so give the client no such default. A JSON
-body declared under a range such as `application/*+json` needs no `Blob` and is sent as
-`application/json`.
+`Content-Type` is the media type of the body as the call gives it, except that a `FormData` body gets
+none from the client: the runtime writes it, with the boundary. **A default `content-type` header on the
+`HttpClient` is still sent with a `FormData` body and breaks its boundary**, so give the client no such
+default.
+
+Where the document declares the body under a range, name the concrete type: `body(png, "image/png")` for
+`image/*`, or `body(value, "application/merge-patch+json")` for `application/*+json`. The type given is
+sent whatever type a `Blob` carries.
+
+- A type outside the range, and the range itself, do not compile.
+- `application/json` or a `+json` type in a range takes the range's declared value and is sent as JSON,
+  under `*/*` and `application/*` too. Any other type takes what the HTTP client sends as it is.
+- The narrowest declaration gives the value: a type the document also declares exactly takes its own
+  value and is written as the document writes it, and `application/*+json` comes before `application/*`.
+- A type known only at run time needs an assertion, such as ``file.type as `image/${string}` ``. One that
+  could be `application/json`, such as `` `application/${string}` ``, does not compile, as whether the
+  value is serialized depends on it.
 
 ```ts
 import { api } from "./client";

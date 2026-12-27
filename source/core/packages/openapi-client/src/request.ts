@@ -1,6 +1,6 @@
 import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { HttpBody, HttpClient, RequestBuilder } from "@vipengele/ts-core-http";
-import { essence, isJsonMediaType, readAnswer } from "./answer";
+import { isJsonMediaType, readAnswer } from "./answer";
 import { type ParameterStyles, type ParameterValues, writeParameters } from "./parameters";
 import type {
   ApiShape,
@@ -8,6 +8,8 @@ import type {
   HandledStatus,
   JsonCoveringMediaType,
   JsonMediaType,
+  MediaRange,
+  MediaTypeIn,
   Method,
   NonEmpty,
   NonJsonBody,
@@ -17,6 +19,7 @@ import type {
   OverlappingMediaType,
   ParameterStyle,
   PathsWith,
+  RangeBody,
   SuccessMediaType,
   SuccessStatus,
 } from "./shape";
@@ -37,14 +40,29 @@ type RequiredPart<Operation extends OperationShape> =
         : never);
 
 /**
- * The arguments `body` takes, one tuple per declared media type. A union of tuples ties each value
+ * The arguments `body` takes, one tuple per media type declared exactly. A union of tuples ties each value
  * to its own media type, where a type parameter would accept a mismatch for a union of media types.
  */
 type BodyArguments<Operation extends OperationShape> = {
-  [MediaType in keyof Operation["body"] & string]: MediaType extends "application/json"
+  [MediaType in ExactMediaType<Operation>]: MediaType extends "application/json"
     ? [value: Operation["body"][MediaType] | (Operation["bodyRequired"] extends false ? undefined : never)]
     : [value: [JsonMediaType<MediaType>] extends [never] ? HttpBody : Operation["body"][MediaType], mediaType: MediaType];
-}[keyof Operation["body"] & string];
+}[ExactMediaType<Operation>];
+
+/** The media types the body of `Operation` is declared under that are not a range. */
+type ExactMediaType<Operation extends OperationShape> = Exclude<keyof Operation["body"] & string, MediaRange<keyof Operation["body"]>>;
+
+/**
+ * The call `body` also takes where the document declares a range: a value and the concrete media type.
+ * It is apart from {@link BodyArguments} because its type parameter would keep a request for a union of
+ * paths from taking a body, and only here is one needed, to tell a JSON type in a range from any other.
+ */
+type RangeBodyStep<Operation extends OperationShape, Next> = [MediaRange<keyof Operation["body"]>] extends [never]
+  ? unknown
+  : <MediaType extends MediaTypeIn<MediaRange<keyof Operation["body"]> & string>>(
+      value: RangeBody<Operation["body"], MediaType, HttpBody>,
+      mediaType: MediaType,
+    ) => Next;
 
 /** The declared values of `Content` that a parsed JSON body can have, or `never` when none of its media types covers JSON. */
 type JsonBodyOf<Content> = Content[JsonCoveringMediaType<keyof Content> & keyof Content];
@@ -116,10 +134,11 @@ export interface OpenApiRequest<
    * another declared media type. A `+json` type takes its declared value, and any other what the HTTP
    * client sends as it is. `undefined` sends no body, where the document makes it optional.
    *
-   * A body declared under a range that is not JSON, such as `image/*`, is a `Blob` carrying its concrete type, which the
-   * request takes as its `Content-Type`. Raw bytes have no type of their own, so wrap them in a `Blob`.
+   * Under a declared range, such as `image/*`, give the concrete media type, such as `image/png`: it is
+   * sent as the `Content-Type`. A JSON one takes the declared value of the narrowest range it is in.
    */
-  body(...body: BodyArguments<Operation>): OpenApiRequest<Operation, Given | "body", Handled, Accepted>;
+  readonly body: ((...body: BodyArguments<Operation>) => OpenApiRequest<Operation, Given | "body", Handled, Accepted>) &
+    RangeBodyStep<Operation, OpenApiRequest<Operation, Given | "body", Handled, Accepted>>;
   /**
    * Names the statuses besides 2xx that `send` returns, replacing any named before. `send` rejects for
    * every other, and for a named one whose non-empty body is in a media type the call does not read. A redirect
@@ -221,13 +240,9 @@ type RequestState = {
   readonly attributes: readonly (readonly [key: string | symbol, value: unknown])[];
 };
 
-/**
- * A `FormData` body and a body under a media type range get no `Content-Type` from here: the runtime
- * writes the body's own, the boundary of the one and the type of a `Blob` for the other. A JSON body
- * declared under a range, such as `application/*+json`, is sent as the HTTP client's `application/json`.
- */
+/** A `FormData` body gets no `Content-Type` from here: the runtime writes it, with the boundary. */
 function withBody(builder: RequestBuilder, { value, mediaType }: NonNullable<RequestState["body"]>): RequestBuilder {
-  const typed = value instanceof FormData || essence(mediaType).includes("*") ? builder : builder.header("content-type", mediaType);
+  const typed = value instanceof FormData ? builder : builder.header("content-type", mediaType);
   return isJsonMediaType(mediaType) ? typed.jsonBody(value) : typed.body(value as HttpBody);
 }
 

@@ -107,9 +107,62 @@ export type JsonCoveringMediaType<MediaType> =
   | JsonMediaType<MediaType>
   | (MediaType extends string ? (Essence<MediaType> extends "*/*" | "application/*" ? MediaType : never) : never);
 
-/** The essences in `Range`: every one, those of one type, or that of a media type alone. */
-type EssenceIn<Range extends string> =
-  Essence<Range> extends "*/*" ? string : Essence<Range> extends `${infer Type}/*` ? `${Type}/${string}` : Essence<Range>;
+/** `Text` with any text in the place of each `*`. */
+type Filled<Text extends string> = Text extends `${infer Start}*${infer End}` ? `${Start}${string}${Filled<End>}` : Text;
+
+/** The essences in `Range`, such as `image/${string}` for `image/*`, or that of a media type alone. */
+type EssenceIn<Range extends string> = Filled<Essence<Range>>;
+
+/** The members of `MediaType` that are a range, such as `image/*`, `application/*+json` or one of every type. */
+export type MediaRange<MediaType> = MediaType extends string
+  ? Essence<MediaType> extends `${string}*${string}`
+    ? MediaType
+    : never
+  : never;
+
+/** The media types in `Range`, with or without parameters. The literal range is one: a template type cannot leave it out. */
+export type MediaTypeIn<Range extends string> = Range extends string ? EssenceIn<Range> | `${EssenceIn<Range>};${string}` : never;
+
+/** The members of `Declared` that a member of `MediaType` is in, exactly or by a range. */
+type Covering<Declared, MediaType> = Declared extends string
+  ? MediaType extends string
+    ? Essence<MediaType> extends EssenceIn<Declared>
+      ? Declared
+      : never
+    : never
+  : never;
+
+/** The members of `Declared` that no other member is within: `image/png` of `image/png` and `image/*`. */
+type Narrowest<Declared extends string, All extends string = Declared> = Declared extends string
+  ? [Covering<Declared, Exclude<All, Declared>>] extends [never]
+    ? Declared
+    : never
+  : never;
+
+/**
+ * What a body sent as the one media type `MediaType` is, where a range of `Content` covers it: the
+ * narrowest range's declared value for a JSON type, and what the HTTP client sends for any other. It is
+ * `never` for a range itself, for a type `Content` declares exactly, and for a template that
+ * `application/json` fits, as only the text it stands for tells whether the value is serialized.
+ */
+type RangeBodyOf<Content, MediaType extends string, Raw> = [MediaRange<MediaType>] extends [never]
+  ? Narrowest<Covering<keyof Content, MediaType>> extends infer Declared
+    ? Declared extends MediaRange<keyof Content> & keyof Content
+      ? [JsonMediaType<MediaType>] extends [never]
+        ? "application/json" extends Essence<MediaType>
+          ? never
+          : Raw
+        : Content[Declared]
+      : never
+    : never
+  : never;
+
+/** What suits every member of `MediaType` as the body sent under it, so a value is never tied to the wrong one of a union. */
+export type RangeBody<Content, MediaType extends string, Raw> = {
+  [M in MediaType]: (value: RangeBodyOf<Content, M, Raw>) => void;
+}[MediaType] extends (value: infer Value) => void
+  ? Value
+  : never;
 
 /** The members of `MediaType` that share a media type with `Accepted`, where either can be a range. */
 export type OverlappingMediaType<MediaType, Accepted extends string> = MediaType extends string

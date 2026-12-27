@@ -21,7 +21,7 @@ export type ExpectedAnswer = {
 };
 
 /** A media type in lower case, without its parameters. */
-export function essence(mediaType: string): string {
+function essence(mediaType: string): string {
   return mediaType.replace(/;.*/s, "").trim().toLowerCase();
 }
 

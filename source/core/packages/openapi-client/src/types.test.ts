@@ -28,12 +28,23 @@ type HandWrittenApi = {
   "/any-refusal": { get: Shape<{ 200: { "application/json": Thing; "text/csv": string }; 404: { "*/*": NotFound } }> };
   "/events": { get: Shape<{ 200: { "Text/Event-Stream; charset=utf-8": string; "text/csv": string } }> };
   "/json-refusal": { get: Shape<{ 200: { "*/*": Thing }; 201: { "application/json": Thing }; 404: { "application/json": NotFound } }> };
+  "/image-body": { post: Shape<Record<never, never>, { "Image/*; q=1": string; "image/png": string }> };
+  "/patch-body": { post: Shape<Record<never, never>, { "application/*+json": Thing; "application/merge-patch+json": Conflict }> };
+  "/application-body": { post: Shape<Record<never, never>, { "application/*": Thing }> };
+  "/any-body": {
+    post: Shape<
+      Record<never, never>,
+      { "*/*": Thing; "application/*": NotFound; "application/*+json": Pending; "application/json": Conflict }
+    >;
+  };
+  "/plain-body": { post: Shape<Record<never, never>, { "application/json": Thing }> };
+  "/other-body": { post: Shape<Record<never, never>, { "application/json": Thing; "text/csv": string }> };
 };
-type Shape<Answers extends OperationShape["answers"]> = {
+type Shape<Answers extends OperationShape["answers"], Body extends OperationShape["body"] = Record<never, never>> = {
   path: Record<never, never>;
   query: Record<never, never>;
   header: Record<never, never>;
-  body: Record<never, never>;
+  body: Body;
   bodyRequired: false;
   answers: Answers;
 };
@@ -211,6 +222,83 @@ describe("body", () => {
       api.post("/things").body({ name: "a" }, "application/json");
       // @ts-expect-error a value belongs to its own media type
       api.post("/things").body(new FormData(), thingId === "a" ? "multipart/form-data" : "application/vnd.thing+json");
+    });
+  });
+
+  test("a range takes a concrete media type in it", () => {
+    checked(() => {
+      const image = handWrittenApi.post("/image-body");
+      image.body(new Blob(), "image/jpeg");
+      image.body(new Blob(), "image/svg+xml; charset=utf-8");
+      image.body(new Blob(), "image/png");
+      image.body(new Blob(), new Blob().type as `image/${string}`);
+      image.body(new Blob(), thingId === "a" ? "image/gif" : "image/jpeg");
+
+      // @ts-expect-error outside the range
+      image.body(new Blob(), "text/plain");
+      // @ts-expect-error the range is not a concrete media type
+      image.body(new Blob(), "image/*");
+      // @ts-expect-error a media type known only as a string
+      image.body(new Blob(), new Blob().type);
+      // @ts-expect-error an object is not something fetch sends
+      image.body({ file: "a" }, "image/jpeg");
+      // @ts-expect-error the media type is missing
+      image.body(new Blob());
+    });
+  });
+
+  test("a JSON media type in a range takes the declared value", () => {
+    checked(() => {
+      const patch = handWrittenApi.post("/patch-body");
+      patch.body({ id: "a", name: "b" }, "application/vnd.thing+json");
+      patch.body({ id: "a", name: "b" }, "application/ld+json; profile=a");
+      // @ts-expect-error the range is not a concrete media type
+      patch.body({ id: "a", name: "b" }, "application/*+json");
+      // @ts-expect-error outside the range
+      patch.body({ id: "a", name: "b" }, "application/json");
+      // @ts-expect-error already serialized
+      patch.body("{}", "application/vnd.thing+json");
+
+      const application = handWrittenApi.post("/application-body");
+      application.body({ id: "a", name: "b" }, "application/json");
+      application.body("a", "application/pdf");
+      // @ts-expect-error already serialized
+      application.body("{}", "application/json");
+      // @ts-expect-error a value the client does not serialize
+      application.body({ id: "a", name: "b" }, "application/pdf");
+      // @ts-expect-error a value belongs to its own media type
+      application.body("a", thingId === "a" ? "application/pdf" : "application/json");
+      // @ts-expect-error it can be JSON or not
+      application.body("a", new Blob().type as `application/${string}`);
+    });
+  });
+
+  test("the narrowest declared media type gives the value", () => {
+    checked(() => {
+      const patch = handWrittenApi.post("/patch-body");
+      patch.body({ code: "name_taken" }, "application/merge-patch+json");
+      // @ts-expect-error the value of the range
+      patch.body({ id: "a", name: "b" }, "application/merge-patch+json");
+      // @ts-expect-error the value of the range, for the exact type with a parameter
+      patch.body({ id: "a", name: "b" }, "application/merge-patch+json; charset=utf-8");
+
+      const any = handWrittenApi.post("/any-body");
+      any.body({ code: "name_taken" });
+      any.body({ readyAt: "a" }, "application/vnd.thing+json");
+      any.body({ id: "a", name: "b" }, "text/vnd.thing+json");
+      any.body("a", "text/plain");
+      // @ts-expect-error the value of a wider range
+      any.body({ id: "a", name: "b" }, "application/vnd.thing+json");
+      // @ts-expect-error application/json is given by the value alone
+      any.body({ id: "a", name: "b" }, "application/json");
+      // @ts-expect-error it can be JSON or not
+      any.body("a", new Blob().type as `${string}/${string}`);
+    });
+  });
+
+  test("a union of paths takes the body that suits them all", () => {
+    checked(() => {
+      handWrittenApi.post(thingId === "a" ? "/plain-body" : "/other-body").body({ id: "a", name: "b" });
     });
   });
 });

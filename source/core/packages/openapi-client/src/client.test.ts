@@ -3,9 +3,30 @@ import { type Filter, filter, HttpClient, type HttpClientBuilder, isHttpConfigEr
 import { memoryResponseStore, responseCacheFilter } from "@vipengele/ts-core-http/response-cache";
 import { describe, expect, test } from "vitest";
 import type { paths } from "./fixtures/api.test-support";
-import { createOpenApiClient, type FromOpenApiTypescript, isOpenApiRequestError, type OpenApiClientOptions } from "./index";
+import {
+  createOpenApiClient,
+  type FromOpenApiTypescript,
+  isOpenApiRequestError,
+  type OpenApiClientOptions,
+  type OperationShape,
+} from "./index";
 
 type Api = FromOpenApiTypescript<paths>;
+
+/** Bodies declared under media type ranges, which the generated document does not hold. */
+type RangeApi = {
+  "/image": { post: Upload<{ "image/*": string }> };
+  "/json": { post: Upload<{ "application/*+json": { rename: string } }> };
+  "/any": { post: Upload<{ "*/*": { rename: string } }> };
+};
+type Upload<Body extends OperationShape["body"]> = {
+  path: Record<never, never>;
+  query: Record<never, never>;
+  header: Record<never, never>;
+  body: Body;
+  bodyRequired: true;
+  answers: { 200: { "application/json": unknown } };
+};
 
 const ctx = ExecutionContext.root();
 const thing = { id: "a", name: "b" };
@@ -30,7 +51,7 @@ function serve(
       return respond();
     });
   const http = configure(builder).build();
-  return { api: createOpenApiClient<Api>(http, options), sent };
+  return { api: createOpenApiClient<Api>(http, options), http, sent };
 }
 
 const DEFAULT_ACCEPT = "application/json, application/problem+json, */*;q=0.1";
@@ -121,28 +142,27 @@ describe("a request", () => {
     expect(sent[0]?.body).toBe(form);
   });
 
-  test("leaves the Content-Type of a body under a media type range to the runtime", async () => {
-    const { api, sent } = serve(() => new Response(null, { status: 204 }));
-    const blob = new Blob(["abc"], { type: "image/png" });
-    await api
-      .patch("/things/{thingId}")
-      .path({ thingId: "a" })
-      .body(blob as never, "image/*" as never)
-      .send(ctx);
-    expect(sent[0]?.headers.has("content-type")).toBe(false);
-    expect(sent[0]?.body).toBe(blob);
-    const request = new Request(BASE, { method: "PATCH", headers: sent[0]?.headers ?? [], body: blob });
-    expect(request.headers.get("content-type")).toBe("image/png");
-  });
+  test.each(["image/png", "image/svg+xml; charset=utf-8"] as const)(
+    "sends a body under a range as %s, the type given",
+    async (mediaType) => {
+      const { http, sent } = serve(undefined, (builder) => builder.header("content-type", "text/plain"));
+      const blob = new Blob(["abc"], { type: "image/gif" });
+      await createOpenApiClient<RangeApi>(http).post("/image").body(blob, mediaType).send(ctx);
+      expect(sent[0]?.headers.get("content-type")).toBe(mediaType);
+      expect(sent[0]?.body).toBe(blob);
+    },
+  );
 
-  test("sends a body under a JSON suffix range as application/json", async () => {
-    const { api, sent } = serve(() => json(thing, 201));
-    await api
-      .post("/things")
-      .body({ vendor: "v" } as never, "application/*+json" as never)
-      .send(ctx);
-    expect(sent[0]?.headers.get("content-type")).toBe("application/json");
-    expect(sent[0]?.body).toBe('{"vendor":"v"}');
+  test.each(["/json", "/any"] as const)("sends a JSON body under a range of %s as JSON under the type given", async (path) => {
+    const { http, sent } = serve(undefined, (builder) => builder.header("content-type", "text/plain"));
+    const client = createOpenApiClient<RangeApi>(http);
+    const request =
+      path === "/json"
+        ? client.post(path).body({ rename: "a" }, "application/merge-patch+json")
+        : client.post(path).body({ rename: "a" }, "application/merge-patch+json");
+    await request.send(ctx);
+    expect(sent[0]?.headers.get("content-type")).toBe("application/merge-patch+json");
+    expect(sent[0]?.body).toBe('{"rename":"a"}');
   });
 
   test("has no body for undefined, also after a value", async () => {
