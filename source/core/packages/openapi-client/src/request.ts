@@ -135,7 +135,8 @@ export interface OpenApiRequest<
    * client sends as it is. `undefined` sends no body, where the document makes it optional.
    *
    * Under a declared range, such as `image/*`, give the concrete media type, such as `image/png`: it is
-   * sent as the `Content-Type`. A JSON one takes the declared value of the narrowest range it is in.
+   * sent as the `Content-Type`. A JSON one takes the declared value of the narrowest range it is in, and
+   * one known only at run time, such as `image/${string}`, takes a `Blob`.
    */
   readonly body: ((...body: BodyArguments<Operation>) => OpenApiRequest<Operation, Given | "body", Handled, Accepted>) &
     RangeBodyStep<Operation, OpenApiRequest<Operation, Given | "body", Handled, Accepted>>;
@@ -240,10 +241,13 @@ type RequestState = {
   readonly attributes: readonly (readonly [key: string | symbol, value: unknown])[];
 };
 
-/** A `FormData` body gets no `Content-Type` from here: the runtime writes it, with the boundary. */
+/**
+ * A `FormData` body gets no `Content-Type` from here: the runtime writes it, with the boundary. A `Blob` is
+ * sent as it is under any media type, a JSON one included, as `JSON.stringify` would make it `{}`.
+ */
 function withBody(builder: RequestBuilder, { value, mediaType }: NonNullable<RequestState["body"]>): RequestBuilder {
   const typed = value instanceof FormData ? builder : builder.header("content-type", mediaType);
-  return isJsonMediaType(mediaType) ? typed.jsonBody(value) : typed.body(value as HttpBody);
+  return isJsonMediaType(mediaType) && !(value instanceof Blob) ? typed.jsonBody(value) : typed.body(value as HttpBody);
 }
 
 /** Writes the request, sends it through the HTTP client and reads its Answer. Every failure rejects. */

@@ -200,9 +200,19 @@ sent whatever type a `Blob` carries.
   under `*/*` and `application/*` too. Any other type takes what the HTTP client sends as it is.
 - The narrowest declaration gives the value: a type the document also declares exactly takes its own
   value and is written as the document writes it, and `application/*+json` comes before `application/*`.
-- A type known only at run time needs an assertion, such as ``file.type as `image/${string}` ``. One that
-  could be `application/json`, such as `` `application/${string}` ``, does not compile, as whether the
-  value is serialized depends on it.
+- A type known only at run time, such as a picked file's, needs an assertion to a template such as
+  `` `image/${string}` `` and takes a `Blob` alone, a `File` included; put a string or buffer in one. A
+  `Blob` is sent as it is even where its type is JSON. Nothing checks the assertion at run time, so check
+  the type before it:
+
+```ts
+if (!file.type.startsWith("image/")) {
+  throw new Error("Pick an image");
+}
+await api.put("/avatar").body(file, file.type as `image/${string}`).send(ctx);
+```
+
+A `FormData` body:
 
 ```ts
 import { api } from "./client";

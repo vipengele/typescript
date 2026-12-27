@@ -214,6 +214,8 @@ describe("body", () => {
 
       // @ts-expect-error the value of another media type
       api.post("/things").body({ name: "a" }, "application/vnd.thing+json");
+      // @ts-expect-error a Blob is not the declared value
+      api.patch("/things/{thingId}").body(new Blob(), "application/merge-patch+json");
       // @ts-expect-error already serialized
       api.patch("/things/{thingId}").body('{"rename":"a"}', "application/merge-patch+json");
     });
@@ -278,8 +280,6 @@ describe("body", () => {
       application.body({ id: "a", name: "b" }, "application/pdf");
       // @ts-expect-error a value belongs to its own media type
       application.body("a", thingId === "a" ? "application/pdf" : "application/json");
-      // @ts-expect-error it can be JSON or not
-      application.body("a", new Blob().type as `application/${string}`);
     });
   });
 
@@ -301,8 +301,50 @@ describe("body", () => {
       any.body({ id: "a", name: "b" }, "application/vnd.thing+json");
       // @ts-expect-error application/json is given by the value alone
       any.body({ id: "a", name: "b" }, "application/json");
-      // @ts-expect-error it can be JSON or not
+    });
+  });
+
+  test("a media type in a range known only at run time takes a Blob alone", () => {
+    checked(() => {
+      const image = handWrittenApi.post("/image-body");
+      const imageType = new Blob().type as `image/${string}`;
+      image.body(new File([], "a"), imageType);
+      // @ts-expect-error a string would be serialized again under a JSON type
+      image.body("a", imageType);
+      // @ts-expect-error a buffer would be serialized under a JSON type
+      image.body(new ArrayBuffer(1), imageType);
+
+      const patch = handWrittenApi.post("/patch-body");
+      const patchType = new Blob().type as `application/${string}+json`;
+      patch.body(new Blob(), patchType);
+      // @ts-expect-error the text can be the media type declared exactly
+      patch.body({ id: "a", name: "b" }, patchType);
+      // @ts-expect-error the text can be another in the range
+      patch.body({ code: "name_taken" }, patchType);
+
+      const application = handWrittenApi.post("/application-body");
+      application.body(new Blob(), new Blob().type as `application/${string}`);
+      // @ts-expect-error the text can be JSON or not
+      application.body("a", new Blob().type as `application/${string}`);
+
+      const any = handWrittenApi.post("/any-body");
+      const anyJsonType = new Blob().type as `${string}/${string}+json`;
+      any.body(new Blob(), anyJsonType);
+      // @ts-expect-error the text can be in a narrower range
+      any.body({ id: "a", name: "b" }, anyJsonType);
+      any.body(new Blob(), new Blob().type as `${string}/${string}`);
+      // @ts-expect-error the text can be JSON or not
       any.body("a", new Blob().type as `${string}/${string}`);
+    });
+  });
+
+  test("a media type in a range with only its parameters known at run time takes the value of its type", () => {
+    checked(() => {
+      const any = handWrittenApi.post("/any-body");
+      any.body("a", new Blob().type as `image/png;${string}`);
+      any.body({ readyAt: "a" }, new Blob().type as `application/vnd.thing+json;${string}`);
+      // @ts-expect-error the value of a wider range
+      any.body({ id: "a", name: "b" }, new Blob().type as `application/vnd.thing+json;${string}`);
     });
   });
 

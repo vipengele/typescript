@@ -16,6 +16,7 @@ type Api = FromOpenApiTypescript<paths>;
 /** Bodies declared under media type ranges, which the generated document does not hold. */
 type RangeApi = {
   "/image": { post: Upload<{ "image/*": string }> };
+  "/model": { post: Upload<{ "model/*": string }> };
   "/json": { post: Upload<{ "application/*+json": { rename: string } }> };
   "/any": { post: Upload<{ "*/*": { rename: string } }> };
 };
@@ -152,6 +153,24 @@ describe("a request", () => {
       expect(sent[0]?.body).toBe(blob);
     },
   );
+
+  test("sends a Blob as it is under a media type known only at run time, JSON or not", async () => {
+    const { http, sent } = serve(undefined, (builder) => builder.header("content-type", "text/plain"));
+    const client = createOpenApiClient<RangeApi>(http);
+    const model = new Blob(["{}"], { type: "model/gltf+json" });
+    const data = new Blob(["{}"], { type: "application/json" });
+    await client
+      .post("/model")
+      .body(model, model.type as `model/${string}`)
+      .send(ctx);
+    await client
+      .post("/image")
+      .body(data, data.type as `image/${string}`)
+      .send(ctx);
+    expect(sent.map(({ headers }) => headers.get("content-type"))).toEqual(["model/gltf+json", "application/json"]);
+    expect(sent[0]?.body).toBe(model);
+    expect(sent[1]?.body).toBe(data);
+  });
 
   test.each(["/json", "/any"] as const)("sends a JSON body under a range of %s as JSON under the type given", async (path) => {
     const { http, sent } = serve(undefined, (builder) => builder.header("content-type", "text/plain"));

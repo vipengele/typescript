@@ -141,20 +141,21 @@ type Narrowest<Declared extends string, All extends string = Declared> = Declare
 
 /**
  * What a body sent as the one media type `MediaType` is, where a range of `Content` covers it: the
- * narrowest range's declared value for a JSON type, and what the HTTP client sends for any other. It is
- * `never` for a range itself, for a type `Content` declares exactly, and for a template that
- * `application/json` fits, as only the text it stands for tells whether the value is serialized.
+ * narrowest range's declared value for a JSON type, and what the HTTP client sends for any other. A type
+ * whose essence is known only at run time, such as `image/${string}`, takes a `Blob` alone, as no other
+ * value is sent the same way under every text it stands for. It is `never` for a range itself and for a
+ * type `Content` declares exactly.
  */
 type RangeBodyOf<Content, MediaType extends string, Raw> = [MediaRange<MediaType>] extends [never]
-  ? Narrowest<Covering<keyof Content, MediaType>> extends infer Declared
-    ? Declared extends MediaRange<keyof Content> & keyof Content
-      ? [JsonMediaType<MediaType>] extends [never]
-        ? "application/json" extends Essence<MediaType>
-          ? never
-          : Raw
-        : Content[Declared]
+  ? Record<never, never> extends Record<Essence<MediaType>, unknown>
+    ? Blob
+    : Narrowest<Covering<keyof Content, MediaType>> extends infer Declared
+      ? Declared extends MediaRange<keyof Content> & keyof Content
+        ? [JsonMediaType<MediaType>] extends [never]
+          ? Raw
+          : Content[Declared]
+        : never
       : never
-    : never
   : never;
 
 /** What suits every member of `MediaType` as the body sent under it, so a value is never tied to the wrong one of a union. */
