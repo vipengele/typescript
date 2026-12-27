@@ -1,0 +1,93 @@
+import { HttpServerConfigError } from "./errors";
+import type { Handler, RequestShape } from "./handler";
+
+// `Symbol.for` gives every copy of the package the same key, so a builder of one copy reads what a
+// decorator of another stored.
+const OPERATIONS: unique symbol = Symbol.for("vipengele:httpserver:operations");
+
+type Operation = { readonly method: string; readonly path: string };
+
+type Method<This, T extends RequestShape, R> = (this: This, ...args: Parameters<Handler<T, R>>) => ReturnType<Handler<T, R>>;
+
+type Decorated = { [OPERATIONS]?: readonly Operation[] };
+
+/**
+ * A method decorator usable under either decorator dialect: the standard one, and TypeScript's
+ * `experimentalDecorators`.
+ */
+export interface OperationDecorator {
+  <This, T extends RequestShape, R>(
+    method: Method<This, T, R>,
+    context: ClassMethodDecoratorContext<This, Method<This, T, R>>,
+  ): Method<This, T, R>;
+  <This, T extends RequestShape, R>(
+    target: object,
+    propertyKey: string | symbol,
+    descriptor: TypedPropertyDescriptor<Method<This, T, R>>,
+  ): TypedPropertyDescriptor<Method<This, T, R>>;
+}
+
+function decoratorOf(method: string): (path: string) => OperationDecorator {
+  return (path) => {
+    // The dialect is read off the second argument: only a standard decorator receives an object there.
+    function decorate(
+      methodOrTarget: object,
+      contextOrKey: ClassMethodDecoratorContext | string | symbol,
+      descriptor?: TypedPropertyDescriptor<object>,
+    ): object {
+      const standard = typeof contextOrKey === "object";
+      // A controller is an instance, so a static or a private method would never be served. The
+      // target of a legacy decorator on a static method is the class itself.
+      if (standard ? contextOrKey.static || contextOrKey.private : typeof methodOrTarget === "function") {
+        throw new HttpServerConfigError(`${method} ${path} decorates a static or a private method`);
+      }
+      const decorated = (standard ? methodOrTarget : descriptor?.value) as Decorated;
+      Object.defineProperty(decorated, OPERATIONS, {
+        value: [...(decorated[OPERATIONS] ?? []), { method, path }],
+        configurable: true,
+      });
+      return standard ? methodOrTarget : (descriptor as object);
+    }
+    return decorate as OperationDecorator;
+  };
+}
+
+/**
+ * Has the method serve `GET` on `path`, which is written as the document writes it. The method serves
+ * the instances given to the builder's `controllers`, inherited ones included; a method that
+ * overrides it serves only what its own decorators name.
+ */
+export const GET = decoratorOf("GET");
+/** Has the method serve `POST` on `path`, as {@link GET} does. */
+export const POST = decoratorOf("POST");
+/** Has the method serve `PUT` on `path`, as {@link GET} does. */
+export const PUT = decoratorOf("PUT");
+/** Has the method serve `PATCH` on `path`, as {@link GET} does. */
+export const PATCH = decoratorOf("PATCH");
+/** Has the method serve `DELETE` on `path`, as {@link GET} does. */
+export const DELETE = decoratorOf("DELETE");
+/** Has the method serve `HEAD` on `path`, as {@link GET} does. */
+export const HEAD = decoratorOf("HEAD");
+/** Has the method serve `OPTIONS` on `path`, as {@link GET} does. */
+export const OPTIONS = decoratorOf("OPTIONS");
+
+/** Lists the operations of the decorated methods of `controller`, each method bound to it. */
+export function decoratedOperations(controller: object): (Operation & { readonly handler: Handler })[] {
+  const found: (Operation & { readonly handler: Handler })[] = [];
+  // Only the most derived method of a name is the controller's.
+  const seen = new Set<string | symbol>();
+  for (let owner = Object.getPrototypeOf(controller); owner !== null; owner = Object.getPrototypeOf(owner)) {
+    for (const key of Reflect.ownKeys(owner)) {
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      // Read through the descriptor, so that no getter runs.
+      const value: unknown = Object.getOwnPropertyDescriptor(owner, key)?.value;
+      for (const operation of (value as Decorated | undefined)?.[OPERATIONS] ?? []) {
+        found.push({ ...operation, handler: (value as Handler).bind(controller) });
+      }
+    }
+  }
+  return found;
+}

@@ -62,6 +62,55 @@ export class HttpServerConfigError extends VipengeleError {
   readonly code = HTTP_SERVER_CONFIG_ERROR_CODE;
 }
 
+/** What is wrong with one value of a refused request. Both `path` and `message` are shown to the client. */
+export type FieldError = {
+  /** Where the value is. */
+  readonly in: "path" | "query" | "header" | "cookie" | "body";
+  /** A parameter's name, or the JSON Pointer of a value in the body, the empty one being the whole body. */
+  readonly path: string;
+  readonly message: string;
+};
+
+/** What a refused request is answered with. */
+export type RequestRefusal = {
+  readonly status: number;
+  readonly code: string;
+  /** Shown to the client. */
+  readonly message: string;
+  /** The headers the protocol requires on the response, such as `WWW-Authenticate` on a 401. */
+  readonly headers?: HeadersInit;
+  readonly errors?: readonly FieldError[];
+};
+
+// `code` is the refusal's own and tells no refusal from another error, so the guard reads a mark
+// that every copy of the package shares.
+const REQUEST_REFUSED: unique symbol = Symbol.for("vipengele:httpserver:request-refused");
+
+/**
+ * Thrown by a handler to refuse its request; it is answered as problem details. The `cause` is for
+ * logs and never reaches the response.
+ */
+export class RequestRefusedError extends VipengeleError {
+  readonly [REQUEST_REFUSED] = true;
+  readonly status: number;
+  readonly code: string;
+  readonly headers: Headers;
+  readonly errors: readonly FieldError[];
+
+  constructor({ status, code, message, headers, errors }: RequestRefusal, options?: ErrorOptions) {
+    super(message, options);
+    this.status = status;
+    this.code = code;
+    this.headers = new Headers(headers);
+    this.errors = [...(errors ?? [])];
+  }
+}
+
+/** Narrows `value` to a {@link RequestRefusedError}, of any copy of the package. */
+export function isRequestRefusedError(value: unknown): value is RequestRefusedError {
+  return value instanceof Error && (value as Partial<RequestRefusedError>)[REQUEST_REFUSED] === true;
+}
+
 /** Narrows `value` to an {@link HttpServerStartupError}; matches on `code`, not class identity. */
 export function isHttpServerStartupError(value: unknown): value is HttpServerStartupError {
   return value instanceof Error && (value as Partial<VipengeleError>).code === HTTP_SERVER_STARTUP_ERROR_CODE;

@@ -1,0 +1,33 @@
+import type { Logger } from "@vipengele/ts-core-observability/logger";
+import { type HealthCheck, HttpServerBuilder, type Tracing } from "./builder";
+import type { DeclaredOperation } from "./document";
+import type { Handler } from "./handler";
+
+/** Everything a built server serves. It never changes. */
+export type ServerDefinition = {
+  /** The operations of the documents. */
+  readonly operations: readonly DeclaredOperation[];
+  /** The handlers by `operationKey` of method and path; an operation without one is served by `catchAll`. */
+  readonly handlers: ReadonlyMap<string, Handler>;
+  readonly catchAll: Handler | undefined;
+  /** The checks by name. No name is in both. */
+  readonly liveness: ReadonlyMap<string, HealthCheck>;
+  readonly readiness: ReadonlyMap<string, HealthCheck>;
+  readonly logger: Logger | undefined;
+  readonly tracing: Tracing | undefined;
+};
+
+/** Serves the operations of OpenAPI 3.1 documents. */
+export class HttpServer {
+  /** Framework-internal: what the request pipeline reads. */
+  readonly definition: ServerDefinition;
+
+  /** Framework-internal: a server comes from {@link HttpServerBuilder.build}. */
+  constructor(definition: ServerDefinition) {
+    this.definition = Object.freeze(definition);
+  }
+
+  static builder(): HttpServerBuilder {
+    return new HttpServerBuilder();
+  }
+}

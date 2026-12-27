@@ -1,0 +1,125 @@
+import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { Logging } from "@vipengele/ts-core-observability/logger";
+import { describe, expect, it } from "vitest";
+import { GET, type Handler, type HttpRequest, HttpServer, isHttpServerConfigError, isHttpServerStartupError, type Tracing } from "./index";
+
+const document = {
+  openapi: "3.1.0",
+  info: { title: "t", version: "1" },
+  paths: { "/a": { get: {} }, "/b": { get: {} } },
+};
+
+const respond: Handler = async () => ({});
+const check = () => undefined;
+
+class Controller {
+  readonly name = "controller";
+
+  async a() {
+    return { body: this.name };
+  }
+}
+GET("/a")(Controller.prototype, "a", { value: Controller.prototype.a });
+
+const configError = expect.toSatisfy(isHttpServerConfigError);
+
+describe("HttpServer.builder", () => {
+  it("builds a server holding what was registered", async () => {
+    const logger = Logging.logger("test");
+    const tracing: Tracing = { startSpan: (context) => ({ context, end: () => undefined }) };
+    const catchAll: Handler = async () => ({ status: 201 });
+    const live = () => undefined;
+    const ready = async () => undefined;
+
+    const { definition } = HttpServer.builder()
+      .documents(document)
+      .controllers(new Controller())
+      .handler("GET", "/b", respond)
+      .catchAll(catchAll)
+      .liveness("disk", live)
+      .readiness("database", ready)
+      .logger(logger)
+      .tracing(tracing)
+      .build();
+
+    expect(definition.operations.map(({ method, template }) => `${method} ${template.path}`)).toEqual(["GET /a", "GET /b"]);
+    expect([...definition.handlers.keys()]).toEqual(["GET /a", "GET /b"]);
+    expect(definition.handlers.get("GET /b")).toBe(respond);
+    await expect(definition.handlers.get("GET /a")?.({} as ExecutionContext, {} as HttpRequest)).resolves.toEqual({
+      body: "controller",
+    });
+    expect(definition.catchAll).toBe(catchAll);
+    expect([...definition.liveness]).toEqual([["disk", live]]);
+    expect([...definition.readiness]).toEqual([["database", ready]]);
+    expect(definition.logger).toBe(logger);
+    expect(definition.tracing).toBe(tracing);
+    expect(Object.isFrozen(definition)).toBe(true);
+  });
+
+  it("leaves a built server as it is when the builder changes", () => {
+    const builder = HttpServer.builder().documents(document).handler("GET", "/a", respond).handler("GET", "/b", respond);
+    const { definition } = builder.build();
+
+    builder.catchAll(respond).liveness("disk", check).readiness("database", check).documents({});
+
+    expect(definition.catchAll).toBeUndefined();
+    expect(definition.liveness.size).toBe(0);
+    expect(definition.readiness.size).toBe(0);
+    expect(definition.operations).toHaveLength(2);
+  });
+
+  it("refuses to start with every problem of the documents and of the handlers", () => {
+    const builder = HttpServer.builder().documents(document, {}).controllers(new Controller(), new Controller());
+
+    let thrown: unknown;
+    try {
+      builder.build();
+    } catch (error) {
+      thrown = error;
+    }
+
+    if (!isHttpServerStartupError(thrown)) {
+      expect.unreachable();
+    }
+    expect(thrown.problems.map(({ kind }) => kind)).toEqual(["invalid_document", "duplicate_handler", "missing_handler"]);
+  });
+
+  it("refuses a controller without a decorated method, registering none of the call", () => {
+    const builder = HttpServer.builder().documents(document).handler("GET", "/b", respond);
+
+    expect(() => builder.controllers(new Controller(), {})).toThrow(configError);
+    expect(() => builder.build()).toThrow("GET /a has no handler");
+  });
+
+  it("refuses a handler that is no function, and a method or path that is no string", () => {
+    const builder = HttpServer.builder();
+    const none = undefined as unknown as Handler;
+    const number = 1 as unknown as string;
+
+    expect(() => builder.handler("GET", "/a", none)).toThrow(configError);
+    expect(() => builder.handler(number, "/a", respond)).toThrow(configError);
+    expect(() => builder.handler("GET", number, respond)).toThrow(configError);
+    expect(() => builder.catchAll(none)).toThrow(configError);
+  });
+
+  it("refuses a second catchAll", () => {
+    const builder = HttpServer.builder().catchAll(respond);
+
+    expect(() => builder.catchAll(respond)).toThrow(configError);
+  });
+
+  it("refuses a check that is blank, taken in either kind or no function", () => {
+    const builder = HttpServer.builder().liveness("disk", check).readiness("database", check);
+
+    for (const add of [
+      () => builder.liveness("disk", check),
+      () => builder.readiness("disk", check),
+      () => builder.liveness("database", check),
+      () => builder.liveness(" ", check),
+      () => builder.readiness(1 as unknown as string, check),
+      () => builder.readiness("cache", undefined as unknown as typeof check),
+    ]) {
+      expect(add).toThrow(configError);
+    }
+  });
+});

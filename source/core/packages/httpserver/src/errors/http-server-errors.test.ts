@@ -5,6 +5,8 @@ import {
   HttpServerStartupError,
   isHttpServerConfigError,
   isHttpServerStartupError,
+  isRequestRefusedError,
+  RequestRefusedError,
   type StartupProblem,
 } from "../index";
 
@@ -44,5 +46,34 @@ describe("the guards", () => {
     expect(isHttpServerConfigError(Object.assign(new Error("x"), { code: "httpserver.config" }))).toBe(true);
     expect(isHttpServerStartupError({ code: "httpserver.startup" })).toBe(false);
     expect(isHttpServerConfigError({ code: "httpserver.config" })).toBe(false);
+  });
+});
+
+describe("RequestRefusedError", () => {
+  it("carries what the request is answered with", () => {
+    const cause = new Error("gone");
+    const errors = [{ in: "path", path: "id", message: "unknown" }] as const;
+    const refusal = { status: 401, code: "who", message: "authentication required", headers: { "WWW-Authenticate": "Bearer" }, errors };
+    const error = new RequestRefusedError(refusal, { cause });
+
+    expect(error).toBeInstanceOf(VipengeleError);
+    expect(error).toMatchObject({ status: 401, code: "who", message: "authentication required", errors, cause });
+    expect(error.headers.get("www-authenticate")).toBe("Bearer");
+  });
+
+  it("has no header and no field error unless given", () => {
+    const error = new RequestRefusedError({ status: 404, code: "not_found", message: "no such pet" });
+
+    expect([...error.headers]).toEqual([]);
+    expect(error.errors).toEqual([]);
+  });
+
+  it("is told by its mark, which another copy of the package shares, and not by its code", () => {
+    const mark = Symbol.for("vipengele:httpserver:request-refused");
+
+    expect(isRequestRefusedError(new RequestRefusedError({ status: 404, code: "httpserver.config", message: "x" }))).toBe(true);
+    expect(isRequestRefusedError(Object.assign(new Error("x"), { [mark]: true }))).toBe(true);
+    expect(isRequestRefusedError(Object.assign(new Error("x"), { status: 404, code: "not_found" }))).toBe(false);
+    expect(isRequestRefusedError({ [mark]: true })).toBe(false);
   });
 });
