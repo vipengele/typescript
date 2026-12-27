@@ -1,0 +1,597 @@
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { describe, expect, expectTypeOf, test } from "vitest";
+import type { paths } from "./fixtures/api.test-support";
+import type { paths as changedPaths } from "./fixtures/changed-api.test-support";
+import type { FromOpenApiTypescript } from "./openapi-typescript";
+import type { OpenApiAnswer, OpenApiClient, OpenApiClientOptions } from "./request";
+import type { OperationShape } from "./shape";
+
+type Api = FromOpenApiTypescript<paths>;
+type ChangedApi = FromOpenApiTypescript<changedPaths>;
+
+type Thing = { id: string; name: string };
+type NotFound = { code: "thing_missing" };
+type Conflict = { code: "name_taken" | "thing_locked" };
+
+/** A shape written by hand, for what the generated document does not hold. */
+type HandWrittenApi = {
+  "/refusals": { get: Shape<{ 404: { "application/json": NotFound } }> };
+  "/parameters": {
+    get: Shape<{ 200: { "Application/JSON; charset=utf-8": Thing }; 404: { "text/csv; charset=utf-8": string } }>;
+  };
+};
+type Shape<Answers extends OperationShape["answers"]> = {
+  path: Record<never, never>;
+  query: Record<never, never>;
+  header: Record<never, never>;
+  body: Record<never, never>;
+  bodyRequired: false;
+  answers: Answers;
+};
+
+declare const api: OpenApiClient<Api>;
+declare const changedApi: OpenApiClient<ChangedApi>;
+declare const handWrittenApi: OpenApiClient<HandWrittenApi>;
+
+const ctx = ExecutionContext.root();
+const thingId = "a";
+const signal = new AbortController().signal;
+
+/**
+ * Holds calls for the type checker, which `pnpm type-check` runs, and never makes them: `api` exists
+ * only as a type. Each `@ts-expect-error` fails that command when the line beneath it compiles.
+ */
+function checked(calls: () => unknown): void {
+  expect(calls).toBeTypeOf("function");
+}
+
+describe("the client", () => {
+  test("a method accepts only the paths that declare it", () => {
+    checked(() => {
+      api.get("/things");
+      api.put("/things/{thingId}");
+      api.post("/things");
+      api.patch("/things/{thingId}");
+      api.delete("/things/{thingId}");
+      api.head("/things/{thingId}");
+      api.options("/things");
+
+      // @ts-expect-error no such path
+      api.get("/nothing");
+      // @ts-expect-error a filled path is not a template
+      api.get("/things/a");
+      // @ts-expect-error the path declares no PUT
+      api.put("/things");
+      // @ts-expect-error the path declares no POST
+      api.post("/things/{thingId}");
+      // @ts-expect-error the path declares no PATCH
+      api.patch("/things");
+      // @ts-expect-error the path declares no DELETE
+      api.delete("/things");
+      // @ts-expect-error the path declares no HEAD
+      api.head("/things");
+      // @ts-expect-error the path declares no OPTIONS
+      api.options("/things/{thingId}");
+      // @ts-expect-error TRACE is not supported
+      api.trace;
+    });
+  });
+
+  test("a path chosen at run time takes only the steps that suit every choice", () => {
+    checked(() => {
+      const either = api.get(thingId === "a" ? "/things/{thingId}" : "/report");
+      // @ts-expect-error one of the two is not sent without its path parameter
+      either.send(ctx);
+    });
+  });
+});
+
+describe("parameters", () => {
+  test("path takes every declared parameter and nothing else", () => {
+    checked(() => {
+      api.get("/things/{thingId}").path({ thingId });
+
+      // @ts-expect-error the parameter is missing
+      api.get("/things/{thingId}").path({});
+      // @ts-expect-error the parameter is a string
+      api.get("/things/{thingId}").path({ thingId: 1 });
+      // @ts-expect-error no such parameter
+      api.get("/things/{thingId}").path({ thingId, other: "a" });
+      // @ts-expect-error the Operation has no path parameter
+      api.get("/things").path({});
+    });
+  });
+
+  test("query takes the required parameters and any optional one", () => {
+    checked(() => {
+      api.get("/things").query({ owner: "a" });
+      api.get("/things").query({ owner: "a", limit: 1, tag: ["a", "b"], sort: "age" });
+
+      // @ts-expect-error the required parameter is missing
+      api.get("/things").query({ limit: 1 });
+      // @ts-expect-error a list, not one value
+      api.get("/things").query({ owner: "a", tag: "a" });
+      // @ts-expect-error not in the enumeration
+      api.get("/things").query({ owner: "a", sort: "size" });
+      // @ts-expect-error no such parameter
+      api.get("/things").query({ owner: "a", other: "a" });
+      // @ts-expect-error the Operation has no query parameter
+      api.get("/report").query({ limit: 1 });
+    });
+  });
+
+  test("header takes the required parameters and any optional one", () => {
+    checked(() => {
+      api.get("/things").header({ "X-Tenant": "a" });
+      api.get("/things").header({ "X-Tenant": "a", "X-Trace": "b" });
+
+      // @ts-expect-error the required parameter is missing
+      api.get("/things").header({ "X-Trace": "b" });
+      // @ts-expect-error the parameter is a string
+      api.get("/things").header({ "X-Tenant": 1 });
+      // @ts-expect-error the Operation has no header parameter
+      api.get("/report").header({ "X-Tenant": "a" });
+    });
+  });
+
+  test("the headers OpenAPI ignores are not parameters, in any case", () => {
+    checked(() => {
+      expectTypeOf<keyof Api["/things"]["get"]["header"]>().toEqualTypeOf<"X-Tenant" | "X-Trace">();
+
+      // @ts-expect-error Accept is written by the client
+      api.get("/things").header({ "X-Tenant": "a", ACCEPT: "a" });
+      // @ts-expect-error Content-Type is written by the client
+      api.get("/things").header({ "X-Tenant": "a", "content-type": "a" });
+      // @ts-expect-error Authorization belongs to the HTTP client's OAuth2 filter
+      api.get("/things").header({ "X-Tenant": "a", Authorization: "a" });
+    });
+  });
+});
+
+describe("body", () => {
+  test("a value alone is the declared application/json body", () => {
+    checked(() => {
+      api.put("/things/{thingId}").body({ name: "a" });
+
+      // @ts-expect-error a property is missing
+      api.put("/things/{thingId}").body({});
+      // @ts-expect-error no such property
+      api.put("/things/{thingId}").body({ name: "a", other: "a" });
+      // @ts-expect-error a value is needed
+      api.put("/things/{thingId}").body();
+      // @ts-expect-error the Operation takes no body
+      api.get("/things").body({ name: "a" });
+      // @ts-expect-error the Operation takes no body, not even an absent one
+      api.get("/things").body(undefined);
+      // @ts-expect-error the Operation declares no application/json body
+      api.patch("/things/{thingId}").body({ rename: "a" });
+    });
+  });
+
+  test("undefined is a body only where the body is optional", () => {
+    checked(() => {
+      api.post("/things").body(undefined);
+
+      // @ts-expect-error the body is required
+      api.put("/things/{thingId}").body(undefined);
+    });
+  });
+
+  test("a +json media type takes its declared value", () => {
+    checked(() => {
+      api.post("/things").body({ vendor: "a" }, "application/vnd.thing+json");
+      api.patch("/things/{thingId}").body({ rename: "a" }, "application/merge-patch+json");
+
+      // @ts-expect-error the value of another media type
+      api.post("/things").body({ name: "a" }, "application/vnd.thing+json");
+      // @ts-expect-error already serialized
+      api.patch("/things/{thingId}").body('{"rename":"a"}', "application/merge-patch+json");
+    });
+  });
+
+  test("any other media type takes what the HTTP client sends", () => {
+    checked(() => {
+      api.post("/things").body(new FormData(), "multipart/form-data");
+      api.patch("/things/{thingId}").body(new Blob(), "application/octet-stream");
+
+      // @ts-expect-error an object is not something fetch sends
+      api.post("/things").body({ file: "a" }, "multipart/form-data");
+      // @ts-expect-error not a declared media type
+      api.post("/things").body("a", "text/plain");
+      // @ts-expect-error application/json is given by the value alone
+      api.post("/things").body({ name: "a" }, "application/json");
+      // @ts-expect-error a value belongs to its own media type
+      api.post("/things").body(new FormData(), thingId === "a" ? "multipart/form-data" : "application/vnd.thing+json");
+    });
+  });
+});
+
+describe("handle", () => {
+  test("takes the exact statuses the document declares", () => {
+    checked(() => {
+      api.get("/things/{thingId}").handle(304, 404);
+
+      // @ts-expect-error not a declared status
+      api.get("/things/{thingId}").handle(404, 409);
+      // @ts-expect-error a status known only as a number
+      api.get("/things/{thingId}").handle(Number("404"));
+      // @ts-expect-error the Operation declares no refusal
+      api.get("/things").handle(404);
+    });
+  });
+
+  test("takes any status a range or default covers", () => {
+    checked(() => {
+      api.get("/report").handle(302);
+      api.patch("/things/{thingId}").handle(400, 503);
+      api.put("/things/{thingId}").handle(304, 409, 418, 503);
+
+      // @ts-expect-error 3XX does not cover it
+      api.get("/report").handle(404);
+      // @ts-expect-error 5XX does not cover it
+      api.patch("/things/{thingId}").handle(404);
+      // @ts-expect-error not a status
+      api.put("/things/{thingId}").handle(600);
+    });
+  });
+
+  test("never takes a 2xx", () => {
+    checked(() => {
+      // @ts-expect-error a declared 2xx is returned without being named
+      api.get("/things/{thingId}").handle(200);
+      // @ts-expect-error nor one a range covers
+      api.get("/report").handle(200);
+      // @ts-expect-error nor one default covers
+      api.put("/things/{thingId}").handle(201);
+    });
+  });
+});
+
+describe("accept", () => {
+  test("takes a declared media type that is not JSON, a range as it is written", () => {
+    checked(() => {
+      api.get("/things/{thingId}/logo").accept("image/svg+xml");
+      api.get("/export").accept("text/csv");
+      api.get("/export").accept("image/*");
+
+      // @ts-expect-error not a declared media type
+      api.get("/export").accept("text/html");
+      // @ts-expect-error a range is named as it is written
+      api.get("/export").accept("image/png");
+      // @ts-expect-error JSON is expected without being named
+      api.get("/export").accept("application/json");
+      // @ts-expect-error a +json type is JSON
+      api.get("/export").accept("application/problem+json");
+      // @ts-expect-error the Operation declares only JSON
+      api.get("/things").accept("text/csv");
+    });
+  });
+});
+
+describe("signal and attribute", () => {
+  test("take what the HTTP client takes, and lose nothing already given", () => {
+    checked(() => {
+      const request = api.get("/things/{thingId}").path({ thingId }).handle(404);
+      expectTypeOf(request.signal(signal).attribute("a", 1).attribute(Symbol("b"), 2)).toEqualTypeOf(request);
+
+      // @ts-expect-error not a signal
+      api.get("/things").signal("a");
+      // @ts-expect-error not an attribute key
+      api.get("/things").attribute(1, "a");
+    });
+  });
+});
+
+describe("send", () => {
+  test("is callable once every required part is given, in any order", () => {
+    checked(() => {
+      api.get("/report").send(ctx);
+      api.post("/things").send(ctx);
+      api.get("/things/{thingId}").path({ thingId }).send(ctx);
+      api.get("/things").query({ owner: "a" }).header({ "X-Tenant": "a" }).send(ctx);
+      api.get("/things").header({ "X-Tenant": "a" }).query({ owner: "a" }).send(ctx);
+      api.put("/things/{thingId}").body({ name: "a" }).path({ thingId }).send(ctx);
+      api.get("/things/{thingId}/logo").path({ thingId }).accept("image/svg+xml").send(ctx);
+      api.get("/export").send(ctx);
+
+      // @ts-expect-error a context is needed
+      api.get("/report").send();
+      // @ts-expect-error the path parameters are missing
+      api.get("/things/{thingId}").send(ctx);
+      // @ts-expect-error the query parameters are missing
+      api.get("/things").header({ "X-Tenant": "a" }).send(ctx);
+      // @ts-expect-error the header parameters are missing
+      api.get("/things").query({ owner: "a" }).send(ctx);
+      // @ts-expect-error the body is missing
+      api.put("/things/{thingId}").path({ thingId }).send(ctx);
+      // @ts-expect-error the media type is missing, as no successful answer is JSON
+      api.get("/things/{thingId}/logo").path({ thingId }).send(ctx);
+    });
+  });
+
+  test("names every missing part until then", () => {
+    checked(() => {
+      expectTypeOf(api.get("/things").send).toEqualTypeOf<{ readonly missing: "query" | "header" }>();
+      expectTypeOf(api.put("/things/{thingId}").send).toEqualTypeOf<{ readonly missing: "path" | "body" }>();
+      expectTypeOf(api.get("/things/{thingId}/logo").send).toEqualTypeOf<{ readonly missing: "path" | "accept" }>();
+    });
+  });
+});
+
+describe("an answer", () => {
+  test("has the body its exact status declares", () => {
+    checked(async () => {
+      const answer = await api.get("/things/{thingId}").path({ thingId }).handle(304, 404).send(ctx);
+      expectTypeOf(answer).not.toBeAny();
+      expectTypeOf(answer.status).toEqualTypeOf<200 | 304 | 404>();
+      expectTypeOf(answer.headers).toEqualTypeOf<Headers>();
+      if (answer.status === 200) {
+        expectTypeOf(answer.body).not.toBeAny();
+        expectTypeOf(answer.body).toEqualTypeOf<Thing>();
+      } else if (answer.status === 404) {
+        expectTypeOf(answer.body).not.toBeAny();
+        expectTypeOf(answer.body).toEqualTypeOf<NotFound>();
+      } else {
+        expectTypeOf(answer.body).not.toBeAny();
+        expectTypeOf(answer.body).toEqualTypeOf<undefined>();
+      }
+    });
+  });
+
+  test("is only a 2xx unless a status is named", () => {
+    checked(async () => {
+      const unnamed = await api.get("/things/{thingId}").path({ thingId }).send(ctx);
+      expectTypeOf(unnamed.status).toEqualTypeOf<200>();
+      // @ts-expect-error 404 is not returned
+      unnamed.status === 404;
+
+      const renamed = await api.get("/things/{thingId}").path({ thingId }).handle(404).handle(304).send(ctx);
+      expectTypeOf(renamed.status).toEqualTypeOf<200 | 304>();
+
+      const none = await api.get("/things/{thingId}").path({ thingId }).handle().send(ctx);
+      expectTypeOf(none.status).toEqualTypeOf<200>();
+    });
+  });
+
+  test("is looked up by exact status, then range, then default", () => {
+    checked(async () => {
+      const answer = await api.put("/things/{thingId}").path({ thingId }).body({ name: "a" }).handle(304, 409, 418, 503).send(ctx);
+      switch (answer.status) {
+        case 409:
+          expectTypeOf(answer.body).not.toBeAny();
+          expectTypeOf(answer.body).toEqualTypeOf<Conflict>();
+          // @ts-expect-error not a code the document lists
+          answer.body.code === "other";
+          break;
+        case 418:
+          expectTypeOf(answer.body).not.toBeAny();
+          expectTypeOf(answer.body).toEqualTypeOf<{ refusal: string }>();
+          break;
+        case 503:
+          expectTypeOf(answer.body).not.toBeAny();
+          expectTypeOf(answer.body).toEqualTypeOf<{ title: string }>();
+          break;
+        case 304:
+          expectTypeOf(answer.body).toEqualTypeOf<undefined>();
+          break;
+        default:
+          expectTypeOf(answer.status).toEqualTypeOf<200>();
+          expectTypeOf(answer.body).toEqualTypeOf<Thing>();
+      }
+    });
+  });
+
+  test("has the statuses 200 to 206 when no exact 2xx is declared", () => {
+    checked(async () => {
+      const report = await api.get("/report").handle(302).send(ctx);
+      expectTypeOf(report.status).toEqualTypeOf<200 | 201 | 202 | 203 | 204 | 205 | 206 | 302>();
+      if (report.status === 302) {
+        expectTypeOf(report.body).not.toBeAny();
+        expectTypeOf(report.body).toEqualTypeOf<{ location: string }>();
+      } else {
+        expectTypeOf(report.body).not.toBeAny();
+        expectTypeOf(report.body).toEqualTypeOf<{ total: number }>();
+      }
+
+      const health = await api.get("/health").send(ctx);
+      expectTypeOf(health.status).toEqualTypeOf<200 | 201 | 202 | 203 | 204 | 205 | 206>();
+      expectTypeOf(health.body).not.toBeAny();
+      expectTypeOf(health.body).toEqualTypeOf<{ state: "up" | "down" }>();
+    });
+  });
+
+  test("without content has no body", () => {
+    checked(async () => {
+      const deleted = await api.delete("/things/{thingId}").path({ thingId }).send(ctx);
+      expectTypeOf(deleted.status).toEqualTypeOf<204>();
+      expectTypeOf(deleted.body).not.toBeAny();
+      expectTypeOf(deleted.body).toEqualTypeOf<undefined>();
+
+      const created = await api.post("/things").send(ctx);
+      if (created.status === 202) {
+        expectTypeOf(created.body).toEqualTypeOf<undefined>();
+      } else {
+        expectTypeOf(created.status).toEqualTypeOf<201>();
+        expectTypeOf(created.body).toEqualTypeOf<Thing>();
+      }
+    });
+  });
+
+  test("to HEAD has no body, and expects no media type", () => {
+    checked(async () => {
+      const answer = await api.head("/things/{thingId}").path({ thingId }).handle(404).send(ctx);
+      expectTypeOf(answer.status).toEqualTypeOf<200 | 404>();
+      expectTypeOf(answer.body).not.toBeAny();
+      expectTypeOf(answer.body).toEqualTypeOf<undefined>();
+
+      // @ts-expect-error there is no body to expect a media type of
+      api.head("/things/{thingId}").accept("image/svg+xml");
+    });
+  });
+
+  test("has a string for text and XML, and a Blob for any other accepted type", () => {
+    checked(async () => {
+      const csv = await api.get("/export").accept("text/csv").send(ctx);
+      expectTypeOf(csv.body).not.toBeAny();
+      expectTypeOf(csv.body).toEqualTypeOf<string>();
+
+      const xml = await api.get("/export").accept("application/xml").send(ctx);
+      expectTypeOf(xml.body).not.toBeAny();
+      expectTypeOf(xml.body).toEqualTypeOf<string>();
+
+      const pdf = await api.get("/export").accept("application/pdf").send(ctx);
+      expectTypeOf(pdf.body).not.toBeAny();
+      expectTypeOf(pdf.body).toEqualTypeOf<Blob>();
+
+      const image = await api.get("/export").accept("image/*").send(ctx);
+      expectTypeOf(image.body).not.toBeAny();
+      expectTypeOf(image.body).toEqualTypeOf<Blob>();
+
+      const logo = await api.get("/things/{thingId}/logo").path({ thingId }).accept("image/svg+xml").handle(404).send(ctx);
+      if (logo.status === 200) {
+        expectTypeOf(logo.body).not.toBeAny();
+        expectTypeOf(logo.body).toEqualTypeOf<string>();
+      } else {
+        expectTypeOf(logo.status).toEqualTypeOf<404>();
+        expectTypeOf(logo.body).not.toBeAny();
+        expectTypeOf(logo.body).toEqualTypeOf<NotFound>();
+      }
+    });
+  });
+
+  test("is JSON without accept, and with it the named type alone, or JSON too for a refusal", () => {
+    checked(async () => {
+      const json = await api.get("/export").handle(406).send(ctx);
+      if (json.status === 200) {
+        expectTypeOf(json.body).not.toBeAny();
+        expectTypeOf(json.body).toEqualTypeOf<{ total: number }>();
+      } else if (json.status === 202) {
+        expectTypeOf(json.body).toEqualTypeOf<{ readyAt: string }>();
+      } else {
+        expectTypeOf(json.body).not.toBeAny();
+        expectTypeOf(json.body).toEqualTypeOf<{ refusal: string }>();
+      }
+
+      const csv = await api.get("/export").accept("text/csv").handle(406).send(ctx);
+      if (csv.status === 200) {
+        expectTypeOf(csv.body).toEqualTypeOf<string>();
+      } else {
+        expectTypeOf(csv.status).toEqualTypeOf<406>();
+        expectTypeOf(csv.body).not.toBeAny();
+        expectTypeOf(csv.body).toEqualTypeOf<string | { refusal: string }>();
+      }
+    });
+  });
+
+  test("the call cannot read is not among those it returns", () => {
+    checked(async () => {
+      const csv = await api.get("/export").accept("text/csv").send(ctx);
+      // @ts-expect-error 202 is JSON alone, which is unexpected once text/csv is named
+      csv.status === 202;
+
+      const patch = api.patch("/things/{thingId}").path({ thingId }).body({ rename: "a" }, "application/merge-patch+json");
+      const unread = await patch.handle(400, 500).send(ctx);
+      // @ts-expect-error 400 is text alone, which is unexpected unless named
+      unread.status === 400;
+
+      const read = await patch.handle(400).accept("text/plain").send(ctx);
+      if (read.status === 400) {
+        expectTypeOf(read.body).toEqualTypeOf<string>();
+      } else {
+        expectTypeOf(read.status).toEqualTypeOf<204>();
+        expectTypeOf(read.body).toEqualTypeOf<undefined>();
+      }
+    });
+  });
+
+  test("of a 2xx nothing declares has an unknown body", () => {
+    checked(async () => {
+      const answer = await handWrittenApi.get("/refusals").send(ctx);
+      expectTypeOf(answer.status).toEqualTypeOf<200 | 201 | 202 | 203 | 204 | 205 | 206>();
+      expectTypeOf(answer.body).not.toBeAny();
+      expectTypeOf(answer.body).toBeUnknown();
+    });
+  });
+
+  test("is read by its media type whatever the case and the parameters", () => {
+    checked(async () => {
+      const json = await handWrittenApi.get("/parameters").send(ctx);
+      expectTypeOf(json.body).not.toBeAny();
+      expectTypeOf(json.body).toEqualTypeOf<Thing>();
+
+      const refusal = await handWrittenApi.get("/parameters").accept("text/csv; charset=utf-8").handle(404).send(ctx);
+      expectTypeOf(refusal.status).toEqualTypeOf<404>();
+      expectTypeOf(refusal.body).toEqualTypeOf<string>();
+
+      // @ts-expect-error JSON with a parameter is JSON
+      handWrittenApi.get("/parameters").accept("Application/JSON; charset=utf-8");
+    });
+  });
+
+  test("can be named apart from a call", () => {
+    checked(async () => {
+      const answer = await api.get("/things/{thingId}").path({ thingId }).handle(404).send(ctx);
+      expectTypeOf(answer).toEqualTypeOf<OpenApiAnswer<Api["/things/{thingId}"]["get"], 404>>();
+    });
+  });
+});
+
+describe("styles", () => {
+  test("are keyed by Operation, location and parameter, all of them declared", () => {
+    checked(() => {
+      const accepted: OpenApiClientOptions<Api>["styles"] = {
+        "GET /things": { query: { tag: { style: "pipeDelimited", explode: false } }, header: { "X-Tenant": { explode: true } } },
+        "PUT /things/{thingId}": { path: { thingId: { explode: true } } },
+      };
+
+      const refused: OpenApiClientOptions<Api>["styles"][] = [
+        // @ts-expect-error no such path
+        { "GET /nothing": {} },
+        // @ts-expect-error the path declares no such method
+        { "PUT /things": {} },
+        // @ts-expect-error the method is in upper case
+        { "get /things": {} },
+        // @ts-expect-error not a location a style is stated for
+        { "GET /things": { cookie: {} } },
+        // @ts-expect-error no such parameter
+        { "GET /things": { query: { other: { style: "form", explode: false } } } },
+        // @ts-expect-error the Operation has no parameter there
+        { "GET /things": { path: { thingId: { explode: true } } } },
+        // @ts-expect-error the Operation has no parameter at all
+        { "GET /report": { query: { limit: { style: "form", explode: false } } } },
+        // @ts-expect-error not a supported style
+        { "GET /things/{thingId}": { path: { thingId: { style: "label", explode: true } } } },
+        // @ts-expect-error not a style of a query
+        { "GET /things": { query: { tag: { style: "simple", explode: false } } } },
+        // @ts-expect-error a header takes no style
+        { "GET /things": { header: { "X-Tenant": { style: "form", explode: true } } } },
+      ];
+      return [accepted, refused];
+    });
+  });
+});
+
+describe("a document that changes", () => {
+  test("breaks the calls written for what it had", () => {
+    checked(async () => {
+      api.get("/report");
+      // @ts-expect-error the path is removed
+      changedApi.get("/report");
+
+      api.get("/things").query({ owner: "a" });
+      changedApi.get("/things").query({ ownerId: "a" });
+      // @ts-expect-error the parameter is renamed
+      changedApi.get("/things").query({ owner: "a" });
+
+      const answer = await api.put("/things/{thingId}").path({ thingId }).body({ name: "a" }).handle(409).send(ctx);
+      if (answer.status === 409) {
+        answer.body.code === "name_taken";
+      }
+      const changed = await changedApi.put("/things/{thingId}").path({ thingId }).body({ name: "a" }).handle(409).send(ctx);
+      if (changed.status === 409) {
+        // @ts-expect-error the code is changed
+        changed.body.code === "name_taken";
+      }
+    });
+  });
+});
