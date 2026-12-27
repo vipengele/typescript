@@ -36,13 +36,14 @@ function isTextMediaType(mediaType: string): boolean {
   return type.startsWith("text/") || type === "application/xml" || type.endsWith("+xml");
 }
 
-/** Whether the essence `type` is in `range`: a media type, `image/*` or any other such range. */
+/** Whether the essence `type` is in `range`: a media type, or a range with a `*` such as `image/*` or `application/*+xml`. */
 function matches(range: string, type: string): boolean {
   const expected = essence(range);
   if (expected === "*/*") {
     return type !== "";
   }
-  return expected.endsWith("/*") ? type.startsWith(expected.slice(0, -1)) : type === expected;
+  const [start = "", end] = expected.split("*");
+  return end === undefined ? type === expected : type.startsWith(start) && type.endsWith(end);
 }
 
 function noop(): void {}

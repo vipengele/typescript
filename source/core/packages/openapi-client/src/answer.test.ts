@@ -289,6 +289,15 @@ describe("an accepted answer", () => {
     await expect(send).resolves.toMatchObject({ body: { refusal: "no" } });
   });
 
+  test("of application/*+xml takes a +xml type as text, and no other", async () => {
+    const accept = (response: Response) =>
+      exported(response)
+        .accept("application/*+xml" as "image/*")
+        .send(ctx);
+    await expect(accept(answer("<feed/>", "application/atom+xml"))).resolves.toMatchObject({ body: "<feed/>" });
+    await expect(accept(answer("abc", "application/pdf"))).rejects.toMatchObject({ reason: "media-type" });
+  });
+
   test("outside the range rejects", async () => {
     const error = await failure(exported(answer("a", "text/html")).accept("image/*").send(ctx));
     expect(error.reason).toBe("media-type");

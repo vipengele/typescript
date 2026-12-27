@@ -25,6 +25,7 @@ type HandWrittenApi = {
   "/applications": { get: Shape<{ 200: { "Application/*; q=1": Thing }; 404: { "Application/*; q=1": NotFound } }> };
   "/images": { get: Shape<{ 200: { "image/*": Thing }; 404: { "image/*": NotFound } }> };
   "/text-refusal": { get: Shape<{ 200: { "*/*": Thing; "image/*": Thing }; 404: { "text/plain": string } }> };
+  "/feeds": { get: Shape<{ 200: { "application/*+xml": string }; 404: { "application/atom+xml": string } }> };
   "/any-refusal": { get: Shape<{ 200: { "application/json": Thing; "text/csv": string }; 404: { "*/*": NotFound } }> };
   "/events": { get: Shape<{ 200: { "Text/Event-Stream; charset=utf-8": string; "text/csv": string } }> };
   "/json-refusal": { get: Shape<{ 200: { "*/*": Thing }; 201: { "application/json": Thing }; 404: { "application/json": NotFound } }> };
@@ -623,6 +624,15 @@ describe("an answer", () => {
         expectTypeOf(answer.body).not.toBeAny();
         expectTypeOf(answer.body).toEqualTypeOf<Blob>();
       }
+    });
+  });
+
+  test("of a refusal declared inside an accepted +xml range is a string", () => {
+    checked(async () => {
+      const answer = await handWrittenApi.get("/feeds").accept("application/*+xml").handle(404).send(ctx);
+      expectTypeOf(answer.status).toEqualTypeOf<200 | 404>();
+      expectTypeOf(answer.body).not.toBeAny();
+      expectTypeOf(answer.body).toEqualTypeOf<string>();
     });
   });
 
