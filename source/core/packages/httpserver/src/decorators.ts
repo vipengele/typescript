@@ -17,6 +17,10 @@ type Decorated = { [OPERATIONS]?: readonly Operation[] };
 /**
  * A method decorator usable under either decorator dialect: the standard one, and TypeScript's
  * `experimentalDecorators`.
+ *
+ * It marks the function it receives, so it goes outermost, above any decorator that replaces the method:
+ * a wrapper made outside it hides the mark, and the operation silently goes to `catchAll`, or is a
+ * `missing_handler` problem without one.
  */
 export interface OperationDecorator {
   // `M` is the method's own type, which the decorator returns.
@@ -57,6 +61,9 @@ function decoratorOf(method: string): (path: string) => OperationDecorator {
  * Has the method serve `GET` on `path`, which is written as the document writes it. The method serves
  * the instances given to the builder's `controllers`, inherited ones included; a method that
  * overrides it serves only what its own decorators name.
+ *
+ * Put it outermost, above any decorator that replaces the method. Under a wrapper the operation is not
+ * the method's: it silently goes to `catchAll`, or is a `missing_handler` problem without one.
  */
 export const GET = decoratorOf("GET");
 /** Has the method serve `POST` on `path`, as {@link GET} does. */

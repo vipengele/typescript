@@ -78,7 +78,10 @@ export default toWorker(server);
 | `build()` | Returns the `HttpServer`. |
 
 The decorators `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` and `OPTIONS` work under the standard
-dialect and under `experimentalDecorators`. A static or private method cannot be decorated.
+dialect and under `experimentalDecorators`. A static or private method cannot be decorated. A route
+decorator goes outermost, above any decorator that replaces the method: it marks the function it
+receives, so a wrapper made outside it hides the mark, and the operation silently goes to `catchAll`,
+or is a `missing_handler` problem without one.
 
 `server.handle({ method, target, headers, body })` answers one request, as `toWorker` does with each.
 `target` is the request target as the host received it.

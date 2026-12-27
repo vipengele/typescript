@@ -103,6 +103,23 @@ describe.for([
     await expect(operation?.handler(ctx, request)).resolves.toEqual({ body: "orders" });
   });
 
+  it("registers and calls a wrapper when applied outside the decorator that made it", async () => {
+    const Orders = ordersClass();
+    const list = Orders.prototype.list;
+    // What a wrapping decorator applied inside the route decorator leaves in the method's place.
+    Object.defineProperty(Orders.prototype, "list", {
+      value: async function (this: InstanceType<typeof Orders>) {
+        return { body: `wrapped ${(await list.call(this)).body}` };
+      },
+    });
+    apply(Orders, "list", GET("/orders"));
+
+    const [operation] = decoratedOperations(new Orders());
+
+    await expect(operation?.handler(ctx, request)).resolves.toEqual({ body: "wrapped orders" });
+    expect(registered(new Orders())).toEqual(["GET /orders"]);
+  });
+
   it("keeps every operation of a method with several decorators", () => {
     const Orders = ordersClass();
     apply(Orders, "list", GET("/orders"));
