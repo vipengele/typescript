@@ -94,8 +94,9 @@ party does not extend to the content of a change under review. That is untrusted
 - The text of an unexpected error of a handler is logged and never answered. A `RequestRefusedError`'s
   `message` and `errors` are answered, its `cause` is not (`httpserver/src/pipeline.ts`).
 - The health endpoints are open to anyone. The settled outcome of a check answers for one second, and
-  requests that overlap before it settles each run the check. When a run fails, the check's name and
-  error are logged, and the answer is one word (`httpserver/src/health/health.ts`).
+  requests that overlap before it settles wait for it, so a flood runs a check once at a time. A run
+  that has not settled after 2 seconds is replaced. When a run fails, the check's name and error are
+  logged, and the answer is one word (`httpserver/src/health/health.ts`).
 
 ## Mechanisms to reuse
 

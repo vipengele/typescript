@@ -13,9 +13,18 @@ const CHECK_TIMEOUT_MS = 2000;
 /** How long a settled outcome answers for its check. */
 const OUTCOME_LIFETIME_MS = 1000;
 
+/** How often a request looks again while the run of another request is under way. */
+const POLL_MS = 50;
+
+/** How long a request waits on others: one abandoned run, and the run that replaces it. */
+const MAX_WAIT_MS = 2 * CHECK_TIMEOUT_MS;
+
 type Checks = ReadonlyMap<string, HealthCheck>;
 
 type Outcome = { readonly passed: boolean; readonly settledAt: number };
+
+/** The run of a check that is under way. Its identity says whose run it is. */
+type Claim = { readonly startedAt: number };
 
 /** What the health answers of one server are made of. No name is in both maps. */
 export type HealthOptions = {
@@ -37,10 +46,13 @@ export type HealthRequest = {
  * Returns what answers the health paths of one server: `/livez` asks the liveness checks, `/readyz` all
  * of them. A HEAD request gets the response of a GET, whose body the caller drops.
  *
- * The paths are open to anyone, so the last settled outcome of each check answers for a second, and a
- * request in that second does not run it. Known limit: requests that overlap before an outcome settles
- * each run the check. A Worker may not await the work of another request, and can end a request
- * without settling its work, so neither a shared promise nor a "running" flag can hold them back.
+ * The paths are open to anyone, so one request at a time runs a check, and the last settled outcome
+ * answers for a second. A Worker may not await the work of another request, so the others look for the
+ * outcome on timers of their own. It can also end a request without settling its work, so a claim
+ * expires after the time limit of a check, and another request takes it.
+ *
+ * A request waits 4 seconds on others at most, after which the check counts as failed. The longest
+ * answer takes about 6 seconds: that wait, then a run of its own that times out.
  */
 export function createHealth({
   liveness,
@@ -50,6 +62,13 @@ export function createHealth({
   scheduler = systemScheduler,
 }: HealthOptions): (request: HealthRequest) => Promise<Response> {
   const outcomes = new Map<string, Outcome>();
+  const claims = new Map<string, Claim>();
+
+  /** A negative age means the clock went back, and says nothing of how old the moment is. */
+  function isWithin(lifetime: number, moment: number): boolean {
+    const age = clock() - moment;
+    return age >= 0 && age < lifetime;
+  }
 
   async function allPass(checks: Checks, context: ExecutionContext): Promise<boolean> {
     const passed = await Promise.all(Array.from(checks, ([name, check]) => passes(name, check, context)));
@@ -57,16 +76,29 @@ export function createHealth({
   }
 
   async function passes(name: string, check: HealthCheck, context: ExecutionContext): Promise<boolean> {
-    const last = outcomes.get(name);
-    if (last !== undefined) {
-      const age = clock() - last.settledAt;
-      // A negative age means the clock went back, and says nothing of how old the outcome is.
-      if (age >= 0 && age < OUTCOME_LIFETIME_MS) {
+    for (let waited = 0; ; waited += POLL_MS) {
+      const last = outcomes.get(name);
+      if (last !== undefined && isWithin(OUTCOME_LIFETIME_MS, last.settledAt)) {
         return last.passed;
       }
+      const current = claims.get(name);
+      if (current === undefined || !isWithin(CHECK_TIMEOUT_MS, current.startedAt)) {
+        break;
+      }
+      if (waited >= MAX_WAIT_MS) {
+        return false;
+      }
+      await scheduler.sleep(POLL_MS);
     }
+    // No await stands between the look above and this claim, or two requests could both take it.
+    const claim: Claim = { startedAt: clock() };
+    claims.set(name, claim);
     const passed = await run(name, check, context);
-    outcomes.set(name, { passed, settledAt: clock() });
+    // A run that lost its claim is older than the one that took it, so its outcome is not kept.
+    if (claims.get(name) === claim) {
+      claims.delete(name);
+      outcomes.set(name, { passed, settledAt: clock() });
+    }
     return passed;
   }
 

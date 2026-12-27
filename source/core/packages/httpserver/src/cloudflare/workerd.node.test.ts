@@ -102,10 +102,20 @@ const open = HttpServer.builder()
   .handler("GET", "/stream", async () => ({}))
   .build();
 
-const secured = toWorker(server);
-const unsecured = toWorker(open);
+// The path /runs says how often the slow check ran.
+let runs = 0;
+const slow = HttpServer.builder()
+  .documents({ openapi: "3.1.0", info: { title: "slow", version: "1" }, paths: { "/runs": { get: ok } } })
+  .handler("GET", "/runs", async () => ({ body: runs }))
+  .readiness("slow", async () => {
+    runs += 1;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  })
+  .build();
 
-export default { fetch: (request) => (request.headers.has("X-Unsecured") ? unsecured : secured).fetch(request) };
+const workers = { secured: toWorker(server), unsecured: toWorker(open), slow: toWorker(slow) };
+
+export default { fetch: (request) => workers[request.headers.get("X-Server") ?? "secured"].fetch(request) };
 `;
 
 const CONFIG = `
@@ -218,7 +228,7 @@ test("an unknown path and an undeclared method answer 401, as a secured operatio
 });
 
 test("with no secured operation, an unknown path answers 404 and an undeclared method 405", async () => {
-  const headers = { "X-Unsecured": "1" };
+  const headers = { "X-Server": "unsecured" };
   const unknown = await fetch(`${url}/nowhere`, { headers });
   const undeclared = await fetch(`${url}/stream`, { method: "DELETE", headers });
 
@@ -261,3 +271,11 @@ test("liveness answers ok, and a readiness check over its time limit makes ready
   expect([live.status, await live.text()]).toEqual([200, "ok\n"]);
   expect([ready.status, await ready.text()]).toEqual([503, "unready\n"]);
 }, 10_000);
+
+test("overlapping health requests are all answered from one run of a slow check", async () => {
+  const headers = { "X-Server": "slow" };
+  const responses = await Promise.all(Array.from({ length: 10 }, () => fetch(`${url}/readyz`, { headers })));
+
+  expect(await Promise.all(responses.map((response) => response.text()))).toEqual(Array(10).fill("ok\n"));
+  expect(await (await fetch(`${url}/runs`, { headers })).json()).toBe(1);
+});
