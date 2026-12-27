@@ -2708,6 +2708,7 @@
   "phase": "pr",
   "questions": [
     {
+      "bot": "agtk-code-review[bot]",
       "closed": false,
       "finding": "231c1a88d5fa",
       "id": "sukniaftoylp",
@@ -2716,9 +2717,11 @@
         "stop"
       ],
       "pass": 3,
-      "relay_run": 52117663411
+      "relay_run": 52117663411,
+      "thread": 5066585723
     },
     {
+      "bot": "agtk-code-review[bot]",
       "closed": false,
       "finding": "2b181db4d0c6",
       "id": "btb3jymlow4k",
@@ -2727,7 +2730,8 @@
         "stop"
       ],
       "pass": 3,
-      "relay_run": 52117663411
+      "relay_run": 52117663411,
+      "thread": 5066585790
     }
   ],
   "steps": [
