@@ -42,6 +42,7 @@
   "dependencies": {
     "@vipengele/ts-core-common": "0.2.1",
     "@vipengele/ts-core-http": "0.2.1",
+    "@vipengele/ts-core-openapi-client": "0.2.1",
     "@vipengele/ts-core-redaction": "0.2.1",
     "@vipengele/ts-core-resilience": "0.2.1"
   }

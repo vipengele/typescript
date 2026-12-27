@@ -17,6 +17,7 @@ import {
   isZoneResolutionError as coreIsZoneResolutionError,
 } from "@vipengele/ts-core-common/types/date-time";
 import * as http from "@vipengele/ts-core-http";
+import * as openapiClient from "@vipengele/ts-core-openapi-client";
 import * as resilience from "@vipengele/ts-core-resilience";
 import { expect, test } from "vitest";
 import type {
@@ -354,6 +355,12 @@ test("ExecutionContext resolves as a value and a type, continuing a caller under
 
 test("every value on the @vipengele/ts-core-http root is re-exported unchanged", () => {
   for (const [name, value] of Object.entries(http)) {
+    expect(umbrella, name).toHaveProperty(name, value);
+  }
+});
+
+test("every value on the @vipengele/ts-core-openapi-client root is re-exported unchanged", () => {
+  for (const [name, value] of Object.entries(openapiClient)) {
     expect(umbrella, name).toHaveProperty(name, value);
   }
 });

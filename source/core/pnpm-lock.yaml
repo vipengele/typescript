@@ -255,6 +255,15 @@ importers:
         specifier: 2.12.2
         version: 2.12.2(@opentelemetry/api@1.10.0)
 
+  packages/openapi-client:
+    dependencies:
+      '@vipengele/ts-core-common':
+        specifier: workspace:*
+        version: link:../common
+      '@vipengele/ts-core-http':
+        specifier: workspace:*
+        version: link:../http
+
   packages/redaction: {}
 
   packages/resilience:

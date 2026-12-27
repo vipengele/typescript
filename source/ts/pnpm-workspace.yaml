@@ -35,6 +35,7 @@ overrides:
   chokidar: 4.0.1
   "@vipengele/ts-core-common": "link:../core/packages/common"
   "@vipengele/ts-core-http": "link:../core/packages/http"
+  "@vipengele/ts-core-openapi-client": "link:../core/packages/openapi-client"
   "@vipengele/ts-core-redaction": "link:../core/packages/redaction"
   "@vipengele/ts-core-resilience": "link:../core/packages/resilience"
 
