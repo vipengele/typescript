@@ -185,9 +185,11 @@ running.body; // the declared array; the query is ?status=queued|running
 const started = await api.post("/executions").body({ name: "nightly" }).send(ctx);
 ```
 
-`Content-Type` is the body's media type, except that a `FormData` body gets none from the client: the
-runtime writes it, with the boundary. **A default `content-type` header on the `HttpClient` is still
-sent with a `FormData` body and breaks its boundary**, so give the client no such default.
+`Content-Type` is the body's media type, except that the client writes none for a `FormData` body or a
+body declared under a range such as `image/*`: the runtime writes the body's own. Give a body declared
+under a range as a `Blob` carrying its concrete type; raw bytes have no type of their own, so wrap them
+in one. **A default `content-type` header on the `HttpClient` is still sent with either body**, where it
+breaks a `FormData` boundary and replaces a `Blob`'s type, so give the client no such default.
 
 ```ts
 import { api } from "./client";

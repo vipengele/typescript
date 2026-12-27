@@ -121,6 +121,20 @@ describe("a request", () => {
     expect(sent[0]?.body).toBe(form);
   });
 
+  test("leaves the Content-Type of a body under a media type range to the runtime", async () => {
+    const { api, sent } = serve(() => new Response(null, { status: 204 }));
+    const blob = new Blob(["abc"], { type: "image/png" });
+    await api
+      .patch("/things/{thingId}")
+      .path({ thingId: "a" })
+      .body(blob as never, "image/*" as never)
+      .send(ctx);
+    expect(sent[0]?.headers.has("content-type")).toBe(false);
+    expect(sent[0]?.body).toBe(blob);
+    const request = new Request(BASE, { method: "PATCH", headers: sent[0]?.headers ?? [], body: blob });
+    expect(request.headers.get("content-type")).toBe("image/png");
+  });
+
   test("has no body for undefined, also after a value", async () => {
     const { api, sent } = serve(() => json(thing, 201));
     await api.post("/things").body(undefined).send(ctx);
