@@ -1,11 +1,11 @@
-const ENGINE = "the schema engine (item 2 of 5)";
-const SHAPES = "request and response shapes (item 3 of 5)";
-const AUTH = "authentication and hardening (item 4 of 5)";
+const ENGINE = "the schema engine";
+const SHAPES = "request and response shapes";
+const AUTH = "authentication and hardening";
 
 /**
- * The cases that cannot pass, by file, under the item of the backlog that makes them pass: the last one
- * a case needs. A listed case is run and has to fail; one whose `server` the builder cannot be
- * configured with is not run.
+ * The cases that cannot pass, listed by file under the last capability they need that the server lacks.
+ * A listed case is run and has to fail; one whose `server` the builder cannot be configured with is not
+ * run.
  */
 export const PENDING: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
   bodies: {

@@ -38,7 +38,7 @@ README is changed in both repositories together, never in one. Biome does not fo
 - `contract.test.ts` imports each case file by name, so a new one has to be added to its imports and
   its `files` list, or none of its cases runs.
 - `cases.test-support.ts` rejects a member the README does not name.
-- `pending.test-support.ts` lists, by file and backlog item, the cases that cannot pass. A listed case
+- `pending.test-support.ts` lists, by file and missing capability, the cases that cannot pass. A listed case
   is run and has to fail an assertion, so a case that comes to pass is taken off the list. A listed case
   whose `server` has a member the runner cannot configure is skipped. An unlisted case has to pass.
 - `SUPPORTED_SERVER_MEMBERS` in `runner.test-support.ts` names the `server` members the builder is

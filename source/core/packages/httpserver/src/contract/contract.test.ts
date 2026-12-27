@@ -15,8 +15,8 @@ const files = Object.entries({ bodies, boundary, formats, parameters, responses,
   ([name, content]) => [name, readCaseFile(content)] as const,
 );
 
-const listed = Object.entries(PENDING).flatMap(([file, items]) =>
-  Object.values(items)
+const listed = Object.entries(PENDING).flatMap(([file, capabilities]) =>
+  Object.values(capabilities)
     .flat()
     .map((name) => JSON.stringify([file, name])),
 );
