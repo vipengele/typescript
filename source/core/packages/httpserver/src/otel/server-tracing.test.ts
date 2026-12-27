@@ -3,7 +3,7 @@ import { context, propagation, SpanKind, SpanStatusCode, trace } from "@opentele
 import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
 import { composePolicies, secretKeys } from "@vipengele/ts-core-redaction";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TracedRequest } from "../builder";
 import { HttpServer, RequestRefusedError } from "../index";
 import { type ServerTracingOptions, serverTracing } from "./index";
@@ -83,6 +83,36 @@ describe("serverTracing", () => {
     context.with(propagation.setBaggage(context.active(), own), () => {
       expect(open({ headers }, { continueTrace }).run(active)).toBe(own);
     });
+  });
+
+  it.each([false, true])("ignores headers the propagator throws on, with continueTrace %s", async (continueTrace) => {
+    const extract = vi.spyOn(propagation, "extract").mockImplementation(() => {
+      throw new URIError("URI malformed");
+    });
+    const server = HttpServer.builder()
+      .documents({
+        openapi: "3.1.0",
+        info: { title: "t", version: "1" },
+        paths: { "/pets": { get: { responses: { "204": { description: "none" } } } } },
+      })
+      .catchAll(async () => ({ status: 204 }))
+      .tracing(serverTracing({ continueTrace }))
+      .build();
+    const own = propagation.createBaggage({ region: { value: "eu" } });
+    const headers = new Headers({ traceparent });
+
+    const response = await server.handle({ method: "GET", target: "/pets", headers });
+    const baggage = context.with(propagation.setBaggage(context.active(), own), () =>
+      open({ headers }, { continueTrace }).run(() => propagation.getActiveBaggage()),
+    );
+    extract.mockRestore();
+
+    expect(response.status).toBe(204);
+    expect(baggage).toBe(own);
+    expect(spans).toMatchObject([
+      { parent: undefined, links: [], ends: 1 },
+      { parent: undefined, links: [] },
+    ]);
   });
 
   it.each([

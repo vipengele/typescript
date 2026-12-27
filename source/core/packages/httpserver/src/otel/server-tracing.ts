@@ -56,9 +56,19 @@ function describe({ method, path, route }: TracedRequest): { name: string; attri
   };
 }
 
-/** What the registered propagator reads from the headers, on top of `own` and without the caller's baggage. */
+/**
+ * What the registered propagator reads from the headers, on top of `own` and without the caller's baggage.
+ * Any client can send these headers, so ones the propagator throws on are ignored: a throw here would
+ * reject the request before anything answers or records it.
+ */
 function extractRemote(own: Context, headers: Headers): Context {
-  const remote = propagation.deleteBaggage(propagation.extract(own, headers, headerGetter));
+  let extracted: Context;
+  try {
+    extracted = propagation.extract(own, headers, headerGetter);
+  } catch {
+    return own;
+  }
+  const remote = propagation.deleteBaggage(extracted);
   const baggage = propagation.getBaggage(own);
   return baggage === undefined ? remote : propagation.setBaggage(remote, baggage);
 }
