@@ -78,7 +78,9 @@ value, is a type error.
 
 Reads `server.max_retries` from `<prefix>_SERVER_MAX_RETRIES`, or from `SERVER_MAX_RETRIES` with an
 empty prefix. It looks up only the names of declared keys. A variable set to `""` is a value. A number
-or a boolean is read as its text and converted like a string. Any other value that is not a string is
+or a boolean is read as its text and converted like a string. An array of strings, numbers and
+booleans is a list: each item is read as its text, without splitting on commas, and an empty array is
+an empty list. Any other value that is not a string, an array holding anything else included, is
 ignored.
 
 ### `argumentsLayer(args, options?)`

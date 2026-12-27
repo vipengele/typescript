@@ -43,8 +43,34 @@ test("a number for a boolean key is a type error", () => {
   expect(problemsOf(() => loadConfiguration({ verbose: false }, layer))).toEqual([expect.stringContaining("env APP_VERBOSE")]);
 });
 
+test("an array sets a string list and a number list", () => {
+  const layer = environmentLayer("APP", { APP_ORIGINS: ["https://a.example", "b,c"], APP_PORTS: [80, "443"] });
+
+  expect(loadConfiguration({ origins: ["http://localhost"], ports: [1] }, layer).value).toEqual({
+    origins: ["https://a.example", "b,c"],
+    ports: [80, 443],
+  });
+});
+
+test("an empty array sets an empty list", () => {
+  expect(loadConfiguration({ origins: ["http://localhost"] }, environmentLayer("APP", { APP_ORIGINS: [] })).value.origins).toEqual([]);
+});
+
+test("an array item of the wrong type is a type error", () => {
+  const layer = environmentLayer("APP", { APP_PORTS: [80, "http"] });
+
+  expect(problemsOf(() => loadConfiguration({ ports: [1] }, layer))).toEqual(['ports: invalid number "http" from env APP_PORTS']);
+});
+
+test("an array for a scalar key is a type error that quotes no item", () => {
+  const layer = environmentLayer("APP", { APP_NAME: ["hunter2", "swordfish"] });
+
+  expect(problemsOf(() => loadConfiguration(defaults, layer))).toEqual(["name: invalid string (a list) from env APP_NAME"]);
+});
+
 test.each([
   ["an object such as a KV namespace", { get: () => "kv" }],
+  ["an array holding an object", ["a", {}]],
   ["null", null],
   ["undefined", undefined],
 ])("%s is ignored", (_kind, binding) => {
