@@ -126,7 +126,7 @@ export interface OpenApiRequest<
   body(...body: BodyArguments<Operation>): OpenApiRequest<Operation, Given | "body", Handled, Accepted>;
   /**
    * Names the statuses besides 2xx that `send` returns, replacing any named before. `send` rejects for
-   * every other.
+   * every other, and for a named one whose non-empty body is in a media type the call does not read.
    */
   handle<Status extends HandledStatus<Operation> = never>(...statuses: Status[]): OpenApiRequest<Operation, Given, Status, Accepted>;
   /** Expects a declared answer that is not JSON, by its media type as the document writes it. */

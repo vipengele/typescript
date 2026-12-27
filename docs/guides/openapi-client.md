@@ -201,8 +201,9 @@ await api.post("/executions/{id}/attachments").path({ id }).body(form, "multipar
 
 ## Answers
 
-`send` resolves with `{ status, headers, body }` for every 2xx and every status named by `handle`.
-Everything else rejects with an `OpenApiUnexpectedAnswerError`. Comparing `status` narrows `body`.
+`send` resolves with `{ status, headers, body }` for a 2xx or a status named by `handle` whose body the
+call can read. Every other answer rejects with an `OpenApiUnexpectedAnswerError`. Comparing `status`
+narrows `body`.
 
 ### `handle`: the refusals a call takes
 
@@ -222,6 +223,11 @@ if (answer.status === 409) {
   answer.body.code; // "already_finished" | "already_cancelled"
 }
 ```
+
+A named status whose non-empty body is in a media type the call does not read, such as a text or HTML
+page for a refusal the document declares without content, still rejects with an
+`OpenApiUnexpectedAnswerError` whose `reason` is `"media-type"`. The error's `status` tells which
+refusal it is, so handle that case in the `catch`.
 
 ### `accept`: an answer that is not JSON
 
