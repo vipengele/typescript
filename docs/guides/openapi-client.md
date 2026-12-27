@@ -229,6 +229,12 @@ page for a refusal the document declares without content, still rejects with an
 `OpenApiUnexpectedAnswerError` whose `reason` is `"media-type"`. The error's `status` tells which
 refusal it is, so handle that case in the `catch`.
 
+`fetch` follows a redirect, a 301, 302, 303, 307 or 308 with a `Location`, so the call gets the target's
+answer and a `handle(302)` branch does not run. Such a status is returned only when the `HttpClient` is
+built with a `fetch` that sets `redirect: "manual"`, which applies to every request of that client. A
+browser then hides the status behind an opaque response, so there a redirect cannot be handled. A 304 is
+not a redirect and needs none of this.
+
 ### `accept`: an answer that is not JSON
 
 JSON is expected unless `accept` names another declared media type, written as the document writes it,
