@@ -111,7 +111,7 @@ const propagator: TextMapPropagator = {
 };
 
 /** Registers a recording tracer, a propagator and a context manager for this test file. */
-export function registerTracing(): { readonly spans: RecordedSpan[]; startSpan: (name: string) => RecordedSpan } {
+export function registerTracing(): { readonly spans: RecordedSpan[]; startSpan: (name: string, options?: SpanOptions) => RecordedSpan } {
   context.setGlobalContextManager(stackContextManager());
   propagation.setGlobalPropagator(propagator);
   trace.setGlobalTracerProvider({ getTracer: () => ({ startSpan, startActiveSpan: () => undefined as never }) });

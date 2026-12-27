@@ -63,10 +63,22 @@ function extractRemote(own: Context, headers: Headers): Context {
   return baggage === undefined ? remote : propagation.setBaggage(remote, baggage);
 }
 
-/** Opens the request's span, and returns it with the context it is made active in. */
+/** The active span when it is a server's. The API's `Span` has no `kind`; an SDK's spans have one. */
+function activeServerSpan(): Span | undefined {
+  const active = trace.getActiveSpan() as (Span & { readonly kind?: unknown }) | undefined;
+  return active?.kind === SpanKind.SERVER ? active : undefined;
+}
+
+/**
+ * Opens the request's span, and returns it with the context it is made active in. Under an active span
+ * it is that span's child and the headers are not read.
+ */
 function openSpan(name: string, attributes: Attributes, headers: Headers, continueTrace: boolean): { span: Span; parent: Context } {
   const tracer = trace.getTracer(TRACER_NAME);
   const own = context.active();
+  if (trace.getSpan(own) !== undefined) {
+    return { span: tracer.startSpan(name, { kind: SpanKind.SERVER, attributes }, own), parent: own };
+  }
   const remote = extractRemote(own, headers);
   if (continueTrace) {
     return { span: tracer.startSpan(name, { kind: SpanKind.SERVER, attributes }, remote), parent: remote };
@@ -89,8 +101,11 @@ function openSpan(name: string, attributes: Attributes, headers: Headers, contin
  * its message and stack included: userinfo, and each query and fragment parameter whose name it matches.
  * The URLs inside `url.path` are redacted with it too.
  *
- * When OpenTelemetry has an active span already, as when the application's own instrumentation opened
- * one, that span is renamed and annotated instead, and is left for its owner to end.
+ * When OpenTelemetry's active span is a server span already, as when the application's own
+ * instrumentation opened one, that span is renamed and annotated instead, and is left for its owner to
+ * end. Under any other active span, one whose kind cannot be read included, the server span is that
+ * span's child and the active span is not written to. In both cases the request headers are not read,
+ * so `options.continueTrace` has no effect and no link is made.
  *
  * The request's `ExecutionContext` holds the span, and the span is OpenTelemetry's active one while
  * the request is answered, where a context manager is registered. A browser and a Worker have none by
@@ -101,12 +116,12 @@ export function serverTracing({ continueTrace = false, redaction = secretKeys }:
     startSpan(ctx, request) {
       const path = redaction === null ? request.path : redactUrlsInText(request.path, redaction);
       const { name, attributes } = describe({ ...request, path });
-      const active = trace.getActiveSpan();
+      const adopted = activeServerSpan();
       const { span, parent } =
-        active === undefined ? openSpan(name, attributes, request.headers, continueTrace) : { span: active, parent: context.active() };
-      if (active !== undefined) {
-        active.updateName(name);
-        active.setAttributes(attributes);
+        adopted === undefined ? openSpan(name, attributes, request.headers, continueTrace) : { span: adopted, parent: context.active() };
+      if (adopted !== undefined) {
+        adopted.updateName(name);
+        adopted.setAttributes(attributes);
       }
       return {
         context: ctx.withSpan(span),
@@ -120,7 +135,7 @@ export function serverTracing({ continueTrace = false, redaction = secretKeys }:
               recordFailure(span, error, redaction);
             }
           }
-          if (active === undefined) {
+          if (adopted === undefined) {
             span.end();
           }
         },

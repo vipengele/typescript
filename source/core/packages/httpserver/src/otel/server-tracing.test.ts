@@ -173,8 +173,8 @@ describe("serverTracing", () => {
     expect(written).not.toContain("sword");
   });
 
-  it("annotates the active span, holds it on the context and leaves it open", () => {
-    const own = startSpan("middleware");
+  it("annotates the active server span, holds it on the context and leaves it open", () => {
+    const own = startSpan("middleware", { kind: SpanKind.SERVER });
 
     context.with(trace.setSpan(context.active(), own), () => {
       const span = open({ headers: new Headers({ traceparent }) });
@@ -186,6 +186,26 @@ describe("serverTracing", () => {
     expect(spans).toHaveLength(1);
     expect(own).toMatchObject({ name: "GET /pets/{id}", status: { code: SpanStatusCode.ERROR }, ends: 0 });
     expect(own.attributes).toMatchObject({ "http.route": "/pets/{id}", "http.response.status_code": 500 });
+  });
+
+  it.each([
+    ["an INTERNAL span", { kind: SpanKind.INTERNAL }],
+    ["a span with no readable kind", {}],
+  ])("opens a child of %s, without reading the headers, and leaves it untouched", (_, options) => {
+    for (const continueTrace of [false, true]) {
+      spans.length = 0;
+      const own = startSpan("job", options);
+
+      context.with(trace.setSpan(context.active(), own), () => {
+        const span = open({ headers: new Headers({ traceparent }) }, { continueTrace });
+        expect(span.context.span).toBe(spans[1]);
+        expect(span.run(() => trace.getActiveSpan())).toBe(spans[1]);
+        span.end(500);
+      });
+
+      expect(spans[1]).toMatchObject({ kind: SpanKind.SERVER, parent: own.spanContext(), links: [], ends: 1 });
+      expect(own).toMatchObject({ name: "job", attributes: {}, status: undefined, exceptions: [], ends: 0 });
+    }
   });
 });
 

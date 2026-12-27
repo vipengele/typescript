@@ -182,10 +182,15 @@ A thrown error that is not a refusal is one `http handler error` record more, at
 ## Tracing
 
 `tracing(serverTracing())` opens one server span per request, health paths excepted, named by the
-method and the path template, or annotates the span that is already active. The request's context holds
-the span. The package registers no provider, exporter or propagator.
+method and the path template. The request's context holds the span. The package registers no provider,
+exporter or propagator.
 
-The span starts a new trace, with a link to the caller's span when the application's registered
+When the active span is a server span already, it is annotated and no second one opens. Under any other
+active span, one whose kind cannot be read included, the server span opens as its child and the active
+span is not written to. With a span active, the request headers are not read, so `continueTrace` has no
+effect and no link is made.
+
+With no span active, the server span starts a new trace, with a link to the caller's span when the application's registered
 OpenTelemetry propagator reads a valid one from the request headers. A caller so decides neither which
 trace the span joins nor whether it is sampled. On a server that only trusted callers can reach,
 `serverTracing({ continueTrace: true })` continues the caller's trace instead. The caller's baggage is
