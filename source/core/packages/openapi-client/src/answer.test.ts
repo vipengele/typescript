@@ -75,6 +75,10 @@ async function failure(call: Promise<unknown>): Promise<OpenApiUnexpectedAnswerE
   return error;
 }
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("a status", () => {
   test("named by handle gives its code", async () => {
     const api = answering(answer('{"code":"name_taken"}', PROBLEM, 409));
@@ -129,10 +133,6 @@ describe("a status", () => {
 });
 
 describe("a problem that is reported", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   test.each([
     [500, "status"],
     [200, "media-type"],
@@ -172,10 +172,48 @@ describe("a problem that is reported", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  test("gives way to the caller's abort while it stalls, and leaves no timer", async () => {
+  test("is absent when the response has no body", async () => {
+    const error = await failure(health(new Response(null, { status: 500, headers: { "content-type": PROBLEM } })));
+    expect(error).toMatchObject({ status: 500, reason: "status" });
+    expect(error.problem).toBeUndefined();
+  });
+});
+
+describe("a body that is not returned", () => {
+  test.each(["text/html", undefined, PROBLEM])("is rejected and cancelled when it stalls before a byte under %s", async (contentType) => {
+    vi.useFakeTimers();
+    const { response, state } = endless(contentType, [""]);
+    const settled = vi.fn();
+    const call = failure(logo(response).send(ctx)).finally(settled);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(settled).not.toHaveBeenCalled();
+    expect(state.cancelled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalled();
+    const error = await call;
+    expect(error).toMatchObject({ status: 200, reason: "media-type" });
+    expect(error.problem).toBeUndefined();
+    expect(state.cancelled).toBe(true);
+  });
+
+  test.each(["", "<html>"])("leaves no timer once %j is read", async (text) => {
+    vi.useFakeTimers();
+    await health(answer(text, "text/html")).catch(() => undefined);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("that fails to be read rejects as it failed", async () => {
+    const body = new ReadableStream({ start: (stream) => stream.error(new TypeError("reset")) });
+    await expect(health(new Response(body, { headers: { "content-type": "text/html" } }))).rejects.toBeInstanceOf(TypeError);
+  });
+
+  test.each([
+    [PROBLEM, 500],
+    ["text/html", 200],
+  ])("of %s under a %i gives way to the caller's abort while it stalls, and leaves no timer", async (contentType, status) => {
     vi.useFakeTimers();
     const controller = new AbortController();
-    const call = answering((signal) => abortable(PROBLEM, 500, signal))
+    const call = answering((signal) => abortable(contentType, status, signal))
       .get("/health")
       .signal(controller.signal)
       .send(ctx);
@@ -184,12 +222,6 @@ describe("a problem that is reported", () => {
     controller.abort();
     await rejected;
     expect(vi.getTimerCount()).toBe(0);
-  });
-
-  test("is absent when the response has no body", async () => {
-    const error = await failure(health(new Response(null, { status: 500, headers: { "content-type": PROBLEM } })));
-    expect(error).toMatchObject({ status: 500, reason: "status" });
-    expect(error.problem).toBeUndefined();
   });
 });
 

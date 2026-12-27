@@ -5,8 +5,8 @@ import type { Method } from "./shape";
 
 const PROBLEM = "application/problem+json";
 
-/** How long a problem may take to be read, since the HTTP client's timeout ends when the response arrives. */
-const PROBLEM_DEADLINE_MS = 5_000;
+/** How long a body the caller never receives is read, since the HTTP client's timeout ends when the response arrives. */
+const UNRETURNED_DEADLINE_MS = 5_000;
 
 /** How large a problem may be, since it is held in memory whole. */
 const MAX_PROBLEM_BYTES = 65_536;
@@ -77,34 +77,20 @@ function discard(body: ReadableStream<Uint8Array> | ReadableStreamDefaultReader<
 }
 
 /**
- * Whether `body` holds a byte. Waits for the first one or the end, bounded only by the caller's signal,
- * and reads no further, so a body that never ends is left at its first byte.
+ * The text of a body the caller never receives, `""` when it is empty, or `undefined` when it is cut off:
+ * cancelled for not ending within {@link UNRETURNED_DEADLINE_MS} or for holding more than `maxBytes`. A
+ * `maxBytes` of 0 only tells whether the body is empty, and stops at its first byte.
+ *
+ * Every read of a body that is not returned goes through here, so none is without a limit.
  */
-async function hasBytes(body: ReadableStream<Uint8Array> | null): Promise<boolean> {
-  if (body === null) {
-    return false;
-  }
-  const reader = body.getReader();
-  let chunk = await reader.read();
-  while (!chunk.done && chunk.value.byteLength === 0) {
-    chunk = await reader.read();
-  }
-  discard(reader);
-  return !chunk.done;
-}
-
-/**
- * The text of `body`, or `undefined` when it has not ended within {@link PROBLEM_DEADLINE_MS} or is longer
- * than {@link MAX_PROBLEM_BYTES}, either of which cancels it.
- */
-async function readProblemText(body: ReadableStream<Uint8Array> | null): Promise<string | undefined> {
+async function readUnreturned(body: ReadableStream<Uint8Array> | null, maxBytes: number): Promise<string | undefined> {
   if (body === null) {
     return "";
   }
   const reader = body.getReader();
   const settled = new AbortController();
   let expired = false;
-  systemScheduler.sleep(PROBLEM_DEADLINE_MS, settled.signal).then(() => {
+  systemScheduler.sleep(UNRETURNED_DEADLINE_MS, settled.signal).then(() => {
     expired = true;
     // Ends the pending read at once, as if the body had ended.
     discard(reader);
@@ -115,7 +101,7 @@ async function readProblemText(body: ReadableStream<Uint8Array> | null): Promise
     let size = 0;
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
       size += chunk.value.byteLength;
-      if (size > MAX_PROBLEM_BYTES) {
+      if (size > maxBytes) {
         discard(reader);
         return undefined;
       }
@@ -142,8 +128,8 @@ function parseProblem(text: string | undefined): Readonly<Record<string, unknown
  *
  * Rejects with an {@link OpenApiUnexpectedAnswerError} for a status the call does not return, a body
  * in a media type or charset it does not read and a JSON body that does not parse. A read that fails rejects as
- * it failed, except that of the problem of a refused status, which leaves the problem out. So does a
- * problem that does not end within {@link PROBLEM_DEADLINE_MS} or is longer than {@link MAX_PROBLEM_BYTES}.
+ * it failed, except that of the problem of a refused status, which leaves the problem out. A body that is
+ * not returned is read by {@link readUnreturned} alone, and one it cuts off gives an error without a problem.
  */
 export async function readAnswer(response: HttpResponse, expected: ExpectedAnswer) {
   const { method, path, handled, accepted, signal } = expected;
@@ -159,7 +145,7 @@ export async function readAnswer(response: HttpResponse, expected: ExpectedAnswe
     let problem: OpenApiUnexpectedAnswerErrorDetails["problem"];
     if (type === PROBLEM) {
       try {
-        problem = parseProblem(await readProblemText(raw.body));
+        problem = parseProblem(await readUnreturned(raw.body, MAX_PROBLEM_BYTES));
       } catch (error) {
         // A caller who aborts gets the abort, not a report of the answer it gave up on.
         if (signal?.aborted) {
@@ -214,13 +200,9 @@ export async function readAnswer(response: HttpResponse, expected: ExpectedAnswe
   }
 
   // Any other body is unexpected unless it is empty. A problem is read whole, to be reported.
-  if (type === PROBLEM) {
-    const text = await readProblemText(raw.body);
-    if (text !== "") {
-      throw unexpected("media-type", parseProblem(text));
-    }
-  } else if (await hasBytes(raw.body)) {
-    throw unexpected("media-type");
+  const text = await readUnreturned(raw.body, type === PROBLEM ? MAX_PROBLEM_BYTES : 0);
+  if (text !== "") {
+    throw unexpected("media-type", parseProblem(text));
   }
   return answer(undefined);
 }
