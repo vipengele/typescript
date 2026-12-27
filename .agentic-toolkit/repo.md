@@ -177,11 +177,24 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     cached, never a fetch in flight. The root exports the `Refusal` types, `AuthConfigError`
     (`code` `auth.config`) and `isAuthConfigError`. Its only runtime dependency is
     `@vipengele/ts-core-common`, and the umbrella does not re-export it (ADR-0042).
+  - `packages/openapi-client` — `@vipengele/ts-core-openapi-client`: calls an API through types the
+    application generated from its OpenAPI 3.1 document, one root entry point (ADR-0046).
+    `createOpenApiClient<Api>(http, options?)` wraps an `HttpClient` the application built, with no
+    `fetch` or filters of its own; `Api` is an `ApiShape`, which `FromOpenApiTypescript` maps from
+    openapi-typescript 7's `paths`. An immutable request builder takes `path`, `query`, `header`,
+    `body`, `handle` (the non-2xx statuses to return) and `accept` (an answer that is not JSON), and
+    `send(ctx)` is callable only once every required part is given. `options.styles` states the
+    parameters not in OpenAPI's default style. `OpenApiRequestError` (`openapi-client.request`)
+    rejects a parameter that cannot be written, a path segment that would be empty, `.` or `..`
+    included, before anything is sent; `OpenApiUnexpectedAnswerError`
+    (`openapi-client.unexpected-answer`) keeps `problem` and `headers` non-enumerable. Nothing checks
+    an answer against its type. It depends on `@vipengele/ts-core-common` and
+    `@vipengele/ts-core-http`.
 - `source/ts/` — `@vipengele/ts`, the framework's batteries-included umbrella package
   (`packages/ts/`, nested so `release.yml`'s publish-order globbing sees it). Its name is a
   deliberate exception to the `@vipengele/ts-<project>-<package>` convention (ADR-0003). It
-  depends on `@vipengele/ts-core-common`, `@vipengele/ts-core-redaction`, `@vipengele/ts-core-http` and
-  `@vipengele/ts-core-resilience` — a pin plus a
+  depends on `@vipengele/ts-core-common`, `@vipengele/ts-core-redaction`, `@vipengele/ts-core-http`,
+  `@vipengele/ts-core-resilience` and `@vipengele/ts-core-openapi-client` — a pin plus a
   `link:` override in its `pnpm-workspace.yaml` for each (ADR-0009) — and re-exports `Numeric`
   from `@vipengele/ts-core-common`'s `./types/numeric` sub-path, `Locale` (with `HourCycle`,
   `IsoWeekday`, `NameStyle`) from its `./locale` sub-path, `LocalDate`, `LocalTime`,
@@ -194,8 +207,8 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
   detectors `valueDetectors`, `jwt`, `bearerToken`, `creditCard`, `email`, `awsAccessKey`,
   `githubToken` and `stripeKey` (with `RedactionPolicy`, `KeyMatcher`, `Detector`, `RedactOptions`,
   `RedactStringOptions`, `MaskOptions`, `PseudonymizeOptions`, `Replacement`) from
-  `@vipengele/ts-core-redaction`, and every name on the root of `@vipengele/ts-core-http` and of
-  `@vipengele/ts-core-resilience`, named individually and not aliased (ADR-0036); their `./logging`,
+  `@vipengele/ts-core-redaction`, and every name on the root of `@vipengele/ts-core-http`, of
+  `@vipengele/ts-core-resilience` and of `@vipengele/ts-core-openapi-client`, named individually and not aliased (ADR-0036); their `./logging`,
   `./otel` and `./response-cache` sub-paths are not re-exported.
 - A sub-path of `@vipengele/ts-core-common` needs both a `tsup.config.ts` entry and a
   `package.json` `exports` key; `src/package-exports.test.ts` fails when either is missing.
