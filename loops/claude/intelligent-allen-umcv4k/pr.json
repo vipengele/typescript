@@ -619,10 +619,16 @@
       ]
     }
   ],
-  "created": "2026-12-27T11:09:49Z",
+  "created": "2026-12-27T11:11:19Z",
   "entries": [],
   "max": 5,
-  "open": null,
+  "open": {
+    "head": "b78abafc9416f22747c9e0075a5853ddb313c66f",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T11:11:19Z",
+    "step": "pass"
+  },
   "phase": "pr",
   "steps": [],
   "unreliable": null,
