@@ -1,9 +1,9 @@
 # @vipengele/ts-core-config
 
-Typed configuration from layers. Entry point: `.` (`loadConfiguration`, `environmentLayer`,
+Typed configuration from layers. Entry points: `.` (`loadConfiguration`, `environmentLayer`,
 `argumentsLayer`, `ConfigurationError`, its code and guard, and their types) and `./file`
-(`yamlFileLayer`). Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`, `pnpm format:check`).
-ADR-0047 records the decisions.
+(`yamlFileLayer`). Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`,
+`pnpm lint`, `pnpm format:check`). ADR-0047 records the decisions.
 
 ## Invariants
 
