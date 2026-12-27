@@ -159,6 +159,9 @@ describe("problems", () => {
 
   const noValue = "config.yaml:1: a key without a value";
   const twice = "config.yaml:1: a duplicate key";
+  const unknown = "config.yaml:1: an unknown key";
+  const noItem = "config.yaml:1: a key has a list item without a value";
+  const nestedList = "config.yaml:1: a key has a list or mapping inside its list";
   const nested = "database.password: invalid nested key from config.yaml:1";
 
   test.each([
@@ -170,6 +173,16 @@ describe("problems", () => {
     ["database: {password: {hunter2, hunter2}}", [noValue, twice]],
     ["database: {password: {hunter2: 1, hunter2: 2}}", [twice, nested]],
     ["database: {password: {hunter2: 1}, password.hunter2: 2}", [twice, nested]],
+    ["database: {password:hunter2 port: 5432}", [unknown]],
+    ["database: {password:hunter2: {}}", [unknown]],
+    ["database: {password:hunter2: {a: 1}}", [unknown]],
+    ["database: {password:hunter2: {<<: 1}}", [unknown]],
+    ["database: {password: {hunter2: {<<: 1}}}", [unknown]],
+    ["database: {password:hunter2: [~]}", [noItem, unknown]],
+    ["database: {password: {hunter2: [~]}}", [noItem, nested]],
+    ["database: {password: {hunter2: [[x]]}}", [nestedList, nested]],
+    ["database: {password:hunter2: &r {again: *r}}", ["config.yaml:1: recursive alias"]],
+    ["database: {password: {hunter2: &r {again: *r}}}", ["config.yaml:1: recursive alias"]],
   ])("%j does not quote a name that may hold a value", (yaml, expected) => {
     const path = write(yaml);
     let thrown: unknown;
@@ -183,6 +196,19 @@ describe("problems", () => {
     const { problems } = thrown as ConfigurationError;
     expect(problems.map((problem) => problem.message.replaceAll(path, "config.yaml"))).toEqual(expected);
     expect(JSON.stringify(problems)).not.toContain("hunter2");
+  });
+
+  test.each([
+    ["server: {prot: 1}", "server.prot", 'unknown key "server.prot"'],
+    ["server: {max-retry: {}}", "server.max-retry", 'unknown key "server.max-retry"'],
+    ["server: {<<: 1}", "server.<<", 'unknown key "server.<<"'],
+    ["server: {prot: [~]}", "server.prot", 'key "server.prot" has a list item without a value'],
+    ["server: &s {again: *s}", "server.again", "recursive alias"],
+  ])("%j names the undeclared key", (yaml, key, reason) => {
+    const path = write(yaml);
+    const { problems } = yamlFileLayer(path).read([{ key: "server.port", type: "number" }]);
+
+    expect(problems[0]).toEqual({ key, source: `${path}:1`, message: `${path}:1: ${reason}` });
   });
 
   test("a list item must be a scalar with a value", () => {

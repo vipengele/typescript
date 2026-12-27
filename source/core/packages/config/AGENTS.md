@@ -20,8 +20,11 @@ Typed configuration from layers. Entry points: `.` (`loadConfiguration`, `enviro
   before this package's tests run, and `yaml`, which only `./file` imports: the root entry must load
   without it (`src/file/isolation.node.test.ts` bundles the built `dist/`, so tests run after `build`).
 - The file layer hands on each scalar's text as written, never the parser's converted value, and
-  never passes on the parser's error messages, which can quote the file. It names a duplicate key or a
-  key without a value only when it is a declared key or section, since its text may hold a value.
+  never passes on the parser's error messages, which can quote the file. A key's text may hold a
+  value, so every problem that names a key of the file goes through `reportKey`, for its message and
+  its `key` alike, and no unknown key is handed to the loader. An undeclared key is named only when
+  it is made of key characters and not nested under a key that holds a value, and never as a
+  duplicate or without a value.
 
 ## Layout
 

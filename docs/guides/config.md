@@ -144,8 +144,13 @@ JSON-escaped and cut to 100 characters. A secret given to a number or boolean ke
 in the error. No other problem quotes a value: an argument is named up to its `=`, or by its
 position. It is named by its position when it does not start with `--`, or when it starts with `--`,
 names no declared key or alias, and follows an argument without `=` that still wants a value, a
-boolean wanting none. A secret that starts with `--` is therefore not printed. In a file, a
-duplicate key and a key without a value are named only when they are a declared key or section.
+boolean wanting none. A secret that starts with `--` is therefore not printed.
+
+In a file, a declared key or section is always named. An undeclared key is named only when it is
+made of ASCII letters, digits, `_`, `-` and `.`, with `<<` allowed as its last segment, and it is
+not nested under a key that holds a value. A duplicate key and a key without a value are named only
+when declared. Any other key may hold a value, as in `{password:x}`, so the error gives the file and
+line alone, such as `config.yaml:1: an unknown key`.
 
 ## Workers
 

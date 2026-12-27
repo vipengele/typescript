@@ -20,6 +20,8 @@ function reasonFor(code: string): string {
   return code === "TAG_RESOLVE_FAILED" ? "an explicit tag is not accepted" : `invalid YAML (${code})`;
 }
 
+const NAMEABLE = /^([\w.-]+|([\w.-]+\.)?<<)$/;
+
 function readText(path: string, text: string, keys: readonly ConfigurationKey[]): LayerReading {
   const values: ConfigurationValue[] = [];
   const problems: ConfigurationProblem[] = [];
@@ -82,29 +84,42 @@ function readText(path: string, text: string, keys: readonly ConfigurationKey[])
   const given = new Set<string>();
   const open = new Set<unknown>();
 
-  // A name that is no declared key or section may hold a value: `{password:x}` in a flow mapping is one
-  // key with no value. Such a name is left out of the problem.
-  const reportNamed = (node: unknown, key: string, named: (quoted: string) => string, unnamed: string): void => {
-    const found = match(key);
-    if (found === undefined || found.kind === "nested") {
-      report(node, unnamed);
-    } else {
+  // The only way a problem names a key of the file. An undeclared key may hold a value: a colon without
+  // a space fuses the two, and what is nested under a key that holds a value may be that value. Such a
+  // name is left out. `declaredOnly` is for a problem that a value standing alone causes: `{x}` is a key
+  // without a value.
+  const reportKey = (node: unknown, key: string, named: (name: string) => string, unnamed: string, declaredOnly = false): void => {
+    const kind = match(key)?.kind;
+    if (kind === undefined ? !declaredOnly && NAMEABLE.test(key) : kind !== "nested") {
       report(node, named(JSON.stringify(key)), key);
+    } else {
+      report(node, unnamed);
     }
   };
+  const unknown = (node: unknown, key: string): void => {
+    reportKey(node, key, (name) => `unknown key ${name}`, "an unknown key");
+  };
   const duplicate = (node: unknown, key: string): void => {
-    reportNamed(node, key, (quoted) => `duplicate key ${quoted}`, "a duplicate key");
+    reportKey(node, key, (name) => `duplicate key ${name}`, "a duplicate key", true);
   };
   const valueless = (node: unknown, key: string): void => {
-    reportNamed(node, key, (quoted) => `key ${quoted} without a value`, "a key without a value");
+    reportKey(node, key, (name) => `key ${name} without a value`, "a key without a value", true);
+  };
+  const badItem = (node: unknown, key: string, reason: string): void => {
+    reportKey(node, key, (name) => `key ${name} has ${reason}`, `a key has ${reason}`);
   };
 
   const set = (node: unknown, key: string, value: string | readonly string[]): void => {
     const matched = matchedKey(key);
     if (given.has(matched)) {
       duplicate(node, key);
+      return;
+    }
+    given.add(matched);
+    // The loader names an unknown key as it is given, so none is handed on.
+    if (match(key) === undefined) {
+      unknown(node, key);
     } else {
-      given.add(matched);
       values.push({ key, text: value, source: at(node) });
     }
   };
@@ -114,9 +129,9 @@ function readText(path: string, text: string, keys: readonly ConfigurationKey[])
     for (const item of items) {
       const node = resolve(item);
       if (!isScalar(node)) {
-        report(item, `key ${JSON.stringify(key)} has a list or mapping inside its list`, key);
+        badItem(item, key, "a list or mapping inside its list");
       } else if (node.value === null) {
-        report(item, `key ${JSON.stringify(key)} has a list item without a value`, key);
+        badItem(item, key, "a list item without a value");
       } else {
         texts.push(node.source as string);
       }
@@ -141,17 +156,17 @@ function readText(path: string, text: string, keys: readonly ConfigurationKey[])
       names.add(name);
       const node = resolve(pair.value);
       if (name === "<<") {
-        report(pair.key, `unknown key ${JSON.stringify(key)}`, key);
+        unknown(pair.key, key);
       } else if (isMap(node) && node.items.length > 0) {
         if (open.has(node)) {
-          report(pair.value, "recursive alias", key);
+          reportKey(pair.value, key, () => "recursive alias", "recursive alias");
         } else {
           open.add(node);
           mapping(node.items, `${key}.`);
           open.delete(node);
         }
       } else if (isMap(node)) {
-        // An empty mapping sets nothing in a section; an unknown name is left for the loader to refuse.
+        // An empty mapping sets nothing in a section; `set` refuses an unknown name.
         const found = match(key);
         if (found === undefined) {
           set(pair.key, key, "");
