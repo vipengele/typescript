@@ -1,8 +1,8 @@
 # @vipengele/ts-core-config
 
 Typed configuration from layers. Entry point: `.` (`loadConfiguration`, `environmentLayer`,
-`argumentsLayer`, `ConfigurationError`, its code and guard, and their types). Run commands from
-`source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`, `pnpm format:check`).
+`argumentsLayer`, `ConfigurationError`, its code and guard, and their types) and `./file`
+(`yamlFileLayer`). Run commands from `source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`, `pnpm format:check`).
 ADR-0047 records the decisions.
 
 ## Invariants
@@ -15,8 +15,11 @@ ADR-0047 records the decisions.
   single-dash argument by its position, since any of them may be a secret.
 - Names come from outside, so they are looked up in a `Map` or as own properties, and result objects
   are built with `Object.fromEntries`: a key named `__proto__` or `constructor` is ordinary data.
-- The only dependency is `@vipengele/ts-core-common`, resolved through its built `dist/`, so it is
-  built before this package's tests run.
+- Dependencies are `@vipengele/ts-core-common`, resolved through its built `dist/`, so it is built
+  before this package's tests run, and `yaml`, which only `./file` imports: the root entry must load
+  without it (`src/file/isolation.node.test.ts` bundles the built `dist/`, so tests run after `build`).
+- The file layer hands on each scalar's text as written, never the parser's converted value, and
+  never passes on the parser's error messages, which can quote the file.
 
 ## Layout
 
@@ -24,3 +27,4 @@ ADR-0047 records the decisions.
   the package.
 - `src/defaults.ts` turns the defaults into the declared keys.
 - `src/environment-layer.ts` and `src/arguments-layer.ts` are the layers.
+- `src/file/` is the YAML file layer, the `./file` entry point.

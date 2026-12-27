@@ -1,13 +1,14 @@
 {
   "name": "@vipengele/ts-core-config",
   "version": "0.2.1",
-  "description": "Typed service configuration built once from declared defaults, the environment and the command line.",
+  "description": "Typed service configuration built once from declared defaults, a YAML file, the environment and the command line.",
   "keywords": [
     "vipengele",
     "typescript",
     "configuration",
     "environment-variables",
-    "command-line"
+    "command-line",
+    "yaml"
   ],
   "license": "MIT",
   "type": "module",
@@ -31,6 +32,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./file": {
+      "types": "./dist/file/index.d.ts",
+      "default": "./dist/file/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -43,6 +48,7 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
-    "@vipengele/ts-core-common": "workspace:*"
+    "@vipengele/ts-core-common": "workspace:*",
+    "yaml": "2.9.1"
   }
 }
