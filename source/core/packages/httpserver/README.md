@@ -143,6 +143,20 @@ limit. A check fails by throwing, rejecting or running out of time. The answer i
 failed) with 503. A failed check is logged as a warning and nothing of its error is answered. Another
 method is answered 405 in plain text, not problem details. No credentials are asked for.
 
+The last outcome of each check answers for one second, so requests in that second neither run it nor
+log its failure again. Requests that overlap before an outcome settles each run the check. A check is
+called with the context and an `AbortSignal`, which is aborted when the outcome settles, the time
+limit included. Pass it on, or a check that timed out keeps its connection:
+
+```ts
+builder.readiness("search", async (_ctx, signal) => {
+  const response = await fetch("https://search.internal/ping", { signal });
+  if (!response.ok) {
+    throw new Error(`search answered ${response.status}`);
+  }
+});
+```
+
 ## Records and request IDs
 
 Each request runs in an `ExecutionContext` of its own, which continues the caller's `X-Correlation-Id`,

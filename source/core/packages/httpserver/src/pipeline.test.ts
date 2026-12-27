@@ -174,6 +174,21 @@ describe("HttpServer.handle", () => {
     expect(errorRecords()).toEqual([]);
   });
 
+  it("keeps the outcome of a health check between requests, per server", async () => {
+    let runs = 0;
+    const builder = HttpServer.builder().liveness("up", () => {
+      runs += 1;
+    });
+    const server = builder.build();
+
+    await server.handle(request("GET", "/livez"));
+    await server.handle(request("GET", "/livez"));
+    expect(runs).toBe(1);
+
+    await builder.build().handle(request("GET", "/livez"));
+    expect(runs).toBe(2);
+  });
+
   it("serves an operation that opts out of security", async () => {
     expect((await ask(async () => ({}), "GET", "/open")).status).toBe(200);
   });

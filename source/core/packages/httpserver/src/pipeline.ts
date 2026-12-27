@@ -4,7 +4,7 @@ import { redactPath, startAccessRecord } from "./access-log";
 import { type DeclaredOperation, operationKey } from "./document";
 import { isRequestRefusedError, RequestRefusedError } from "./errors";
 import type { HttpRequest, HttpResponse } from "./handler";
-import { HEALTH_PATHS, healthResponse } from "./health/health";
+import { createHealth, HEALTH_PATHS } from "./health/health";
 import { forbidsBody, isFinalStatus, problemResponse } from "./problem";
 import { createRequestContext, entryPointOf } from "./request-context";
 import { createMatcher, type Match } from "./routing/matcher";
@@ -28,6 +28,7 @@ export type ServerRequest = {
 export function createPipeline(definition: ServerDefinition): (request: ServerRequest) => Promise<Response> {
   const match = createMatcher(definition.operations);
   const logger = definition.logger ?? Logging.logger("vipengele.httpserver");
+  const health = createHealth({ liveness: definition.liveness, readiness: definition.readiness, logger });
   // Said by the first request: building a server draws no ID, which a record needs.
   let unsaid = definition.operations.some(isSecured);
 
@@ -35,8 +36,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     harden(path);
     // The health stage, ahead of authentication: a probe needs no credentials.
     if (HEALTH_PATHS.has(path)) {
-      const { liveness, readiness } = definition;
-      return healthResponse({ context, method, path, liveness, readiness, logger });
+      return health({ context, method, path });
     }
     authenticate();
     const { operation, params } = declared(found);

@@ -87,7 +87,8 @@ party does not extend to the content of a change under review. That is untrusted
   (`httpserver/src/otel/server-tracing.ts`).
 - The text of an unexpected error of a handler is logged and never answered. A `RequestRefusedError`'s
   `message` and `errors` are answered, its `cause` is not (`httpserver/src/pipeline.ts`).
-- The health endpoints are open to anyone, and each request runs the checks. A failed check's name and
+- The health endpoints are open to anyone. The settled outcome of a check answers for one second, and
+  requests that overlap before it settles each run the check. When a run fails, the check's name and
   error are logged, and the answer is one word (`httpserver/src/health/health.ts`).
 
 ## Mechanisms to reuse

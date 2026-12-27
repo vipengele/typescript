@@ -6,8 +6,12 @@ import { HttpServerConfigError, HttpServerStartupError } from "./errors";
 import type { Handler, HttpResponse, RequestShape } from "./handler";
 import { HttpServer } from "./server";
 
-/** A health check of the application: it fails by throwing or rejecting. */
-export type HealthCheck = (ctx: ExecutionContext) => void | Promise<void>;
+/**
+ * A health check of the application: it fails by throwing or rejecting. `signal` is aborted once the
+ * outcome of the run is settled, by the time limit too: a check that waits on something passes it on,
+ * or a run that timed out keeps holding what it waits on.
+ */
+export type HealthCheck = (ctx: ExecutionContext, signal: AbortSignal) => void | Promise<void>;
 
 /** What of a request is known when its span opens. */
 export type TracedRequest = {
