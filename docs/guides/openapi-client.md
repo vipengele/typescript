@@ -240,7 +240,10 @@ its answer type.
 
 ### What the types say and what arrives
 
-- An empty body is `undefined`, whatever its media type, even where the type says otherwise.
+- An empty body is `undefined`, whatever its media type, even where the type says otherwise. An event
+  stream (`text/event-stream`) the call does not accept is rejected unread, empty or not.
+- The `HttpClient`'s timeout ends when the response arrives, so a body that stalls is bounded only by
+  `signal`.
 - `HEAD`, 204, 205 and 304 answers have an `undefined` body. `HEAD` and 304 answers are typed so.
 - **A 2xx the document does not declare is returned**, typed as one of the declared ones: the running
   client cannot tell them apart. An Operation with no exact 2xx declared types `status` as 200 to 206.

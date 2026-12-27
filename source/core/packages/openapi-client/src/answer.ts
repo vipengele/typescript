@@ -56,7 +56,10 @@ function discard(body: ReadableStream<Uint8Array> | ReadableStreamDefaultReader<
   body?.cancel().catch(noop);
 }
 
-/** Whether `body` holds a byte. Reads no further than the first one, so a body that never ends is left at once. */
+/**
+ * Whether `body` holds a byte. Waits for the first one or the end, bounded only by the caller's signal,
+ * and reads no further, so a body that never ends is left at its first byte.
+ */
 async function hasBytes(body: ReadableStream<Uint8Array> | null): Promise<boolean> {
   if (body === null) {
     return false;
@@ -136,6 +139,12 @@ export async function readAnswer(response: HttpResponse, expected: ExpectedAnswe
     const body = isTextMediaType(accepted) ? await response.text() : await raw.blob();
     const empty = typeof body === "string" ? body === "" : body.size === 0;
     return answer(empty ? undefined : body);
+  }
+
+  // An event stream may send nothing for as long as it is open, so it is unexpected unread.
+  if (type === "text/event-stream") {
+    discard(raw.body);
+    throw unexpected("media-type");
   }
 
   // Any other body is unexpected unless it is empty. A problem is read whole, to be reported.

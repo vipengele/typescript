@@ -214,6 +214,13 @@ describe("a body in another media type", () => {
     expect(state.cancelled).toBe(true);
   });
 
+  test("rejects an event stream before it sends anything", async () => {
+    const { response, state } = endless("text/event-stream", []);
+    const error = await failure(health(response));
+    expect(error).toMatchObject({ status: 200, reason: "media-type" });
+    expect(state.cancelled).toBe(true);
+  });
+
   test("rejects for a refusal named by handle too", async () => {
     const error = await failure(
       thing(answer("<html>", "text/html", 404))
