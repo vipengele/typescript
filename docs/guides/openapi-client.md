@@ -285,7 +285,9 @@ Query parameters take `style` (`form`, `spaceDelimited`, `pipeDelimited` or `dee
   OpenAPI's style table leaves them undefined.
 - The keys of an object in the default query style become query parameter names. A key equal to
   another parameter in the call is refused with `OpenApiRequestError`. A key naming a parameter that
-  is not in the call is still sent, so the application checks keys from an untrusted source.
+  is not in the call is still sent. The comparison is exact: a variant such as `Owner` or `owner[]` is
+  sent, and some servers read it as `owner`. **Always allow-list the keys of an object that comes from
+  an untrusted source**, whether or not the parameter is in the call.
 - `undefined`, `null`, and lists and objects left with nothing are omitted from the query and headers,
   and count as missing in the path.
 - Path and query values are percent-encoded. A comma or `|` inside an item is encoded while the

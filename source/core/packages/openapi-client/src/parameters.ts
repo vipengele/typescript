@@ -166,8 +166,9 @@ export function writeParameters(method: Method, path: string, values: ParameterV
     .join("/");
 
   // Only an object writes names other than its parameter's. One that is also another parameter's, given
-  // or not, lets the object's source choose that parameter's value, so names are compared as a server
-  // decodes them.
+  // or not, lets the object's source choose that parameter's value. Names are compared exactly, once
+  // decoded: a server that ignores case or reads `owner[]` as `owner` can still take such a key for the
+  // parameter, which is the application's to rule out.
   const taken = new Set<string>();
   const query = Object.entries(values.query ?? {}).flatMap(([name, value]) =>
     attempt("query", name, () => {
