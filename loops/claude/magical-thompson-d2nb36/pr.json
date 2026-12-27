@@ -1255,17 +1255,153 @@
       "path": "source/core/packages/openapi-client/src/answer.ts",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "performance:missing-deadline",
+      "commit": "2b7ff1c49484b1c6ff86160755231e8da9da6451",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "performance:missing-deadline",
+        "end_line": 224,
+        "failure_scenario": "An application builds its HttpClient with a 2000 ms timeout policy, as in the guide, and calls `api.get(\"/executions\").send(ctx)` without `.signal()`. A proxy answers 200 with `content-type: text/html` or no content type, flushes the headers and never sends a body byte. The timeout filter settles on the headers. `readAnswer` skips the JSON, event-stream and accept branches and calls `hasBytes(raw.body)`, whose `await reader.read()` never settles. The promise never resolves or rejects, and the connection is not released.",
+        "fingerprint": "f0aa513039e2",
+        "issue": "For a returned status whose media type the call does not read, `hasBytes` waits for the first byte with no deadline, only to choose between \"empty\" and \"unexpected\". The HTTP client's timeout has already ended when the response arrives, so a server or proxy that sends headers and then stalls leaves `send` pending forever and holds the connection. The same function bounds a problem body to 5 seconds for exactly this reason and rejects `text/event-stream` unread, so other unread types are the unbounded gap. The guide documents that a stalled body is bounded only by `signal`, but here the body is one the caller will never receive.",
+        "origin": "introduced",
+        "path": "source/core/packages/openapi-client/src/answer.ts",
+        "roots": [
+          5064504859
+        ],
+        "severity": "AMBER",
+        "start_line": 214
+      },
+      "fingerprint": "f0aa513039e2",
+      "fix_files": [
+        "source/core/packages/openapi-client/src/answer.ts",
+        "source/core/packages/openapi-client/src/answer.test.ts",
+        "docs/guides/openapi-client.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "8f4ef2c940b6b310da04c9055b6766174978848d",
+        "fingerprints": [
+          "2a56f2d3b904"
+        ]
+      },
+      "line": 214,
+      "loses": "send never settles although the application configured a timeout, and the connection stays held.",
+      "needs": [
+        {
+          "condition": "The server sends the response headers and then stalls before a byte or the end of the body",
+          "line": "source/core/packages/openapi-client/src/answer.ts:88"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/core/packages/openapi-client/src/answer.ts",
+      "reachable_by": "docs/guides/openapi-client.md:285",
+      "reason": "Every body the call does not return is read by one function with one deadline and a byte limit.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "is rejected and cancelled when it stalls before a byte under %s",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:parameter-injection",
+      "commit": "2bb9ee0a2c4468722f6b29f57f70e31baf08b1da",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:parameter-injection",
+        "end_line": 184,
+        "failure_scenario": "The document declares the path template `/things?action=list` (templates with a query are supported and tested, e.g. `/a?uploads` and `/?list={x}`) and a default-style object query parameter `filter`. The application forwards a user's filter object: `api.get(\"/things?action=list\").query({ filter: { action: \"delete\" } }).send(ctx)`. `queryPairs` returns `[\"action\",\"delete\"]`, `taken` is empty and `values.query` has no own `action`, so nothing is refused. The URL sent is `/things?action=list&action=delete`. With `/?list={x}` and `{ filter: { list: \"other\" } }`, the path parameter `x` is overridden the same way. The entry point is the public `query()` step documented in docs/guides/openapi-client.md; no caller in the tree beyond tests was found.",
+        "fingerprint": "9c8f39669398",
+        "issue": "The guard that stops an exploded query object from writing another parameter's name only knows the names in `values.query`. The query a path template already carries is never added to `taken`, although this function explicitly supports such templates and joins the parameters onto that query. A key of the object can therefore repeat a name the template fixes, or one filled there from a path parameter, and the duplicate is appended after it. Whoever controls the object's keys can override a value the application's own route fixed, on servers that take the last duplicate. The guide tells applications to allow-list untrusted keys, but it also promises that a key equal to another parameter in the call is refused, and a path parameter filled into the template's query is such a parameter.",
+        "origin": "introduced",
+        "path": "source/core/packages/openapi-client/src/parameters.ts",
+        "roots": [
+          5064504861
+        ],
+        "severity": "AMBER",
+        "start_line": 167
+      },
+      "fingerprint": "9c8f39669398",
+      "fix_files": [
+        "source/core/packages/openapi-client/src/parameters.ts",
+        "source/core/packages/openapi-client/src/parameters.test.ts",
+        "docs/guides/openapi-client.md"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "6f17ce231c58d71bcba26b369fa7e950c5930816",
+        "fingerprints": [
+          "2887e97bbe00"
+        ]
+      },
+      "line": 167,
+      "loses": "Whoever supplies an object's keys can override a value the application's route fixes.",
+      "needs": [
+        {
+          "condition": "The document has a path key that holds a query",
+          "line": "source/core/packages/openapi-client/src/shape.ts:24"
+        },
+        {
+          "condition": "The application forwards an untrusted object as a query parameter without allow-listing its keys",
+          "line": "docs/guides/openapi-client.md:314"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/core/packages/openapi-client/src/parameters.ts",
+      "reachable_by": "source/core/packages/openapi-client/src/request.ts:258",
+      "reason": "The names in the filled template's query count as taken, so an object key equal to one is refused.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "are refused when the query of %s holds one",
+      "tracked": null
+    },
+    {
+      "category": "correctness:lost-diagnostics",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "22ed5a81b93e",
+      "fix_files": [],
+      "line": 1,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 3,
+      "path": "source/core/packages/http/src/dispatch.ts",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "84c63d042c111439163dce7c34172dc334994197",
-    "pass": 3,
-    "resumed": "2026-12-27T04:40:05Z",
-    "review_base": "455bab9229a6ff2f09bf1cd9563d66f10fa7ac36",
-    "started": "2026-12-27T04:39:05Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "e829cbd7236e729b68e39e8d0046a7e3e2908289",
   "phase": "pr",
   "steps": [
@@ -1314,6 +1450,23 @@
       ],
       "pass": 2,
       "recorded": "2026-12-27T04:36:14Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "2b7ff1c49484b1c6ff86160755231e8da9da6451",
+        "2bb9ee0a2c4468722f6b29f57f70e31baf08b1da"
+      ],
+      "fingerprints": [
+        "9c8f39669398",
+        "f0aa513039e2"
+      ],
+      "head_after": "2bb9ee0a2c4468722f6b29f57f70e31baf08b1da",
+      "head_before": "84c63d042c111439163dce7c34172dc334994197",
+      "pass": 3,
+      "recorded": "2026-12-27T04:43:42Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
