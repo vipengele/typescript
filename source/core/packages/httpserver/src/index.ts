@@ -1,2 +1,2 @@
 // The root entry, `.`, of the package.
-export {};
+export * from "./errors";
