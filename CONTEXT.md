@@ -509,3 +509,33 @@ An ID Token Verifier's answer that it does not accept a token, with the reason. 
 application to act on and log, never to show the caller. Keys that cannot be fetched are a reason of
 their own, distinct from anything wrong with the token.
 _Avoid_: error, rejection (that is a promise failing)
+
+**Host**:
+The one object a service creates to read its Configuration, set up logging, start the Root Context
+and run its Hosted Services. It is passed to what needs it and never looked up. A Worker's Host has
+nothing to run and sets itself up on the first request.
+_Avoid_: application, container, server; a runtime such as Fastify or Workers (see Server Adapter)
+
+**Hosted Service**:
+Something a Host starts, waits on and stops, such as an HTTP server. Finishing without an error is
+not a failure.
+_Avoid_: daemon, worker, job, service (alone, that is the whole program)
+
+**Grace Period**:
+The time all the Hosted Services of a Host share to stop once it has been told to end. Past it, what
+is left is closed by force and the run has failed.
+_Avoid_: timeout, drain delay
+
+**Server Adapter**:
+The package that puts the HTTP server on one platform, such as Fastify or Cloudflare Workers.
+_Avoid_: host (that is what runs the server), driver
+
+**Configuration**:
+The typed settings of a service, built from Configuration Layers once at start-up. Its defaults
+declare every key and the type of each.
+_Avoid_: options (arguments given in code), settings
+
+**Configuration Layer**:
+One place Configuration values come from: the defaults, a file, the environment or the command line.
+A later layer wins over an earlier one, key by key.
+_Avoid_: provider, Level Source (that is for logging alone)
