@@ -139,14 +139,10 @@ argument 2: single-dash arguments are not accepted
 
 `error.problems` holds the same lines, each as `{ key?, source, message }`.
 
-Only text that is not of the key's number or boolean type is quoted, list items included. The
-credentials of a URL in it are masked, and it is JSON-escaped and cut to 100 characters. Any other
-secret given to a number or boolean key appears in the error. No other problem quotes a value.
-
-A list given as one string has one problem for each bad item. When masking the whole text changes it,
-or the text is longer than the 8192 characters the masking keeps, the error has one problem quoting
-the whole text instead: a comma in a password would otherwise split it into pieces that are not
-masked.
+Only text that is not of the key's number or boolean type is quoted, list items included,
+JSON-escaped and cut to 100 characters. A secret given to a number or boolean key therefore appears
+in the error, and so does a password written in a URL, which is not masked. No other problem quotes
+a value.
 
 A name the defaults do not declare is never printed, since it may be a secret in the wrong place, as
 in `{password:x}` or `--password:x`. The error gives its location instead: the file and line, the

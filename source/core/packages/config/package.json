@@ -49,7 +49,6 @@
   },
   "dependencies": {
     "@vipengele/ts-core-common": "workspace:*",
-    "@vipengele/ts-core-redaction": "workspace:*",
     "yaml": "2.9.1"
   }
 }

@@ -195,13 +195,12 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     lets a later layer win key by key, and returns the deeply frozen `value` with the `sources` of
     its keys; every problem of every layer is in one `ConfigurationError` (`code` `config.invalid`,
     `isConfigurationError`), and only text that is not of the key's number or boolean type is
-    quoted, with the credentials of its URLs masked. `environmentLayer(prefix, variables)` reads `server.max_retries` from
+    quoted. `environmentLayer(prefix, variables)` reads `server.max_retries` from
     `PREFIX_SERVER_MAX_RETRIES`, `argumentsLayer(args, { aliases })` reads `--key=value`,
     `--key value` and a bare boolean `--key`, and `./file`'s `yamlFileLayer(path)` reads a YAML file, or
     reports that files cannot be read where there is no file system. The package never reads
-    `process.env` or `process.argv`. It depends on `@vipengele/ts-core-common`,
-    `@vipengele/ts-core-redaction` and `yaml`, which only `./file` imports and which is the first
-    third-party runtime dependency in `source/core`.
+    `process.env` or `process.argv`. It depends on `@vipengele/ts-core-common` and on `yaml`, which
+    only `./file` imports and which is the first third-party runtime dependency in `source/core`.
     The umbrella does not re-export it.
 - `source/ts/` — `@vipengele/ts`, the framework's batteries-included umbrella package
   (`packages/ts/`, nested so `release.yml`'s publish-order globbing sees it). Its name is a
