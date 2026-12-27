@@ -2706,6 +2706,28 @@
   "open": null,
   "origin_base": "a88eae4eb8b273e098b2caf3fa397dd10efda04b",
   "phase": "pr",
+  "questions": [
+    {
+      "closed": false,
+      "finding": "231c1a88d5fa",
+      "id": "sukniaftoylp",
+      "options": [
+        "cleared",
+        "stop"
+      ],
+      "pass": 3
+    },
+    {
+      "closed": false,
+      "finding": "2b181db4d0c6",
+      "id": "btb3jymlow4k",
+      "options": [
+        "cleared",
+        "stop"
+      ],
+      "pass": 3
+    }
+  ],
   "steps": [
     {
       "commits": [
