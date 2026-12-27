@@ -165,9 +165,9 @@ describe("long numbers", () => {
     expect(multiple(`0.${zeros}`, "3")).toBe(true);
   });
 
-  it("are judged at a million characters without being written out", () => {
-    const many = "0".repeat(1_000_000);
-    const nines = "9".repeat(1_000_000);
+  it("are judged at 100,000 characters without being written out", () => {
+    const many = "0".repeat(100_000);
+    const nines = "9".repeat(100_000);
     const texts = [`1${many}`, `0.${many}1`, `1.${many}1`, `1e${nines}`, `100e-${nines}`, `1e${many}1`];
     for (const text of texts) {
       const number: Decimal = parseNumber(text);

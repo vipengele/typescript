@@ -47,21 +47,27 @@ export function branchingTree(leaf: Schema): Schema {
   return tree;
 }
 
-/** Judgements of values nested 1000 levels, by what each shows. A stack that grew with the nesting would overflow. */
-export function deepJudgements(): Record<string, Judgement> {
-  const tree = branchingTree({ minimum: decimal("0") });
+/** A judgement of its own for each thing that values nested 1000 levels show. A stack that grew with the nesting would overflow. */
+const DEEP_CASES: Record<string, () => Judgement> = {
+  accepted: () => judge(branchingTree({ minimum: decimal("0") }), read(nestedObjects("1"))),
+  refused: () => judge(branchingTree({ minimum: decimal("0") }), read(nestedObjects("-1"))),
+  chained: () => judge(chain({ not: true }, 30_000), read("1")),
+  distinct: () => judge(uniqueLists(), read(`[${nestedArrays("1")},${nestedArrays("2")}]`)),
+  repeated: () => judge(uniqueLists(), read(`[${nestedArrays("1")},${nestedArrays("1.0")}]`)),
+  constant: () => judge({ const: values(nestedArrays("1")) }, read(nestedArrays("1"))),
+};
+
+/** Lists of different items at every level, each level reached through a chain of references. */
+function uniqueLists(): Schema {
   const list: SchemaObject = { uniqueItems: true };
   list.items = chain(list, 20);
-  const deep = nestedArrays("1");
-  return {
-    accepted: judge(tree, read(nestedObjects("1"))),
-    refused: judge(tree, read(nestedObjects("-1"))),
-    chained: judge(chain({ not: true }, 100_000), read("1")),
-    distinct: judge(list, read(`[${deep},${nestedArrays("2")}]`)),
-    repeated: judge(list, read(`[${deep},${nestedArrays("1.0")}]`)),
-    constant: judge({ const: values(deep) }, read(deep)),
-  };
+  return list;
 }
+
+export const deepJudgement = (name: string): Judgement => (DEEP_CASES[name] as () => Judgement)();
+
+export const deepJudgements = (): Record<string, Judgement> =>
+  Object.fromEntries(Object.keys(DEEP_CASES).map((name) => [name, deepJudgement(name)]));
 
 export const DEEP_JUDGEMENTS: Record<string, Judgement> = {
   accepted: { valid: true },

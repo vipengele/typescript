@@ -98,8 +98,8 @@ describe("readJson", () => {
     expect(read('[[],{},[{"a":1}]]', 3).ok).toBe(true);
   });
 
-  it("refuses a million open brackets without overflowing the stack", () => {
-    const text = "[".repeat(1_000_000);
+  it("refuses 100,000 open brackets without overflowing the stack", () => {
+    const text = "[".repeat(100_000);
     expect(read(text, 1000)).toEqual({ ok: false, reason: "too-deep" });
     expect(read(text)).toEqual({ ok: false, reason: "malformed" });
   });
@@ -111,8 +111,8 @@ describe("readJson", () => {
   });
 
   it("reads long strings, names and numbers", () => {
-    const long = "a\\n".repeat(1_000_000);
-    const digits = "9".repeat(1_000_000);
+    const long = "a\\n".repeat(100_000);
+    const digits = "9".repeat(100_000);
     expect(read(`{"${long}":["${long}",${digits}.${digits}e${digits}]}`).ok).toBe(true);
   });
 

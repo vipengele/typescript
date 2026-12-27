@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { pointerOf } from "../json/pointer";
 import type { JsonNode } from "../json/reader";
 import { judge } from "./evaluate";
@@ -8,7 +8,7 @@ import {
   chain,
   DEEP_JUDGEMENTS,
   decimal,
-  deepJudgements,
+  deepJudgement,
   named,
   nestedArrays,
   nestedObjects,
@@ -311,15 +311,24 @@ describe("the bound on work", () => {
     expect(reads).toBe(200);
   });
 
-  it("judges values nested 1000 levels without a stack that grows with them", () => {
-    expect(deepJudgements()).toEqual(DEEP_JUDGEMENTS);
-  });
+  it.each(Object.entries(DEEP_JUDGEMENTS))(
+    "judges values nested 1000 levels without a stack that grows with them: %s",
+    (name, expected) => {
+      expect(deepJudgement(name)).toEqual(expected);
+    },
+  );
 
   it("finds one location for many failures past the length of a pointer", () => {
     const list: SchemaObject = {};
     list.items = { conditional: { test: oneOfTypes("array"), whenValid: list, whenInvalid: string } };
 
-    expect(locations(list, nestedArrays(Array(100_000).fill("1").join()))).toEqual(["/0".repeat(512)]);
+    const value = read(nestedArrays(Array(10_000).fill("1").join()));
+    const encode = vi.spyOn(TextEncoder.prototype, "encode");
+
+    expect(locations(list, value)).toEqual(["/0".repeat(512)]);
+    // The tokens of the one location are encoded to find it and to write it, not once for each failure.
+    expect(encode.mock.calls.length).toBeLessThan(2_000);
+    encode.mockRestore();
   });
 
   it("judges a long chain of subschemas on a value with many members", () => {

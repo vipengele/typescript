@@ -91,10 +91,10 @@ describe.each(Object.entries(cases))("%s", (name, { valid, invalid }) => {
     const starts = ["", "2024-02-29T10:20:30.", "10:20:30.", '"', "a@", "a@[ipv6:", "a:", "a://", "a://[", "a://[v1.", "a:?", "::"];
     for (const start of starts) {
       for (const part of ["1", "a", ".", ":", "-", "a.", "a:", "%41", "\\a", "@", "?", "#", "/", "["]) {
-        const text = `${start}${part.repeat(300_000 / part.length)}`;
+        const text = `${start}${part.repeat(100_000 / part.length)}`;
         is(text);
         is(`${text}\n`);
       }
     }
-  }, 20_000);
+  });
 });

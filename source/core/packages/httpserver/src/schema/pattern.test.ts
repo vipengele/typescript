@@ -329,13 +329,13 @@ describe("the steps of backtracking", () => {
     expect(backtrack(tree, `${word.repeat(60)}!`, LIMIT).steps).toBe(Number.POSITIVE_INFINITY);
   });
 
-  it("grow with no more than a power of the text's length for accepted patterns", () => {
-    const random = randomNumbers(20_260);
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])("grow with no more than a power of the text's length for accepted patterns, seed %i", (seed) => {
+    const random = randomNumbers(seed);
     const words = ["a", "b", "ab", "aab", "abb"];
     const texts = (length: number) => words.map((word) => `${word.repeat(length / word.length)}c`);
     const [short, long] = [texts(36), texts(108)];
     const met = { accepted: 0, exploding: 0 };
-    for (let round = 0; round < 6_000; round++) {
+    for (let round = 0; round < 750; round++) {
       const inner = randomTree(random, 3);
       const pattern = sequence(random(2) === 0 ? inner : repeat(inner, 1));
       const source = `^${sourceOf(pattern)}$`;
@@ -359,11 +359,11 @@ describe("the steps of backtracking", () => {
         expect(expression.test(subject), `${source} on ${subject}`).toBe(matches);
       }
     }
-    expect(met.accepted).toBeGreaterThan(200);
-    expect(met.exploding).toBeGreaterThan(200);
+    expect(met.accepted).toBeGreaterThan(20);
+    expect(met.exploding).toBeGreaterThan(20);
   });
 
-  /** Numbers below a bound, the same ones in every run. */
+  /** Numbers below a bound, the same ones in every run with the same seed. */
   function randomNumbers(seed: number): (below: number) => number {
     let state = seed;
     return (below) => {

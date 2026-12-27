@@ -90,10 +90,23 @@ describe("a set of values", () => {
   });
 
   it("looks up each of many values without going through the set", () => {
-    const texts = Array.from({ length: 50_000 }, (_, index) => `"value ${index}"`);
-    const set = values(...texts);
+    let reads = 0;
+    const texts = Array.from({ length: 1_000 }, (_, index) => `"value ${index}"`);
+    const members = texts.map((text) => {
+      const node = read(text) as Extract<JsonNode, { kind: "string" }>;
+      return Object.defineProperty({ ...node }, "value", {
+        get: () => {
+          reads++;
+          return node.value;
+        },
+      }) as JsonNode;
+    });
+    const set = new ValueSet(members);
+    reads = 0;
 
+    // A lookup that compares a value with the members one by one reads them.
     expect(texts.every((text) => set.has(read(text)))).toBe(true);
+    expect(reads).toBe(0);
   });
 
   it("reads no more of a value than its largest one holds", () => {
