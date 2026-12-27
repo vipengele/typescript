@@ -95,6 +95,30 @@ describe("the query styles", () => {
   });
 });
 
+describe("an object's names in the query", () => {
+  const deep = { style: "deepObject", explode: true } as const;
+
+  it.each<[string, Record<string, unknown>, ParameterStyles?]>([
+    ["a sibling after it", { filter: { owner: "secret" }, owner: "u" }],
+    ["a sibling before it", { owner: "u", filter: { owner: "secret" } }],
+    ["a sibling given as undefined", { filter: { owner: "secret" }, owner: undefined }],
+    ["a sibling whose name is encoded", { "a b": "u", filter: { "a b": "secret" } }],
+    ["another object", { other: { owner: "u" }, filter: { owner: "secret" } }],
+    ["a sibling named like a deep object's", { "filter[owner]": "u", filter: { owner: "secret" } }, { query: { filter: deep } }],
+    ["a deep object's", { other: { a: "u" }, filter: { "other[a]": "secret" } }, { query: { other: deep } }],
+  ])("are refused when one is the name of %s", (_, values, styles) => {
+    const error = refusalOf("/t", { query: values }, styles);
+    expect(error).toMatchObject({ location: "query", parameter: "filter" });
+    expect(error.cause).toBeUndefined();
+    expect(`${error.message} ${error.stack} ${JSON.stringify(error)}`).not.toMatch(/secret|owner/);
+  });
+
+  it("are written when no other parameter has them, its own name among them", () => {
+    const { url } = writeParameters("get", "/t", { query: { owner: "u", filter: { filter: 1, state: "open" } } });
+    expect(url).toBe("/t?owner=u&filter=1&state=open");
+  });
+});
+
 describe("values", () => {
   it("writes numbers, booleans and big integers", () => {
     expect(query([0, false, 2n])).toBe("/t?color=0&color=false&color=2");

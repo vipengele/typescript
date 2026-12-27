@@ -96,24 +96,24 @@ function simple(parts: Parts, explode: boolean): string {
   }
 }
 
-/** The `name=value` pairs of a query parameter. Throws where OpenAPI's style table has no entry. */
-function queryPairs(name: string, parts: Parts, { style, explode }: ParameterStyle<"query">): string[] {
+/** The name and value of each pair a query parameter writes. Throws where OpenAPI's style table has no entry. */
+function queryPairs(name: string, parts: Parts, { style, explode }: ParameterStyle<"query">): readonly (readonly [string, string])[] {
   if (style === "form") {
     if (explode && parts.kind === "array") {
-      return parts.items.map((item) => `${name}=${item}`);
+      return parts.items.map((item) => [name, item] as const);
     }
     if (explode && parts.kind === "object") {
-      return parts.members.map((member) => member.join("="));
+      return parts.members;
     }
-    return [`${name}=${simple(parts, false)}`];
+    return [[name, simple(parts, false)]];
   }
   if (style === "deepObject") {
     if (explode && parts.kind === "object") {
-      return parts.members.map(([key, member]) => `${name}[${key}]=${member}`);
+      return parts.members.map(([key, member]) => [`${name}[${key}]`, member] as const);
     }
   } else if (!explode && parts.kind !== "primitive") {
     const texts = parts.kind === "array" ? parts.items : parts.members.flat();
-    return [`${name}=${texts.join(DELIMITERS[style])}`];
+    return [[name, texts.join(DELIMITERS[style])]];
   }
   throw new TypeError("not defined for this style");
 }
@@ -124,8 +124,8 @@ function queryPairs(name: string, parts: Parts, { style, explode }: ParameterSty
  * header values are not.
  *
  * Throws an {@link OpenApiRequestError} for a missing path parameter, for a path segment holding a
- * parameter that fills to nothing or to a dot segment, which would change the route, and for a value
- * that cannot be written or encoded.
+ * parameter that fills to nothing or to a dot segment, which would change the route, for a value that
+ * cannot be written or encoded, and for a query object writing a name that is another parameter's.
  */
 export function writeParameters(method: Method, path: string, values: ParameterValues, styles?: ParameterStyles): WrittenParameters {
   // The error takes no cause: what an engine throws here quotes the value.
@@ -165,11 +165,25 @@ export function writeParameters(method: Method, path: string, values: ParameterV
     })
     .join("/");
 
+  // Only an object writes names other than its parameter's. One that is also another parameter's, given
+  // or not, lets the object's source choose that parameter's value, so names are compared as a server
+  // decodes them.
+  const taken = new Set<string>();
   const query = Object.entries(values.query ?? {}).flatMap(([name, value]) =>
     attempt("query", name, () => {
       const parts = partsOf(value, encodeURIComponent);
+      if (parts === undefined) {
+        return [];
+      }
       const style = own(styles?.query, name) ?? { style: "form", explode: true };
-      return parts === undefined ? [] : queryPairs(encodeURIComponent(name), parts, style);
+      const pairs = queryPairs(encodeURIComponent(name), parts, style);
+      for (const written of new Set(pairs.map(([written]) => decodeURIComponent(written)))) {
+        if (taken.has(written) || (written !== name && Object.hasOwn(values.query as object, written))) {
+          throw new TypeError("the name of another parameter");
+        }
+        taken.add(written);
+      }
+      return pairs.map((pair) => pair.join("="));
     }),
   );
 

@@ -263,6 +263,9 @@ Query parameters take `style` (`form`, `spaceDelimited`, `pipeDelimited` or `dee
 - `spaceDelimited` and `pipeDelimited` with `explode: true` or for a primitive value, and `deepObject`
   with `explode: false` or for a value that is not an object, reject with `OpenApiRequestError`:
   OpenAPI's style table leaves them undefined.
+- The keys of an object in the default query style become query parameter names. A key equal to
+  another parameter in the call is refused with `OpenApiRequestError`. A key naming a parameter that
+  is not in the call is still sent, so the application checks keys from an untrusted source.
 - `undefined`, `null`, and lists and objects left with nothing are omitted from the query and headers,
   and count as missing in the path.
 - Path and query values are percent-encoded. A comma or `|` inside an item is encoded while the
@@ -283,7 +286,7 @@ Check with the guards, which match on `code`.
 `OpenApiRequestError` names the `method`, the `path` template, the `location` and the `parameter`,
 never the value. It covers a missing path parameter; a path segment that would be empty, `.` or `..`,
 which would change the route; a value no style writes, such as a nested object or a `Date`; a lone
-surrogate; and a header value with a line break or a character outside Latin-1.
+surrogate; a query object key equal to another parameter in the call; and a header value with a line break or a character outside Latin-1.
 
 `OpenApiUnexpectedAnswerError` has `status`, `method`, `path` (the template) and `reason`: `"status"`,
 `"media-type"` or `"body"` (JSON that does not parse). `headers`, and `problem` when the server sent an
