@@ -8,6 +8,9 @@ const PROBLEM = "application/problem+json";
 /** How long a problem may take to be read, since the HTTP client's timeout ends when the response arrives. */
 const PROBLEM_DEADLINE_MS = 5_000;
 
+/** How large a problem may be, since it is held in memory whole. */
+const MAX_PROBLEM_BYTES = 65_536;
+
 /** The statuses whose answer has no body, whatever its headers say. */
 const BODILESS: ReadonlySet<number> = new Set([204, 205, 304]);
 
@@ -78,7 +81,10 @@ async function hasBytes(body: ReadableStream<Uint8Array> | null): Promise<boolea
   return !chunk.done;
 }
 
-/** The text of `body`, or `undefined` when it has not ended within {@link PROBLEM_DEADLINE_MS}, which cancels it. */
+/**
+ * The text of `body`, or `undefined` when it has not ended within {@link PROBLEM_DEADLINE_MS} or is longer
+ * than {@link MAX_PROBLEM_BYTES}, either of which cancels it.
+ */
 async function readProblemText(body: ReadableStream<Uint8Array> | null): Promise<string | undefined> {
   if (body === null) {
     return "";
@@ -94,7 +100,13 @@ async function readProblemText(body: ReadableStream<Uint8Array> | null): Promise
   try {
     const decoder = new TextDecoder();
     let text = "";
+    let size = 0;
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      size += chunk.value.byteLength;
+      if (size > MAX_PROBLEM_BYTES) {
+        discard(reader);
+        return undefined;
+      }
       text += decoder.decode(chunk.value, { stream: true });
     }
     return expired ? undefined : text + decoder.decode();
@@ -119,7 +131,7 @@ function parseProblem(text: string | undefined): Readonly<Record<string, unknown
  * Rejects with an {@link OpenApiUnexpectedAnswerError} for a status the call does not return, a body
  * in a media type it does not read and a JSON body that does not parse. A read that fails rejects as
  * it failed, except that of the problem of a refused status, which leaves the problem out. So does a
- * problem that does not end within {@link PROBLEM_DEADLINE_MS}.
+ * problem that does not end within {@link PROBLEM_DEADLINE_MS} or is longer than {@link MAX_PROBLEM_BYTES}.
  */
 export async function readAnswer(response: HttpResponse, expected: ExpectedAnswer) {
   const { method, path, handled, accepted, signal } = expected;

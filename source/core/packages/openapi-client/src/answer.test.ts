@@ -149,6 +149,22 @@ describe("a problem that is reported", () => {
     expect(state.cancelled).toBe(true);
   });
 
+  test.each([
+    [500, "status"],
+    [200, "media-type"],
+  ])("is left out of a %i and cancelled when it is too large", async (status, reason) => {
+    const { response, state } = endless(PROBLEM, ['{"code":"x"}', " ".repeat(65_536)], status);
+    const error = await failure(logo(response).send(ctx));
+    expect(error).toMatchObject({ status, reason });
+    expect(error.problem).toBeUndefined();
+    expect(state.cancelled).toBe(true);
+  });
+
+  test("is reported when it is exactly as large as allowed", async () => {
+    const error = await failure(health(answer('{"code":"x"}'.padEnd(65_536), PROBLEM, 500)));
+    expect(error.problem).toEqual({ code: "x" });
+  });
+
   test("leaves no timer once it is read", async () => {
     vi.useFakeTimers();
     const error = await failure(health(answer('\uFEFF{"code":"é"}', PROBLEM, 500)));
