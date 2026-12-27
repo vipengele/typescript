@@ -5,6 +5,7 @@ import { type ParameterStyles, type ParameterValues, writeParameters } from "./p
 import type {
   ApiShape,
   ContentOf,
+  Essence,
   HandledStatus,
   JsonMediaType,
   Method,
@@ -51,6 +52,16 @@ type JsonBodyOf<Content> = Content[JsonMediaType<keyof Content> & keyof Content]
 type AcceptedBodyOf<Content, Accepted extends string> = Accepted extends keyof Content ? NonJsonBody<Accepted> : never;
 
 /**
+ * The declared value of `Accepted` when it is a range that can cover JSON: a JSON refusal in it is
+ * parsed, not read as a Blob.
+ */
+type JsonInRangeOf<Content, Accepted extends string> = Accepted extends keyof Content
+  ? Essence<Accepted> extends "*/*" | "application/*"
+    ? Content[Accepted]
+    : never
+  : never;
+
+/**
  * What the body of an answer is read as, or `never` when the call cannot return that answer because
  * it reads none of the declared media types. A 304 has no body, whatever a range or `default` declares.
  */
@@ -62,7 +73,10 @@ type BodyOf<Operation extends OperationShape, Status extends number, Accepted ex
       ? JsonBodyOf<ContentOf<Operation, Status>>
       : Status extends SuccessStatus<Operation>
         ? AcceptedBodyOf<ContentOf<Operation, Status>, Accepted>
-        : AcceptedBodyOf<ContentOf<Operation, Status>, Accepted> | JsonBodyOf<ContentOf<Operation, Status>>;
+        :
+            | AcceptedBodyOf<ContentOf<Operation, Status>, Accepted>
+            | JsonBodyOf<ContentOf<Operation, Status>>
+            | JsonInRangeOf<ContentOf<Operation, Status>, Accepted>;
 
 /**
  * What a call of `Operation` returns: one member per status, so comparing `status` narrows `body`.

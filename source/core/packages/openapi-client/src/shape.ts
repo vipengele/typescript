@@ -81,7 +81,7 @@ export type ContentOf<Operation extends OperationShape, Status extends number> =
       : { readonly "application/json": unknown };
 
 /** A media type in lower case, without its parameters. */
-type Essence<MediaType extends string> = MediaType extends `${infer Type};${string}` ? Essence<Type> : Lowercase<Trimmed<MediaType>>;
+export type Essence<MediaType extends string> = MediaType extends `${infer Type};${string}` ? Essence<Type> : Lowercase<Trimmed<MediaType>>;
 
 type Trimmed<Text extends string> = Text extends `${infer Start} ` ? Trimmed<Start> : Text;
 

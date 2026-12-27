@@ -270,6 +270,14 @@ describe("an accepted answer", () => {
     await expect(accept(answer("1"))).rejects.toMatchObject({ reason: "media-type" });
   });
 
+  test("of */* is the parsed value for a JSON refusal", async () => {
+    const send = exported(answer('{"refusal":"no"}', PROBLEM, 406))
+      .accept("*/*" as "image/*")
+      .handle(406)
+      .send(ctx);
+    await expect(send).resolves.toMatchObject({ body: { refusal: "no" } });
+  });
+
   test("outside the range rejects", async () => {
     const error = await failure(exported(answer("a", "text/html")).accept("image/*").send(ctx));
     expect(error.reason).toBe("media-type");

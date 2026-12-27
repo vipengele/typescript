@@ -19,6 +19,9 @@ type HandWrittenApi = {
   "/parameters": {
     get: Shape<{ 200: { "Application/JSON; charset=utf-8": Thing }; 404: { "text/csv; charset=utf-8": string } }>;
   };
+  "/any": { get: Shape<{ 200: { "*/*": Thing }; 404: { "*/*": NotFound } }> };
+  "/applications": { get: Shape<{ 200: { "Application/*; q=1": Thing }; 404: { "Application/*; q=1": NotFound } }> };
+  "/images": { get: Shape<{ 200: { "image/*": Thing }; 404: { "image/*": NotFound } }> };
 };
 type Shape<Answers extends OperationShape["answers"]> = {
   path: Record<never, never>;
@@ -480,6 +483,28 @@ describe("an answer", () => {
         expectTypeOf(csv.body).not.toBeAny();
         expectTypeOf(csv.body).toEqualTypeOf<string | { refusal: string }>();
       }
+    });
+  });
+
+  test("of a refusal in a range that covers JSON may be its declared value", async () => {
+    checked(async () => {
+      const any = await handWrittenApi.get("/any").accept("*/*").handle(404).send(ctx);
+      if (any.status === 404) {
+        expectTypeOf(any.body).not.toBeAny();
+        expectTypeOf(any.body).toEqualTypeOf<Blob | NotFound>();
+      } else {
+        expectTypeOf(any.body).not.toBeAny();
+        expectTypeOf(any.body).toEqualTypeOf<Blob>();
+      }
+
+      const applications = await handWrittenApi.get("/applications").accept("Application/*; q=1").handle(404).send(ctx);
+      if (applications.status === 404) {
+        expectTypeOf(applications.body).toEqualTypeOf<Blob | NotFound>();
+      }
+
+      const images = await handWrittenApi.get("/images").accept("image/*").handle(404).send(ctx);
+      expectTypeOf(images.body).not.toBeAny();
+      expectTypeOf(images.body).toEqualTypeOf<Blob>();
     });
   });
 
