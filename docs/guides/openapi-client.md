@@ -263,6 +263,9 @@ not a redirect and needs none of this.
 JSON is expected unless `accept` names another declared media type, written as the document writes it,
 a range such as `image/*` included. A `text/*`, `application/xml` or `+xml` body is read as a `string`,
 and any other as a `Blob`. An Operation whose 2xx content has no JSON cannot be sent without it.
+A `string` is decoded by the `charset` of the answer's `Content-Type`, or as UTF-8 when it declares
+none. A charset `TextDecoder` does not know rejects with an `OpenApiUnexpectedAnswerError` whose
+`reason` is `"media-type"`.
 
 ```ts
 import { api } from "./client";

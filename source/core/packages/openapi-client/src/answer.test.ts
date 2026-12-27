@@ -314,6 +314,26 @@ describe("an accepted answer", () => {
     expect(result.body).toBe("a,b");
   });
 
+  const latin = (contentType: string) => new Response(new Uint8Array([0xe9]), { headers: { "content-type": contentType } });
+
+  test.each(["text/csv; charset=iso-8859-1", 'text/csv; header=present ; CHARSET = "ISO-8859-1"'])(
+    "is decoded by the charset of %s",
+    async (contentType) => {
+      await expect(exported(latin(contentType)).accept("text/csv").send(ctx)).resolves.toMatchObject({ body: "é" });
+    },
+  );
+
+  test("is decoded as UTF-8 when no charset is declared", async () => {
+    await expect(exported(answer("é", "text/csv")).accept("text/csv").send(ctx)).resolves.toMatchObject({ body: "é" });
+  });
+
+  test("in an unknown charset rejects, and its body is cancelled", async () => {
+    const { response, state } = endless("text/csv; charset=nonsense", ["a"]);
+    const error = await failure(exported(response).accept("text/csv").send(ctx));
+    expect(error).toMatchObject({ status: 200, reason: "media-type" });
+    expect(state.cancelled).toBe(true);
+  });
+
   test("of +xml is a string", async () => {
     await expect(logo(answer("<svg/>", "image/svg+xml")).send(ctx)).resolves.toMatchObject({ body: "<svg/>" });
   });

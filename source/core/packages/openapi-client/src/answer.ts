@@ -43,6 +43,18 @@ function isTextMediaType(mediaType: string): boolean {
   return type.startsWith("text/") || type === "application/xml" || type.endsWith("+xml");
 }
 
+/** The `charset` parameter of a Content-Type, quoted or not. */
+const CHARSET = /;\s*charset\s*=\s*"?([^";\s]+)/i;
+
+/** A decoder for the charset `contentType` declares, or for UTF-8. `undefined` when the charset is unknown. */
+function decoderFor(contentType: string): TextDecoder | undefined {
+  try {
+    return new TextDecoder(CHARSET.exec(contentType)?.[1]);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether the essence `type` is in `range`: a media type, or a range with a `*` such as `image/*` or `application/*+xml`. */
 function matches(range: string, type: string): boolean {
   const expected = essence(range);
@@ -129,14 +141,15 @@ function parseProblem(text: string | undefined): Readonly<Record<string, unknown
  * The Answer `response` gives a call. Its body is returned, read to its end or cancelled.
  *
  * Rejects with an {@link OpenApiUnexpectedAnswerError} for a status the call does not return, a body
- * in a media type it does not read and a JSON body that does not parse. A read that fails rejects as
+ * in a media type or charset it does not read and a JSON body that does not parse. A read that fails rejects as
  * it failed, except that of the problem of a refused status, which leaves the problem out. So does a
  * problem that does not end within {@link PROBLEM_DEADLINE_MS} or is longer than {@link MAX_PROBLEM_BYTES}.
  */
 export async function readAnswer(response: HttpResponse, expected: ExpectedAnswer) {
   const { method, path, handled, accepted, signal } = expected;
   const { status, headers, raw } = response;
-  const type = essence(headers.get("content-type") ?? "");
+  const contentType = headers.get("content-type") ?? "";
+  const type = essence(contentType);
   const unexpected = (reason: OpenApiUnexpectedAnswerErrorDetails["reason"], problem?: OpenApiUnexpectedAnswerErrorDetails["problem"]) =>
     new OpenApiUnexpectedAnswerError({ status, method: method.toUpperCase(), path, reason, headers, problem });
   const answer = (body: unknown) => ({ status, headers, body });
@@ -185,7 +198,17 @@ export async function readAnswer(response: HttpResponse, expected: ExpectedAnswe
   }
 
   if (accepted !== undefined && matches(accepted, type)) {
-    const body = isTextMediaType(accepted) ? await response.text() : await raw.blob();
+    let body: string | Blob;
+    if (isTextMediaType(accepted)) {
+      const decoder = decoderFor(contentType);
+      if (decoder === undefined) {
+        discard(raw.body);
+        throw unexpected("media-type");
+      }
+      body = decoder.decode(await raw.arrayBuffer());
+    } else {
+      body = await raw.blob();
+    }
     const empty = typeof body === "string" ? body === "" : body.size === 0;
     return answer(empty ? undefined : body);
   }
