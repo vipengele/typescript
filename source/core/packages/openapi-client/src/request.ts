@@ -116,7 +116,7 @@ export interface OpenApiRequest<
    * another declared media type. A `+json` type takes its declared value, and any other what the HTTP
    * client sends as it is. `undefined` sends no body, where the document makes it optional.
    *
-   * A body declared under a range, such as `image/*`, is a `Blob` carrying its concrete type, which the
+   * A body declared under a range that is not JSON, such as `image/*`, is a `Blob` carrying its concrete type, which the
    * request takes as its `Content-Type`. Raw bytes have no type of their own, so wrap them in a `Blob`.
    */
   body(...body: BodyArguments<Operation>): OpenApiRequest<Operation, Given | "body", Handled, Accepted>;
@@ -223,10 +223,11 @@ type RequestState = {
 
 /**
  * A `FormData` body and a body under a media type range get no `Content-Type` from here: the runtime
- * writes the body's own, the boundary of the one and the type of a `Blob` for the other.
+ * writes the body's own, the boundary of the one and the type of a `Blob` for the other. A JSON body
+ * declared under a range, such as `application/*+json`, is sent as the HTTP client's `application/json`.
  */
 function withBody(builder: RequestBuilder, { value, mediaType }: NonNullable<RequestState["body"]>): RequestBuilder {
-  const typed = value instanceof FormData || essence(mediaType).endsWith("/*") ? builder : builder.header("content-type", mediaType);
+  const typed = value instanceof FormData || essence(mediaType).includes("*") ? builder : builder.header("content-type", mediaType);
   return isJsonMediaType(mediaType) ? typed.jsonBody(value) : typed.body(value as HttpBody);
 }
 

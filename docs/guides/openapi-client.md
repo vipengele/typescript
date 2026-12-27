@@ -189,7 +189,9 @@ const started = await api.post("/executions").body({ name: "nightly" }).send(ctx
 body declared under a range such as `image/*`: the runtime writes the body's own. Give a body declared
 under a range as a `Blob` carrying its concrete type; raw bytes have no type of their own, so wrap them
 in one. **A default `content-type` header on the `HttpClient` is still sent with either body**, where it
-breaks a `FormData` boundary and replaces a `Blob`'s type, so give the client no such default.
+breaks a `FormData` boundary and replaces a `Blob`'s type, so give the client no such default. A JSON
+body declared under a range such as `application/*+json` needs no `Blob` and is sent as
+`application/json`.
 
 ```ts
 import { api } from "./client";

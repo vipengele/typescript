@@ -135,6 +135,16 @@ describe("a request", () => {
     expect(request.headers.get("content-type")).toBe("image/png");
   });
 
+  test("sends a body under a JSON suffix range as application/json", async () => {
+    const { api, sent } = serve(() => json(thing, 201));
+    await api
+      .post("/things")
+      .body({ vendor: "v" } as never, "application/*+json" as never)
+      .send(ctx);
+    expect(sent[0]?.headers.get("content-type")).toBe("application/json");
+    expect(sent[0]?.body).toBe('{"vendor":"v"}');
+  });
+
   test("has no body for undefined, also after a value", async () => {
     const { api, sent } = serve(() => json(thing, 201));
     await api.post("/things").body(undefined).send(ctx);
