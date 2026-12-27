@@ -137,6 +137,23 @@ export {
   timeoutFilter,
 } from "@vipengele/ts-core-http";
 export type {
+  ApiShape,
+  FromOpenApiTypescript,
+  OpenApiAnswer,
+  OpenApiClient,
+  OpenApiClientOptions,
+  OpenApiRequest,
+  OperationShape,
+  ParameterStyle,
+} from "@vipengele/ts-core-openapi-client";
+export {
+  createOpenApiClient,
+  isOpenApiRequestError,
+  isOpenApiUnexpectedAnswerError,
+  OpenApiRequestError,
+  OpenApiUnexpectedAnswerError,
+} from "@vipengele/ts-core-openapi-client";
+export type {
   Detector,
   KeyMatcher,
   MaskOptions,
