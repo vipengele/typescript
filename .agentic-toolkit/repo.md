@@ -203,11 +203,12 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     a host adapter calls. A handler takes an `ExecutionContext` and the request, of which only the
     decoded path parameters and the matched operation are filled and the body is unread, and refuses by
     throwing `RequestRefusedError`, answered as problem details; nothing is checked against the
-    document's schemas. An operation with declared `security` answers 401, and no `Host` or `Origin` is
-    checked. `/livez` and `/readyz` need no credentials. Each request has a Unit of Work continuing the
+    document's schemas. An operation with declared `security` answers 401, as unknown paths and
+    undeclared methods then do too, and no `Host` or `Origin` is checked. `/livez` and `/readyz` need no credentials. Each request has a Unit of Work continuing the
     three inbound correlation headers, a Request ID and one `info` access record. `./cloudflare`'s
     `toWorker(server)` returns `{ fetch }`; `./otel`'s `serverTracing()` opens one server span per
-    request, with `@opentelemetry/api` an optional peer. Its contract cases in `src/contract/` are
+    request, in a new trace linked to the caller's unless `continueTrace` is set, with
+    `@opentelemetry/api` an optional peer. Its contract cases in `src/contract/` are
     copied from the Go server and changed in both repositories together. It depends on
     `@vipengele/ts-core-common`, `@vipengele/ts-core-observability` and `@vipengele/ts-core-redaction`,
     and the umbrella does not re-export it.
