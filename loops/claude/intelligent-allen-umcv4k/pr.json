@@ -1,4 +1,13 @@
 {
+  "acceptances": [
+    {
+      "fingerprint": "66101a2af81d",
+      "head": "abcc931e14421dbfbaaeacf9a1c0093afe2255a1",
+      "pass": 1,
+      "step": "pass",
+      "time": "2026-12-27T11:13:02Z"
+    }
+  ],
   "branch": "claude/intelligent-allen-umcv4k",
   "carried_in": [
     {
