@@ -1,5 +1,5 @@
 import { type Alias, isAlias, isMap, isScalar, isSeq, LineCounter, parseDocument, visit } from "yaml";
-import { keyMatcher, matchedKey } from "../keys";
+import { keyMatcher, matchedKey, problemAt } from "../keys";
 import type { ConfigurationKey, ConfigurationLayer, ConfigurationProblem, ConfigurationValue, LayerReading } from "../types";
 
 interface FileSystem {
@@ -20,8 +20,6 @@ function reasonFor(code: string): string {
   return code === "TAG_RESOLVE_FAILED" ? "an explicit tag is not accepted" : `invalid YAML (${code})`;
 }
 
-const NAMEABLE = /^([\w.-]+|([\w.-]+\.)?<<)$/;
-
 function readText(path: string, text: string, keys: readonly ConfigurationKey[]): LayerReading {
   const values: ConfigurationValue[] = [];
   const problems: ConfigurationProblem[] = [];
@@ -40,9 +38,8 @@ function readText(path: string, text: string, keys: readonly ConfigurationKey[])
     const [offset] = (node as { range: [number, ...number[]] }).range;
     return `${path}:${lines.linePos(offset).line}`;
   };
-  const report = (node: unknown, reason: string, key?: string): void => {
-    const source = at(node);
-    problems.push({ ...(key === undefined ? {} : { key }), source, message: `${source}: ${reason}` });
+  const report = (node: unknown, reason: string, name?: string): void => {
+    problems.push(problemAt(at(node), reason, name));
   };
 
   for (const error of document.errors) {
@@ -84,29 +81,16 @@ function readText(path: string, text: string, keys: readonly ConfigurationKey[])
   const given = new Set<string>();
   const open = new Set<unknown>();
 
-  // The only way a problem names a key of the file. An undeclared key may hold a value: a colon without
-  // a space fuses the two, and what is nested under a key that holds a value may be that value. Such a
-  // name is left out. `declaredOnly` is for a problem that a value standing alone causes: `{x}` is a key
-  // without a value.
-  const reportKey = (node: unknown, key: string, named: (name: string) => string, unnamed: string, declaredOnly = false): void => {
-    const kind = match(key)?.kind;
-    if (kind === undefined ? !declaredOnly && NAMEABLE.test(key) : kind !== "nested") {
-      report(node, named(JSON.stringify(key)), key);
-    } else {
-      report(node, unnamed);
-    }
+  const reportKey = (node: unknown, key: string, named: (name: string) => string, unnamed: string): void => {
+    const { name } = match(key);
+    report(node, name === undefined ? unnamed : named(JSON.stringify(name)), name);
   };
   const unknown = (node: unknown, key: string): void => {
-    reportKey(node, key, (name) => `unknown key ${name}`, "an unknown key");
+    const { section } = match(key);
+    report(node, section === undefined ? "unknown key" : `unknown key in ${JSON.stringify(section)}`);
   };
   const duplicate = (node: unknown, key: string): void => {
-    reportKey(node, key, (name) => `duplicate key ${name}`, "a duplicate key", true);
-  };
-  const valueless = (node: unknown, key: string): void => {
-    reportKey(node, key, (name) => `key ${name} without a value`, "a key without a value", true);
-  };
-  const badItem = (node: unknown, key: string, reason: string): void => {
-    reportKey(node, key, (name) => `key ${name} has ${reason}`, `a key has ${reason}`);
+    reportKey(node, key, (name) => `duplicate key ${name}`, "a duplicate key");
   };
 
   const set = (node: unknown, key: string, value: string | readonly string[]): void => {
@@ -116,8 +100,7 @@ function readText(path: string, text: string, keys: readonly ConfigurationKey[])
       return;
     }
     given.add(matched);
-    // The loader names an unknown key as it is given, so none is handed on.
-    if (match(key) === undefined) {
+    if (match(key).kind === "unknown") {
       unknown(node, key);
     } else {
       values.push({ key, text: value, source: at(node) });
@@ -128,12 +111,11 @@ function readText(path: string, text: string, keys: readonly ConfigurationKey[])
     const texts: string[] = [];
     for (const item of items) {
       const node = resolve(item);
-      if (!isScalar(node)) {
-        badItem(item, key, "a list or mapping inside its list");
-      } else if (node.value === null) {
-        badItem(item, key, "a list item without a value");
-      } else {
+      if (isScalar(node) && node.value !== null) {
         texts.push(node.source as string);
+      } else {
+        const reason = isScalar(node) ? "a list item without a value" : "a list or mapping inside its list";
+        reportKey(item, key, (name) => `key ${name} has ${reason}`, `a key has ${reason}`);
       }
     }
     return texts;
@@ -159,26 +141,22 @@ function readText(path: string, text: string, keys: readonly ConfigurationKey[])
         unknown(pair.key, key);
       } else if (isMap(node) && node.items.length > 0) {
         if (open.has(node)) {
-          reportKey(pair.value, key, () => "recursive alias", "recursive alias");
+          report(pair.value, "recursive alias", match(key).name);
         } else {
           open.add(node);
           mapping(node.items, `${key}.`);
           open.delete(node);
         }
-      } else if (isMap(node)) {
-        // An empty mapping sets nothing in a section; `set` refuses an unknown name.
-        const found = match(key);
-        if (found === undefined) {
-          set(pair.key, key, "");
-        } else if (found.kind !== "section") {
-          valueless(pair.key, key);
-        }
       } else if (isSeq(node)) {
         set(pair.key, key, listItems(node.items, key));
-      } else if (!isScalar(node) || node.value === null) {
-        valueless(pair.key, key);
-      } else {
+      } else if (isScalar(node) && node.value !== null) {
         set(pair.key, key, node.source as string);
+      } else if (isMap(node) && match(key).kind === "unknown") {
+        // `set` refuses the name.
+        set(pair.key, key, "");
+      } else if (!isMap(node) || match(key).kind !== "section") {
+        // An empty mapping sets nothing in a section.
+        reportKey(pair.key, key, (name) => `key ${name} without a value`, "a key without a value");
       }
     }
   };
@@ -199,7 +177,7 @@ function readText(path: string, text: string, keys: readonly ConfigurationKey[])
  * is no file system, such as a browser, the layer only reports that.
  */
 export function yamlFileLayer(path: string): ConfigurationLayer {
-  const failed = (reason: string): LayerReading => ({ values: [], problems: [{ source: path, message: `${path}: ${reason}` }] });
+  const failed = (reason: string): LayerReading => ({ values: [], problems: [problemAt(path, reason)] });
   return {
     read(keys) {
       const files = fileSystem();

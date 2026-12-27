@@ -130,10 +130,10 @@ With `server.prot: 80` and `debug: yes` in `config.yaml`,
 `APP_SERVER_PORT=abc node start.ts --server.prot=1 -v` prints:
 
 ```text
-config.yaml:1: unknown key "server.prot"
+config.yaml:1: unknown key in "server"
 debug: invalid boolean "yes" from config.yaml:2
 server.port: invalid number "abc" from env APP_SERVER_PORT
-argument --server.prot: unknown key
+argument 1: unknown key
 argument 2: single-dash arguments are not accepted
 ```
 
@@ -141,19 +141,12 @@ argument 2: single-dash arguments are not accepted
 
 Only text that is not of the key's number or boolean type is quoted, list items included,
 JSON-escaped and cut to 100 characters. A secret given to a number or boolean key therefore appears
-in the error. No other problem quotes a value: an argument is named up to its `=`, or by its
-position. It is named by its position when it does not start with `--`, or when it starts with `--`,
-names no declared key or alias, and stands where a value is expected. A value is expected after an
-argument that does not carry its own value, an `=` with at least one character after it, when that
-argument is positional or single-dash, or starts with `--`, has not taken the next argument and is
-not a boolean written alone. A secret that starts with `--` and is given as such a value is
-therefore not printed.
+in the error. No other problem quotes a value.
 
-In a file, a declared key or section is always named. An undeclared key is named only when it is
-made of ASCII letters, digits, `_`, `-` and `.`, with `<<` allowed as its last segment, and it is
-not nested under a key that holds a value. A duplicate key and a key without a value are named only
-when declared. Any other key may hold a value, as in `{password:x}`, so the error gives the file and
-line alone, such as `config.yaml:1: an unknown key`.
+A name the defaults do not declare is never printed, since it may be a secret in the wrong place, as
+in `{password:x}` or `--password:x`. The error gives its location instead: the file, the line and the
+nearest declared section around it, or the position of the argument. Declared keys and sections are
+named in their canonical spelling, and an argument given by an alias is named by that alias.
 
 ## Workers
 

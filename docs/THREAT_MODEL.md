@@ -70,15 +70,11 @@ party does not extend to the content of a change under review. That is untrusted
   cut or a detector that comes first can hide a password from the scan.
 - A verifier's refusal reason is for the application's log, never for the caller.
 - A configuration error quotes only text that is not of the key's number or boolean type,
-  JSON-escaped and cut to its first 100 characters. Every other problem names a key, a line or an
-  argument, the last up to its `=`, or by its position when it does not start with `--`, or stands
-  where a value is expected and names no declared key or alias. A value is expected after an
-  argument that does not carry its own value, an `=` with at least one character after it, when that
-  argument is positional or single-dash, or starts with `--`, has not taken the next argument and is
-  not a boolean written alone (`config/src/load-configuration.ts`, `config/src/arguments-layer.ts`,
-  ADR 0047). A key of a file may hold a value, so an undeclared one is named only when it is made of
-  key characters and not nested under a key that holds a value, and never as a duplicate or without
-  a value (`config/src/file/yaml-file-layer.ts`).
+  JSON-escaped and cut to its first 100 characters. A name the defaults do not declare may be a secret
+  written in the wrong place, so it is never printed: the error gives its file and line, or the
+  position of the argument. Only a declared key, section or argument alias is named. What a layer of
+  the application's own puts in a `source` or a problem is printed as it is (`config/src/keys.ts`,
+  `config/src/load-configuration.ts`, ADR 0047).
 
 ## Mechanisms to reuse
 

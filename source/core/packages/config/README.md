@@ -44,7 +44,9 @@ and a tuple or `as const` list is a list of any length. Check a narrower set of 
 It throws a `ConfigurationError`, code `config.invalid`, whose `problems` hold every problem found as
 `{ key?, source, message }`. The message has one line for each. Test for it with
 `isConfigurationError`. Only text that is not of the key's number or boolean type is quoted,
-JSON-escaped and cut to 100 characters.
+JSON-escaped and cut to 100 characters. A name the defaults do not declare is never printed, since it
+may be a secret in the wrong place: the error gives its location. A declared key is named in its
+canonical spelling.
 
 ## Keys
 
@@ -85,11 +87,8 @@ Reads `--key=value`, `--key value`, and `--key` alone for a boolean, which never
 argument. A repeated key takes the last. `options.aliases` maps an argument name, without its dashes,
 to a key. An unknown key, a missing value, a single dash and a positional argument are errors.
 
-An argument that starts with `--` and names no declared key or alias may be a secret where a value
-is expected, so the error names it by its position. A value is expected after an argument that does
-not carry its own value, an `=` with at least one character after it, when that argument is
-positional or single-dash, or starts with `--`, has not taken the next argument and is not a boolean
-written alone.
+An error names an argument by its declared key or alias, `argument --server.port`, and any other by
+its position alone, `argument 3: unknown key`.
 
 ### `yamlFileLayer(path)`
 
@@ -104,13 +103,11 @@ a mapping, a duplicate key, an unknown key (`<<` included), a key or list item w
 tag, and an alias that is unresolved, recursive or expands too far. Where there is no file system,
 the layer reports that files cannot be read.
 
-A key of the file can hold a value: in `{password:x}` the value is part of the key. A declared key
-or section is always named. An undeclared key is named only when it is made of ASCII letters,
-digits, `_`, `-` and `.`, with `<<` allowed as its last segment, and it is not nested under a key
-that holds a value. A duplicate key and a key without a value are named only when declared.
-Otherwise the error gives the file and line alone.
+An unknown key is reported by its line and the nearest declared section around it, as in
+`config.yaml:12: unknown key in "server"`, or `config.yaml:12: unknown key` where there is none.
 
 ### Your own layer
 
 A `ConfigurationLayer` is `{ read(keys) }`. `keys` lists each declared key and its type, and `read`
-returns `{ values, problems }`, each value as text with the `source` an error names.
+returns `{ values, problems }`, each value as text with its `source`. An error prints the `source` of
+a value and the layer's own problems as they are, so keep undeclared names out of both.

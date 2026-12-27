@@ -1,6 +1,6 @@
 import { declare, type Leaf, type Scalar, type ScalarType, type Section } from "./defaults";
 import { ConfigurationError } from "./errors";
-import { type KeyMatch, keyMatcher } from "./keys";
+import { type KeyMatch, keyMatcher, problemAt } from "./keys";
 import type { Configuration, ConfigurationKey, ConfigurationLayer, ConfigurationProblem, ConfigurationValue } from "./types";
 
 const DECIMAL = /^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i;
@@ -60,14 +60,11 @@ function convert(leaf: Leaf, given: ConfigurationValue, problems: ConfigurationP
   return values;
 }
 
-function mismatch(match: Exclude<KeyMatch, { kind: "value" }> | undefined, given: ConfigurationValue): ConfigurationProblem {
-  if (match === undefined) {
-    const { key, source } = given;
-    return { key, source, message: `${source}: unknown key ${JSON.stringify(key)}` };
+function mismatch({ name, holder }: KeyMatch, source: string): ConfigurationProblem {
+  if (name !== undefined) {
+    return typeProblem(name, "section", source);
   }
-  return match.kind === "section"
-    ? typeProblem(match.key, "section", given.source)
-    : typeProblem(match.key.key, "nested key", given.source);
+  return holder === undefined ? problemAt(source, "unknown key") : typeProblem(holder, "nested key", source);
 }
 
 function build(section: Section, values: ReadonlyMap<string, Scalar | readonly Scalar[]>): object {
@@ -94,7 +91,7 @@ export function loadConfiguration<T extends object>(defaults: T, ...layers: Conf
   const { root, leaves, problems } = declare(defaults);
   const keys: ConfigurationKey[] = leaves.map((leaf) => ({ key: leaf.key, type: leaf.list ? "list" : leaf.type }));
   const match = keyMatcher(keys);
-  const byKey = new Map(leaves.map((leaf) => [leaf.key, leaf]));
+  const byKey = new Map<string | undefined, Leaf>(leaves.map((leaf) => [leaf.key, leaf]));
   const values = new Map(leaves.map((leaf) => [leaf.key, leaf.fallback]));
   const sources = new Map(leaves.map((leaf) => [leaf.key, "defaults"]));
 
@@ -103,11 +100,11 @@ export function loadConfiguration<T extends object>(defaults: T, ...layers: Conf
     problems.push(...reading.problems);
     for (const given of reading.values) {
       const found = match(given.key);
-      if (found?.kind !== "value") {
-        problems.push(mismatch(found, given));
+      const leaf = byKey.get(found.name);
+      if (leaf === undefined) {
+        problems.push(mismatch(found, given.source));
         continue;
       }
-      const leaf = byKey.get(found.key.key) as Leaf;
       const value = convert(leaf, given, problems);
       if (value !== undefined) {
         values.set(leaf.key, value);

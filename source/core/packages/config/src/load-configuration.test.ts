@@ -41,9 +41,7 @@ describe("keys", () => {
   );
 
   test("a dot always separates levels", () => {
-    expect(problemsOf(() => loadConfiguration({ serverPort: 1 }, layerOf({ "server.port": "2" })))).toEqual([
-      'test: unknown key "server.port"',
-    ]);
+    expect(problemsOf(() => loadConfiguration({ serverPort: 1 }, layerOf({ "server.port": "2" })))).toEqual(["test: unknown key"]);
   });
 
   test.each([
@@ -183,7 +181,7 @@ test("the problems of the defaults and of every layer come in one error", () => 
   expect(problemsOf(load)).toEqual([
     "bad: unsupported value in defaults",
     'port: invalid number "abc" from env APP_PORT',
-    "argument --server.prot: unknown key",
+    "argument 1: unknown key",
     "config.yaml:12: broken",
   ]);
 });
@@ -284,12 +282,12 @@ describe("names of Object.prototype members", () => {
       );
 
     expect(problemsOf(load)).toEqual([
-      'test: unknown key "__proto__"',
-      'test: unknown key "constructor"',
-      'test: unknown key "toString.x"',
-      "argument --__proto__: unknown key",
-      "argument --toString: unknown key",
-      "argument --constructor: unknown key",
+      "test: unknown key",
+      "test: unknown key",
+      "test: unknown key",
+      "argument 1: unknown key",
+      "argument 2: unknown key",
+      "argument 3: unknown key",
     ]);
     unchanged();
   });

@@ -9,14 +9,15 @@ export interface ConfigurationValue {
   /** Matched against the declared keys ignoring case, and `-` and `_` within a segment. */
   readonly key: string;
   readonly text: string | readonly string[];
-  /** Where the value comes from, as an error names it: `env APP_PORT`. */
+  /** Where the value comes from, printed in an error as it is: `env APP_PORT`. It holds no undeclared name, which may be a secret. */
   readonly source: string;
 }
 
 export interface ConfigurationProblem {
+  /** The canonical name of the declared key or section, absent when the problem is about neither. */
   readonly key?: string;
   readonly source: string;
-  /** One whole line, naming the key and the source. */
+  /** One whole line, naming the source, and the key where there is one. */
   readonly message: string;
 }
 
