@@ -135,16 +135,16 @@ export async function readAnswer(response: HttpResponse, expected: ExpectedAnswe
     }
   }
 
+  // An event stream may send nothing for as long as it is open, so it is unexpected unread, accepted or not.
+  if (type === "text/event-stream") {
+    discard(raw.body);
+    throw unexpected("media-type");
+  }
+
   if (accepted !== undefined && matches(accepted, type)) {
     const body = isTextMediaType(accepted) ? await response.text() : await raw.blob();
     const empty = typeof body === "string" ? body === "" : body.size === 0;
     return answer(empty ? undefined : body);
-  }
-
-  // An event stream may send nothing for as long as it is open, so it is unexpected unread.
-  if (type === "text/event-stream") {
-    discard(raw.body);
-    throw unexpected("media-type");
   }
 
   // Any other body is unexpected unless it is empty. A problem is read whole, to be reported.

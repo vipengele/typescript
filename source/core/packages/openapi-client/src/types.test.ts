@@ -26,6 +26,7 @@ type HandWrittenApi = {
   "/images": { get: Shape<{ 200: { "image/*": Thing }; 404: { "image/*": NotFound } }> };
   "/text-refusal": { get: Shape<{ 200: { "*/*": Thing; "image/*": Thing }; 404: { "text/plain": string } }> };
   "/any-refusal": { get: Shape<{ 200: { "application/json": Thing; "text/csv": string }; 404: { "*/*": NotFound } }> };
+  "/events": { get: Shape<{ 200: { "Text/Event-Stream; charset=utf-8": string; "text/csv": string } }> };
   "/json-refusal": { get: Shape<{ 200: { "*/*": Thing }; 201: { "application/json": Thing }; 404: { "application/json": NotFound } }> };
 };
 type Shape<Answers extends OperationShape["answers"]> = {
@@ -272,6 +273,19 @@ describe("accept", () => {
       api.get("/export").accept("application/problem+json");
       // @ts-expect-error the Operation declares only JSON
       api.get("/things").accept("text/csv");
+    });
+  });
+});
+
+describe("accept of an event stream", () => {
+  test("does not compile, however the document writes it", () => {
+    checked(() => {
+      handWrittenApi.get("/events").accept("text/csv");
+
+      // @ts-expect-error an event stream has no end to read it to
+      handWrittenApi.get("/events").accept("Text/Event-Stream; charset=utf-8");
+      // @ts-expect-error nor under its bare name
+      handWrittenApi.get("/events").accept("text/event-stream");
     });
   });
 });

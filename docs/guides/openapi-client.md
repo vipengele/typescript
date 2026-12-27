@@ -257,7 +257,7 @@ accepted type, the refusal is typed as a `string` or `Blob` too.
 ### What the types say and what arrives
 
 - An empty body is `undefined`, whatever its media type, even where the type says otherwise. An event
-  stream (`text/event-stream`) the call does not accept is rejected unread, empty or not.
+  stream (`text/event-stream`) is rejected unread, empty or not, whatever `accept` names.
 - The `HttpClient`'s timeout ends when the response arrives, so a body that stalls is bounded only by
   `signal`.
 - `HEAD`, 204, 205 and 304 answers have an `undefined` body. `HEAD` and 304 answers are typed so.
@@ -411,4 +411,5 @@ test("a finished execution cannot be cancelled", async () => {
 - Cookie parameters are not written: a browser does not let code set them.
 - The styles `label` and `matrix`, `allowReserved`, parameters declared with `content`, and the method
   `TRACE` are not supported.
-- An event stream is read with the `HttpClient` directly.
+- An event stream cannot be accepted, so `accept("text/event-stream")` does not compile; read it with the
+  `HttpClient`.

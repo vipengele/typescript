@@ -135,10 +135,17 @@ type MediaTypeOf<Operation extends OperationShape, Status extends number> = Stat
 /** The media types of the successful answers. */
 export type SuccessMediaType<Operation extends OperationShape> = MediaTypeOf<Operation, SuccessStatus<Operation>>;
 
-/** The declared media types, of any answer, that are not JSON. */
+/** The members of `MediaType` that are an event stream, which has no end to read it to. */
+type EventStreamMediaType<MediaType> = MediaType extends string
+  ? Essence<MediaType> extends "text/event-stream"
+    ? MediaType
+    : never
+  : never;
+
+/** The declared media types, of any answer, that are neither JSON nor an event stream. */
 export type NonJsonMediaType<Operation extends OperationShape> = {
   [Status in keyof Operation["answers"]]: Exclude<
     keyof Operation["answers"][Status] & string,
-    JsonMediaType<keyof Operation["answers"][Status]>
+    JsonMediaType<keyof Operation["answers"][Status]> | EventStreamMediaType<keyof Operation["answers"][Status]>
   >;
 }[keyof Operation["answers"]];
