@@ -172,7 +172,9 @@ included. Each request writes one `http request` record at `info`, below the def
 the category `vipengele.httpserver` needs the level `info` as in the usage example. The record has
 `method`, `path` (no query, the secrets of any URL inside it redacted), `status` and `duration` in
 nanoseconds, which can be 0 on Workers, beside the context's `request_id`, `correlation_id` and other
-identity fields. A path parameter's value is in the path, decoded and unmasked.
+identity fields. A path parameter's value is in the path, decoded and unmasked: every
+server and proxy on the way can log a URL, so do not declare one that takes a credential, a reset token
+or a contact detail.
 
 A thrown error that is not a refusal is one `http handler error` record more, at `error`, as is the
 `cause` of a refusal whose status is 500 or more. An `Error`'s message and stack are written as thrown.

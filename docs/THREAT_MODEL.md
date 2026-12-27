@@ -65,6 +65,10 @@ party does not extend to the content of a change under review. That is untrusted
   Passing an email address, a name or another contact detail as an ID is the caller's error. The user ID
   given to `userPrincipal` is one such ID: it is on every record and event of its execution, unredacted
   (`observability/src/context-fields.ts`).
+- **The path of a request an HTTP server receives is logged and traced as sent, path parameter values
+  included.** HTTP servers and proxies are assumed to log the URLs they handle, so an API that takes a
+  credential, a reset token or a contact detail in its URL is the defect, and the record that shows the
+  path is not.
 - Attributes and an error's structured data are redacted by key with `secretKeys` before any processor,
   sink or transport sees them, and an error event's breadcrumbs before any processor or transport does
   (ADRs 0007, 0011, 0017, 0027). An application can replace the policy or switch it off.
@@ -79,8 +83,8 @@ party does not extend to the content of a change under review. That is untrusted
 - A verifier's refusal reason is for the application's log, never for the caller.
 - An HTTP server's access record holds the method, the path without the query and with the secrets of any
   URL inside it redacted, the status and the duration, beside the context's Request ID, correlation and
-  upstream IDs, execution and principal fields and, redacted, its properties. A path parameter's value is
-  in the path, decoded and unmasked (`httpserver/src/access-log.ts`).
+  upstream IDs, execution and principal fields and, redacted, its properties. The path is the
+  one sent, decoded, with the values of its parameters (`httpserver/src/access-log.ts`).
 - A server's span holds the method, the same path, the path template and the status, and the thrown error
   of a request that failed with a server error, redacted, URLs in its message and stack included, with
   the policy given to `serverTracing`: `secretKeys` by default, none with `null`. That policy redacts the
@@ -128,6 +132,7 @@ party does not extend to the content of a change under review. That is untrusted
 | Risk | Why it is accepted | Holds as long as |
 |---|---|---|
 | A secret written into a log message, or into the message or stack of an `Error`, reaches the sink as written | redaction works on keys and structure, and keeping secrets out of free text is the caller's (ADRs 0007, 0014) | the package README says so |
+| A credential, token or contact detail that an API takes in a request path is in the HTTP server's access record, error record and span | every server and proxy on the way is assumed to log URLs, so the defect is an API that puts one there | the query is not logged, and the secrets of a URL inside the path are redacted |
 | `secretKeys` misses plurals and run-together names such as `apikey` | whole-word matching gives the default a meaning that can be stated; an application adds its own spellings (ADR 0011) | an application can add to the policy |
 | With body logging on, a secret under an unlisted key and in no known shape is written | bodies are what a failed exchange is diagnosed from (ADR 0032) | body logging is off by default |
 | A console breadcrumb holds the logged text unredacted in memory, where a `beforeBreadcrumb` hook sees it | the text is redacted when an event attaches it (ADR 0028) | redaction runs before any transport |
