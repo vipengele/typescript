@@ -257,7 +257,17 @@ _Avoid_: undeclared answer (a call cannot tell what the document declares)
 
 **Schema Validator**:
 What decides whether a value satisfies a schema of an OpenAPI document. An HTTP server enforces the
-shape of requests and responses through one.
+shape of requests and responses through its own one, the same on every host.
+
+**Authenticator**:
+What says who the caller of an HTTP server is, from the request's credentials. Its principal becomes
+the Security Context of the request. It grants nothing.
+_Avoid_: ID Token Verifier (that judges one kind of token; an Authenticator may use one), auth
+
+**Authorizer**:
+What the application decides with whether an authenticated caller may run an Operation. It is given
+the Operation with the security the document declares; the server interprets none of it.
+_Avoid_: permissions, scopes (one thing an Authorizer may look at)
 
 **Carrier**:
 What actually threads a value across an async call chain on one runtime: `AsyncLocalStorage` on
