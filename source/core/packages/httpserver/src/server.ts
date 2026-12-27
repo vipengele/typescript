@@ -31,7 +31,7 @@ export class HttpServer {
     this.#answer = createPipeline(this.definition);
   }
 
-  /** Answers a request, as a host adapter does. It never rejects: a failure is a response. */
+  /** Answers a request, as a host adapter does. A failure is a response; only a throwing `Tracing` rejects. */
   handle(request: ServerRequest): Promise<Response> {
     return this.#answer(request);
   }

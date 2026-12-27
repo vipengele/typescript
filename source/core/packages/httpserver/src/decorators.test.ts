@@ -1,5 +1,5 @@
 import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { decoratedOperations } from "./decorators";
 import {
   DELETE,
@@ -178,4 +178,55 @@ it("accepts a method that names the type of its request", () => {
   decorator(Orders.prototype, "get", { value: Orders.prototype.get });
 
   expect(registered(new Orders())).toEqual(["GET /orders/{id}", "GET /orders/{id}"]);
+});
+
+// The calls are checked by `type-check`; running them only marks the methods.
+it("types a decorated method as itself and refuses a method that is no handler", () => {
+  type ById = HttpRequest<{ path: { id: string } }>;
+  class Orders {
+    async inferred() {
+      return { body: "orders" };
+    }
+    async response(_ctx: ExecutionContext, _request: HttpRequest): Promise<Response> {
+      return new Response();
+    }
+    async narrower(_ctx: ExecutionContext, _request: ById): Promise<HttpResponse<string>> {
+      return {};
+    }
+    async wrongRequest(_ctx: ExecutionContext, _request: string) {
+      return {};
+    }
+    async wrongContext(_ctx: string) {
+      return {};
+    }
+    async wrongResult() {
+      return "orders";
+    }
+    synchronous() {
+      return {};
+    }
+  }
+  const { inferred, response, narrower, wrongRequest, wrongContext, wrongResult, synchronous } = Orders.prototype;
+  const decorate = GET("/orders");
+  // biome-ignore lint/suspicious/noExplicitAny: a method context takes a method of any parameters.
+  const standard = <M extends (this: Orders, ...args: any) => any>() => context("orders", {}) as ClassMethodDecoratorContext<Orders, M>;
+
+  expectTypeOf(decorate(inferred, standard<typeof inferred>())).toEqualTypeOf<typeof inferred>();
+  expectTypeOf(decorate(response, standard<typeof response>())).toEqualTypeOf<typeof response>();
+  expectTypeOf(decorate(narrower, standard<typeof narrower>())).toEqualTypeOf<typeof narrower>();
+  expectTypeOf(decorate(Orders.prototype, "inferred", { value: inferred })).toEqualTypeOf<TypedPropertyDescriptor<typeof inferred>>();
+  expectTypeOf(decorate(Orders.prototype, "narrower", { value: narrower })).toEqualTypeOf<TypedPropertyDescriptor<typeof narrower>>();
+
+  // @ts-expect-error the request is no `HttpRequest`
+  decorate(wrongRequest, standard<typeof wrongRequest>());
+  // @ts-expect-error the first parameter is no `ExecutionContext`
+  decorate(wrongContext, standard<typeof wrongContext>());
+  // @ts-expect-error the result is no response
+  decorate(wrongResult, standard<typeof wrongResult>());
+  // @ts-expect-error the result is no promise
+  decorate(synchronous, standard<typeof synchronous>());
+  // @ts-expect-error the request is no `HttpRequest`
+  decorate(Orders.prototype, "wrongRequest", { value: wrongRequest });
+  // @ts-expect-error the result is no response
+  decorate(Orders.prototype, "wrongResult", { value: wrongResult });
 });

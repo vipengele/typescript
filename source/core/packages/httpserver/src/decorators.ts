@@ -1,5 +1,6 @@
+import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { HttpServerConfigError } from "./errors";
-import type { Handler, RequestShape } from "./handler";
+import type { Handler, HttpRequest } from "./handler";
 
 // `Symbol.for` gives every copy of the package the same key, so a builder of one copy reads what a
 // decorator of another stored.
@@ -7,7 +8,9 @@ const OPERATIONS: unique symbol = Symbol.for("vipengele:httpserver:operations");
 
 type Operation = { readonly method: string; readonly path: string };
 
-type Method<This, T extends RequestShape, R> = (this: This, ...args: Parameters<Handler<T, R>>) => ReturnType<Handler<T, R>>;
+// A handler whatever request shape it names: `any` admits a parameter typed with any `HttpRequest`.
+// biome-ignore lint/suspicious/noExplicitAny: `RequestShape` admits no parameter that names a narrower shape.
+type Method<This> = (this: This, ctx: ExecutionContext, request: HttpRequest<any>) => ReturnType<Handler>;
 
 type Decorated = { [OPERATIONS]?: readonly Operation[] };
 
@@ -16,15 +19,13 @@ type Decorated = { [OPERATIONS]?: readonly Operation[] };
  * `experimentalDecorators`.
  */
 export interface OperationDecorator {
-  <This, T extends RequestShape, R>(
-    method: Method<This, T, R>,
-    context: ClassMethodDecoratorContext<This, Method<This, T, R>>,
-  ): Method<This, T, R>;
-  <This, T extends RequestShape, R>(
+  // `M` is the method's own type, which the decorator returns.
+  <This, M extends Method<This>>(method: M, context: ClassMethodDecoratorContext<This, M>): M;
+  <This, M extends Method<This>>(
     target: object,
     propertyKey: string | symbol,
-    descriptor: TypedPropertyDescriptor<Method<This, T, R>>,
-  ): TypedPropertyDescriptor<Method<This, T, R>>;
+    descriptor: TypedPropertyDescriptor<M>,
+  ): TypedPropertyDescriptor<M>;
 }
 
 function decoratorOf(method: string): (path: string) => OperationDecorator {

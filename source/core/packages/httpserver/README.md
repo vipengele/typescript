@@ -18,7 +18,7 @@ it. ESM only, side-effect free. It runs in Node 24+, the browser and workerd (wi
 
 ```ts
 import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
-import { GET, type HttpRequest, type HttpResponse, HttpServer, RequestRefusedError } from "@vipengele/ts-core-httpserver";
+import { GET, type HttpRequest, HttpServer, RequestRefusedError } from "@vipengele/ts-core-httpserver";
 import { toWorker } from "@vipengele/ts-core-httpserver/cloudflare";
 import { serverTracing } from "@vipengele/ts-core-httpserver/otel";
 import { createConsoleSink, Logging } from "@vipengele/ts-core-observability/logger";
@@ -43,7 +43,7 @@ class Pets {
   readonly #names = new Map([["1", "Rex"]]);
 
   @GET("/pets/{id}")
-  async get(_ctx: ExecutionContext, { path }: HttpRequest<{ path: { id: string } }>): Promise<HttpResponse<{ name: string }> | Response> {
+  async get(_ctx: ExecutionContext, { path }: HttpRequest<{ path: { id: string } }>) {
     const name = this.#names.get(path.id);
     if (name === undefined) {
       throw new RequestRefusedError({ status: 404, code: "pet_not_found", message: "no such pet" });
@@ -78,9 +78,7 @@ export default toWorker(server);
 | `build()` | Returns the `HttpServer`. |
 
 The decorators `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` and `OPTIONS` work under the standard
-dialect and under `experimentalDecorators`. A decorated method states its return type, such as
-`Promise<HttpResponse<R> | Response>`: a narrower or inferred one does not type-check. A static or private method
-cannot be decorated.
+dialect and under `experimentalDecorators`. A static or private method cannot be decorated.
 
 `server.handle({ method, target, headers, body })` answers one request, as `toWorker` does with each.
 `target` is the request target as the host received it.
