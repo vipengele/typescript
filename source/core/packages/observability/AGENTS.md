@@ -101,7 +101,8 @@ package built first (`turbo.json` here, and the `setup` step in `.lydite/compone
   hands `fn` a context holding the new span. Its `redaction` option defaults to `secretKeys`; the
   logger's and reporter's policies are not picked up.
 - A thrown error is serialized with no string limit, redacted, and its `message` and `stack` passed
-  through `redactUrlsInText`, which truncates after redacting.
+  through `redactUrlsInText`, which truncates after redacting. `recordFailure` does this and is
+  framework-internal: exported from the sub-path for `serverTracing` in `@vipengele/ts-core-httpserver`.
 - `@opentelemetry/api` is imported at runtime only here; `isolation.node.test.ts` bundles the built
   `dist/` to prove `./logger` and `./errors` load without it.
 

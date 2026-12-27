@@ -233,6 +233,25 @@ importers:
         specifier: 6.2.9
         version: 6.2.9
 
+  packages/httpserver:
+    dependencies:
+      '@vipengele/ts-core-common':
+        specifier: workspace:*
+        version: link:../common
+      '@vipengele/ts-core-observability':
+        specifier: workspace:*
+        version: link:../observability
+      '@vipengele/ts-core-redaction':
+        specifier: workspace:*
+        version: link:../redaction
+    devDependencies:
+      '@opentelemetry/api':
+        specifier: 1.10.0
+        version: 1.10.0
+      '@vipengele/ts-core-http':
+        specifier: workspace:*
+        version: link:../http
+
   packages/observability:
     dependencies:
       '@vipengele/ts-core-common':

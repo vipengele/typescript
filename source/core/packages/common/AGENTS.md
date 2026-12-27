@@ -44,6 +44,8 @@ A sub-path needs both a `tsup.config.ts` `entry` and a `package.json` `exports` 
 - `contextProperties` and `contextBreadcrumbs` are framework-internal: exported from the sub-path,
   not re-exported by `@vipengele/ts`.
 - `contextKey` reserves `RESOURCE_KEYS` (`scope/resource.ts`) and the names a record writes for itself.
+- `headers.ts` is where the four correlation header names are spelled; `ts-core-http` and
+  `ts-core-httpserver` import them. They are framework-internal too.
 - `./testing` exports `resetRootContext`. `copies.node.test.ts` exercises two package copies through
   `vi.resetModules`, which gives a second module instance under Node only.
 

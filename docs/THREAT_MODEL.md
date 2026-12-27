@@ -8,15 +8,17 @@ Package paths are under `source/core/packages/`. ADR numbers refer to [adr/](adr
 
 ## What this is and where it runs
 
-A set of TypeScript libraries published to the public npm registry. They run inside somebody else's
-application, in a browser page or worker, in Node and in workerd, with whatever that process or page
-can already do. Nothing here is deployed and nothing listens on a network. The repository also holds the
-workflow that publishes the packages.
+A set of TypeScript libraries published to the public npm registry, private packages excepted. They run
+inside somebody else's application, in a browser page or worker, in Node and in workerd, with whatever
+that process or page can already do. Nothing here is deployed. `httpserver` answers the requests an
+application's host hands it, so in such an application anyone who can reach the host reaches it. The
+repository also holds the workflow that publishes the packages.
 
 ## What we protect
 
 1. The published packages: a release runs in every application that installs it.
-2. The access decision of `@vipengele/ts-core-auth`, which can be an application's whole access control.
+2. The access decision of `@vipengele/ts-core-auth`, which can be an application's whole access control,
+   and that `@vipengele/ts-core-httpserver` runs no handler of an Operation that declares security.
 3. The credentials applications hand to the HTTP client: OAuth2 client secrets, access tokens and
    refresh cookies.
 4. Secrets and personal data in what the logger, the reporter and the tracing helpers write or send.
@@ -25,14 +27,15 @@ workflow that publishes the packages.
 ## Who is trusted
 
 - **The application that uses a package**, with everything it configures: options, policies, processors,
-  detectors, an injected `fetch`. So is every script on its page and all code in its process, which share
+  detectors, an injected `fetch`, a server's documents, handlers and health checks. So is every script on its page and all code in its process, which share
   the global object, the browser storage and the channel between tabs with these packages.
 - **The application, to choose which hosts are called.** The HTTP client sends a request to the address it
   is given. What it guarantees is that a bearer token stays on the configured origin.
 - **The repository's maintainers, and the operator** who runs and configures the application.
 - **The owner's own tools** in CI: `gt`, `toleo`, `lydite` and `agentic-toolkit`.
 
-Pull request content, forks, issue text and anything fetched from the network are not trusted. Trust in a
+Pull request content, forks, issue text, anything fetched from the network and every request an HTTP
+server receives are not trusted. Trust in a
 party does not extend to the content of a change under review. That is untrusted whoever wrote it.
 
 ## Untrusted input
@@ -41,6 +44,11 @@ party does not extend to the content of a change under review. That is untrusted
 |---|---|---|
 | An identity token a caller presents | `auth/src/google/id-token-verifier.ts` | accepted only when every check passes; no option skips one (ADR 0042) |
 | Correlation and upstream IDs from a caller | `common/src/execution-context/validation.ts` | a malformed value is ignored; they are labels a caller claims and never decide access (ADR 0043) |
+| The target and method of a request to an HTTP server | `httpserver/src/pipeline.ts`, `httpserver/src/routing/` | the path is matched against the declared ones in linear time and decoded after matching; a broken escape is 400; an undeclared path is 404 and an undeclared method 405, or, where any operation is secured, both are the 401 of a secured operation, so that a caller cannot map which paths exist; the query is not read. A handler gets path values as decoded strings, checked against no schema |
+| `X-Correlation-Id`, `X-Upstream-Id`, `X-Upstream-Service` and `X-Request-Id` of such a request | `httpserver/src/request-context.ts` | a malformed value is ignored, and a new Request ID drawn; they are labels and never decide access |
+| `traceparent`, `tracestate` and whatever else the application's propagator reads, with `./otel` | `httpserver/src/otel/server-tracing.ts` | the server span starts a new trace and only links to the caller's span, when that is valid, so a caller chooses neither the trace nor its sampling; `continueTrace`, off by default and for servers only trusted callers reach, continues the caller's trace, sampling flag included; the caller's baggage is dropped either way; headers the propagator throws on are ignored; they are not read when a span is active already |
+| Any other header of such a request, `Host`, `Origin`, `Authorization` and `Cookie` included | `httpserver/src/pipeline.ts` | not read by the server, which checks no host or origin, and given to no handler; a `Tracing` given to the builder receives them all |
+| The body of such a request | `httpserver/src/cloudflare/to-worker.ts` | not read by the server, and no handler is given it |
 | Text and values an application logs, reports or redacts | `observability/src/logger/emit.ts`, `observability/src/errors/pipeline.ts`, `redaction/src/` | bounded, made JSON-safe and redacted; a string cannot make a built-in detector backtrack without limit (ADRs 0007, 0014) |
 | A value an application puts in a path parameter of the OpenAPI client | `openapi-client/src/parameters.ts` | percent-encoded, and a segment it would leave empty, `.` or `..` is refused before anything is sent, so it cannot change the route |
 | A problem body a server answers the OpenAPI client with | `openapi-client/src/answer.ts` | kept only when it parses to a JSON object, in a non-enumerable `problem` of the error, so it is in neither the message nor what logging or serializing the error writes (`openapi-client/src/errors.ts`); the HTTP client's body logging, when the application turns it on, redacts it like any body (ADR 0032) |
@@ -51,12 +59,17 @@ party does not extend to the content of a change under review. That is untrusted
 ## Logs, errors and telemetry
 
 - Opaque internal IDs may be logged. A request or user object may be logged only when redacted.
-  Credentials, session and reset tokens, and contact details, email addresses included, never are. An IP
-  address may appear in a server log or an audit record.
+  Credentials, session and reset tokens, and contact details, email addresses included, never are, except
+  where a caller put one in the path of a request an HTTP server receives, as the rule on request paths
+  below says. An IP address may appear in a server log or an audit record.
 - **Every API method that takes an ID assumes it receives an opaque ID, so that ID is safe to log.**
   Passing an email address, a name or another contact detail as an ID is the caller's error. The user ID
   given to `userPrincipal` is one such ID: it is on every record and event of its execution, unredacted
   (`observability/src/context-fields.ts`).
+- **The path of a request an HTTP server receives is logged and traced as sent, path parameter values
+  included.** HTTP servers and proxies are assumed to log the URLs they handle, so an API that takes a
+  credential, a reset token or a contact detail in its URL is the defect, and the record that shows the
+  path is not.
 - Attributes and an error's structured data are redacted by key with `secretKeys` before any processor,
   sink or transport sees them, and an error event's breadcrumbs before any processor or transport does
   (ADRs 0007, 0011, 0017, 0027). An application can replace the policy or switch it off.
@@ -69,6 +82,21 @@ party does not extend to the content of a change under review. That is untrusted
 - URLs in free text are redacted before the text is truncated and before value detectors run over it. A
   cut or a detector that comes first can hide a password from the scan.
 - A verifier's refusal reason is for the application's log, never for the caller.
+- An HTTP server's access record holds the method, the path without the query and with the secrets of any
+  URL inside it redacted, the status and the duration, beside the context's Request ID, correlation and
+  upstream IDs, execution and principal fields and, redacted, its properties. The path is the
+  one sent, decoded, with the values of its parameters (`httpserver/src/access-log.ts`).
+- A server's span holds the method, the same path, the path template and the status, and the thrown error
+  of a request that failed with a server error, redacted, URLs in its message and stack included, with
+  the policy given to `serverTracing`: `secretKeys` by default, none with `null`. That policy redacts the
+  URLs inside the path too, on top of `secretKeys`. Of the request's headers it holds the caller's trace
+  context alone, as its link or parent, and of the query nothing
+  (`httpserver/src/otel/server-tracing.ts`).
+- The text of an unexpected error of a handler is logged and never answered. A `RequestRefusedError`'s
+  `message` and `errors` are answered, its `cause` is not (`httpserver/src/pipeline.ts`).
+- The health endpoints are open to anyone, and each request runs the checks, so a flood loads what they
+  reach; [issue #283](https://github.com/vipengele/typescript/issues/283) tracks it. A failed check's
+  name and error are logged, and the answer is one word (`httpserver/src/health/health.ts`).
 
 ## Mechanisms to reuse
 
@@ -105,6 +133,7 @@ party does not extend to the content of a change under review. That is untrusted
 | Risk | Why it is accepted | Holds as long as |
 |---|---|---|
 | A secret written into a log message, or into the message or stack of an `Error`, reaches the sink as written | redaction works on keys and structure, and keeping secrets out of free text is the caller's (ADRs 0007, 0014) | the package README says so |
+| A credential, token or contact detail that an API takes in a request path is in the HTTP server's access record, error record and span | every server and proxy on the way is assumed to log URLs, so the defect is an API that puts one there | the query is not logged, and the secrets of a URL inside the path are redacted |
 | `secretKeys` misses plurals and run-together names such as `apikey` | whole-word matching gives the default a meaning that can be stated; an application adds its own spellings (ADR 0011) | an application can add to the policy |
 | With body logging on, a secret under an unlisted key and in no known shape is written | bodies are what a failed exchange is diagnosed from (ADR 0032) | body logging is off by default |
 | A console breadcrumb holds the logged text unredacted in memory, where a `beforeBreadcrumb` hook sees it | the text is redacted when an event attaches it (ADR 0028) | redaction runs before any transport |

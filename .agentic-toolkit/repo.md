@@ -53,7 +53,9 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     Security Context (`authenticate` with `userPrincipal`/`systemPrincipal`), a held span (`withSpan`)
     and a breadcrumb trail; its errors carry a `code` and a guard, and `./testing`'s
     `resetRootContext` replaces the root. There is no ambient scope: every logger call
-    and error capture takes an `ExecutionContext` first, and `contextProperties`/`contextBreadcrumbs` are framework-internal.
+    and error capture takes an `ExecutionContext` first, and `contextProperties`/`contextBreadcrumbs` are framework-internal,
+    as are the header names `CORRELATION_ID_HEADER`, `UPSTREAM_ID_HEADER`, `UPSTREAM_SERVICE_HEADER` and
+    `REQUEST_ID_HEADER`.
   - `packages/redaction` — `@vipengele/ts-core-redaction`: the reusable redaction library. A `RedactionPolicy` matches keys by exact string, regex or
     `{ segments }` (word-segment match), carves exceptions out with `except`, and composes through
     `composePolicies`; `secretKeys` is the frozen preset (ADR-0011). `redactUrl`,
@@ -190,6 +192,26 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     (`openapi-client.unexpected-answer`) keeps `problem` and `headers` non-enumerable. Nothing checks
     an answer against its type. It depends on `@vipengele/ts-core-common` and
     `@vipengele/ts-core-http`.
+  - `packages/httpserver` — `@vipengele/ts-core-httpserver`: an HTTP server that binds OpenAPI 3.1
+    documents to handlers and serves their operations and its health endpoints, nothing else
+    (ADR-0044, ADR-0047). It is `"private": true`, so the release workflow does not publish it.
+    `HttpServer.builder()` takes already parsed `documents`, decorated `controllers` (`GET` through
+    `OPTIONS`, both decorator dialects), `handler(method, path, fn)`, `catchAll`, `liveness` and
+    `readiness` checks, `logger` and `tracing`; `build()` throws `HttpServerStartupError`
+    (`httpserver.startup`) listing every problem of the documents and handlers, and builder misuse is
+    `HttpServerConfigError` (`httpserver.config`). `handle({ method, target, headers, body })` is what
+    a host adapter calls. A handler takes an `ExecutionContext` and the request, of which only the
+    decoded path parameters and the matched operation are filled and the body is unread, and refuses by
+    throwing `RequestRefusedError`, answered as problem details; nothing is checked against the
+    document's schemas. An operation with declared `security` answers 401, as unknown paths and
+    undeclared methods then do too, and no `Host` or `Origin` is checked. `/livez` and `/readyz` need no credentials. Each request has a Unit of Work continuing the
+    three inbound correlation headers, a Request ID and one `info` access record. `./cloudflare`'s
+    `toWorker(server)` returns `{ fetch }`; `./otel`'s `serverTracing()` opens one server span per
+    request, in a new trace linked to the caller's unless `continueTrace` is set, with
+    `@opentelemetry/api` an optional peer. Its contract cases in `src/contract/` are
+    copied from the Go server and changed in both repositories together. It depends on
+    `@vipengele/ts-core-common`, `@vipengele/ts-core-observability` and `@vipengele/ts-core-redaction`,
+    and the umbrella does not re-export it.
 - `source/ts/` — `@vipengele/ts`, the framework's batteries-included umbrella package
   (`packages/ts/`, nested so `release.yml`'s publish-order globbing sees it). Its name is a
   deliberate exception to the `@vipengele/ts-<project>-<package>` convention (ADR-0003). It
@@ -202,7 +224,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
   `ZoneResolutionError` and `DateSegment`, `DateSegmentType`, `DateTimeSegment`, `DateTimeSegmentType`, `TimeSegment`, `TimeSegmentType`, `DateTimeTryParseResult`,
   `Disambiguation`, `IsoDayOfWeek`, `ZonedDateTimeOptions`) from its `./types/date-time` sub-path, the types `Breadcrumb` and
   `BreadcrumbInput`, `Scope` from its `./scope` sub-path, and every public name of its `./execution-context`
-  sub-path (all but the framework-internal `contextProperties` and `contextBreadcrumbs`), and `redact`,
+  sub-path (all but the framework-internal `contextProperties`, `contextBreadcrumbs` and header names), and `redact`,
   `secretKeys`, `composePolicies`, `redactUrl`, `redactQueryString`, `redactHeaders`, `maskKeepLast` and `pseudonymize`, the value
   detectors `valueDetectors`, `jwt`, `bearerToken`, `creditCard`, `email`, `awsAccessKey`,
   `githubToken` and `stripeKey` (with `RedactionPolicy`, `KeyMatcher`, `Detector`, `RedactOptions`,
@@ -238,8 +260,9 @@ Every package runs unchanged in the browser and in Node 24+. `vitest.shared.ts` 
 `*.test.ts` in both a `node` and a `chromium` Vitest project; a suite that only makes sense in one
 runtime is named `*.node.test.ts` or `*.browser.test.ts`. Coverage is the union of both runs.
 Runtime-specific code is chosen by feature detection or conditional `exports`, never by assuming
-`window` or `process` exists. workerd is exercised for `ts-core-auth` and `ts-core-observability`
-alone, each by a `*.node.test.ts` test that runs the built package in the `workerd` binary.
+`window` or `process` exists. workerd is exercised for `ts-core-auth`, `ts-core-httpserver` and
+`ts-core-observability` alone, each by a `*.node.test.ts` test that runs the built package in the
+`workerd` binary.
 `@vipengele/ts-core-common/runtime` (`detectRuntime`,
 `detectCapability`) is where that detection lives.
 
