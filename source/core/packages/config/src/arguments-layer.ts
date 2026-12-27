@@ -6,8 +6,8 @@ import type { ConfigurationLayer, ConfigurationProblem, ConfigurationValue } fro
  * argument as its value. A repeated key takes the last. `aliases` maps an argument name, without its
  * dashes, to a key.
  *
- * A problem names an argument up to its `=`, or by its position when it does not start with `--`: any
- * other text of the command line may be a secret.
+ * A problem names an argument up to its `=`, or by its position when its text may be a secret: when it
+ * does not start with `--`, or when it stands where a value is expected and names no declared key.
  */
 export function argumentsLayer(args: readonly string[], options: { aliases?: Readonly<Record<string, string>> } = {}): ConfigurationLayer {
   const aliases = new Map(Object.entries(options.aliases ?? {}).map(([name, key]) => [matchedKey(name), key]));
@@ -16,6 +16,7 @@ export function argumentsLayer(args: readonly string[], options: { aliases?: Rea
       const match = keyMatcher(keys);
       const values = new Map<string, ConfigurationValue>();
       const problems: ConfigurationProblem[] = [];
+      let valueExpected = false;
       for (let index = 0; index < args.length; index++) {
         const argument = args[index] as string;
         if (!argument.startsWith("--")) {
@@ -27,15 +28,22 @@ export function argumentsLayer(args: readonly string[], options: { aliases?: Rea
         const equals = argument.indexOf("=");
         const name = argument.slice(2, equals < 0 ? undefined : equals);
         const key = aliases.get(matchedKey(name)) ?? name;
-        const source = `argument --${name}`;
-        const found = match(key);
+        let found = match(key);
+        // Where a value is expected, a name that is not a declared key may be that value.
+        const secret = valueExpected && found?.kind !== "value";
+        if (secret) {
+          found = undefined;
+        }
+        const source = secret ? `argument ${index + 1}` : `argument --${name}`;
         const next = args[index + 1];
         const following = next === undefined || next.startsWith("--") ? undefined : next;
+        const isBoolean = found?.kind === "value" && found.key.type === "boolean";
+        valueExpected = equals < 0 && !isBoolean && following === undefined;
 
         let text: string;
         if (equals >= 0) {
           text = argument.slice(equals + 1);
-        } else if (found?.kind === "value" && found.key.type === "boolean") {
+        } else if (isBoolean) {
           text = "true";
         } else if (following !== undefined) {
           text = following;

@@ -53,6 +53,42 @@ describe("errors", () => {
     expect(problemsOf(() => load(args))).toEqual([problem]);
   });
 
+  describe.each([
+    ["a PEM key", "-----BEGIN PRIVATE KEY-----\nMIIEsecret"],
+    ["a PEM key with padding", "-----BEGIN PRIVATE KEY-----\nMIIEsecret="],
+    ["a token", "--abcDEF123"],
+    ["a token under a declared key's name", "--name.abcDEF123"],
+    ["a token under a section's name", "--server.abcDEF123"],
+  ])("%s given as the value of an argument", (_, secret) => {
+    test.each(["--name", "--nmae", "--server", "--name.first"])("after %s is named by its position", (argument) => {
+      const reading = argumentsLayer([argument, secret]).read([
+        { key: "name", type: "string" },
+        { key: "server.port", type: "number" },
+      ]);
+
+      expect(reading.problems[1]).toEqual({ source: "argument 2", message: "argument 2: unknown key" });
+      expect(JSON.stringify(reading)).not.toMatch(/PRIVATE KEY|MIIE|abcDEF/);
+    });
+  });
+
+  test("each of a chain of possible values is named by its position", () => {
+    expect(problemsOf(() => load(["--name", "--abc", "--server", "--def", "value", "--ghi"]))).toEqual([
+      "argument --name: missing value",
+      "argument 2: unknown key",
+      "argument 3: unknown key",
+      "argument 4: unknown key",
+      "argument --ghi: unknown key",
+    ]);
+  });
+
+  test("a declared key or alias where a value is expected is read as an argument", () => {
+    expect(problemsOf(() => load(["--nmae", "--port=abc", "--nmae", "--debug"], { port: "server.port" }))).toEqual([
+      "argument --nmae: unknown key",
+      "argument --nmae: unknown key",
+      'server.port: invalid number "abc" from argument --port',
+    ]);
+  });
+
   test("an alias of an undeclared key is unknown", () => {
     expect(problemsOf(() => load(["--p=1"], { p: "nope" }))).toEqual(["argument --p: unknown key"]);
   });

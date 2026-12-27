@@ -71,8 +71,9 @@ party does not extend to the content of a change under review. That is untrusted
 - A verifier's refusal reason is for the application's log, never for the caller.
 - A configuration error quotes a value only in a type error, JSON-escaped and cut to its first 100
   characters. Every other problem names a key, a line or an argument, the last up to its `=`, or by
-  its position when it does not start with `--` (`config/src/load-configuration.ts`,
-  `config/src/arguments-layer.ts`, ADR 0047).
+  its position when it does not start with `--`, or stands where a value is expected and names no
+  declared key or alias (`config/src/load-configuration.ts`, `config/src/arguments-layer.ts`,
+  ADR 0047).
 
 ## Mechanisms to reuse
 

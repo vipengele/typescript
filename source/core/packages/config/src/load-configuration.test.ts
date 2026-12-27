@@ -239,7 +239,7 @@ describe("names of Object.prototype members", () => {
       loadConfiguration(
         { a: 1 },
         layerOf(JSON.parse('{"__proto__": "1", "constructor": "2", "toString.x": "3"}') as Record<string, string>),
-        argumentsLayer(["--__proto__=1", "--constructor", "--toString=1"], { aliases: {} }),
+        argumentsLayer(["--__proto__=1", "--toString=1", "--constructor"], { aliases: {} }),
       );
 
     expect(problemsOf(load)).toEqual([
@@ -247,8 +247,8 @@ describe("names of Object.prototype members", () => {
       'test: unknown key "constructor"',
       'test: unknown key "toString.x"',
       "argument --__proto__: unknown key",
-      "argument --constructor: unknown key",
       "argument --toString: unknown key",
+      "argument --constructor: unknown key",
     ]);
     unchanged();
   });

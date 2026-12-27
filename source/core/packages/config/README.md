@@ -74,7 +74,8 @@ that is not a string is ignored.
 Reads `--key=value`, `--key value`, and `--key` alone for a boolean, which never takes the next
 argument. A repeated key takes the last. `options.aliases` maps an argument name, without its dashes,
 to a key. An unknown key, a missing value, a single dash and a positional argument are errors. So is
-an argument that starts with `--` where a value is expected.
+an argument that starts with `--` where a value is expected. If it names no declared key or alias, the
+error names it by its position, since it may be a secret.
 
 ### `yamlFileLayer(path)`
 

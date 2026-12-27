@@ -136,7 +136,9 @@ argument 2: single-dash arguments are not accepted
 
 A type error quotes the value, JSON-escaped and cut to 100 characters. A secret given to a key of
 another type therefore appears in the error. No other problem quotes a value: an argument is named up
-to its `=`, or by its position.
+to its `=`, or by its position. It is named by its position when it does not start with `--`, or when
+it starts with `--`, names no declared key or alias, and follows an argument without `=` that still
+wants a value, a boolean wanting none. A secret that starts with `--` is therefore not printed.
 
 ## Workers
 
