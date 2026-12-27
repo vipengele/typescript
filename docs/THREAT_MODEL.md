@@ -59,8 +59,9 @@ party does not extend to the content of a change under review. That is untrusted
 ## Logs, errors and telemetry
 
 - Opaque internal IDs may be logged. A request or user object may be logged only when redacted.
-  Credentials, session and reset tokens, and contact details, email addresses included, never are. An IP
-  address may appear in a server log or an audit record.
+  Credentials, session and reset tokens, and contact details, email addresses included, never are, except
+  where a caller put one in the path of a request an HTTP server receives, as the rule on request paths
+  below says. An IP address may appear in a server log or an audit record.
 - **Every API method that takes an ID assumes it receives an opaque ID, so that ID is safe to log.**
   Passing an email address, a name or another contact detail as an ID is the caller's error. The user ID
   given to `userPrincipal` is one such ID: it is on every record and event of its execution, unredacted
