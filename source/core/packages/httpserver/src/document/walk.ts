@@ -1,4 +1,5 @@
 import type { StartupProblemKind } from "../errors";
+import { HEALTH_PATHS } from "../health/health";
 import { child, follow, isObject, type JsonObject, type Located, named, own, resolveReference, withoutExtensions } from "./json";
 import { parsePathTemplate } from "./path-template";
 
@@ -345,7 +346,7 @@ function checkPaths(paths: JsonObject, pointer: string, invalid: Invalid, { repo
   const shapesSeen = new Map<string, string>();
   for (const [path] of withoutExtensions(paths)) {
     const at = child(pointer, path);
-    if (path === "/livez" || path === "/readyz") {
+    if (HEALTH_PATHS.has(path)) {
       report("reserved_path", at, `${path} is reserved for health checks`);
     }
     const template = parsePathTemplate(path);

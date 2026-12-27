@@ -29,6 +29,12 @@
   },
   "overrides": [
     {
+      "includes": ["**/httpserver/src/contract/*.json"],
+      "formatter": {
+        "enabled": false
+      }
+    },
+    {
       "includes": ["**/types/numeric/index.ts"],
       "linter": {
         "rules": {
