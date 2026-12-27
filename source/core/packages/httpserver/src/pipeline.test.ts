@@ -1,4 +1,6 @@
+// biome-ignore-all lint/security/noSecrets: made-up credentials, which the redaction under test must remove
 import { ExecutionContext, requestIdKey } from "@vipengele/ts-core-common/execution-context";
+import { HttpClient } from "@vipengele/ts-core-http";
 import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Handler, HttpServer, RequestRefusedError, type ServerRequest } from "./index";
@@ -28,20 +30,26 @@ const document = {
 };
 
 const sink = createTestSink();
-const logger = Logging.createProvider((b) => b.ignoreEnvironment().addSink(sink).redaction(null)).logger("test");
+const logger = Logging.createProvider((b) => b.ignoreEnvironment().addLevels({ "*": "info" }).addSink(sink).redaction(null)).logger("test");
 
 function serverOf(catchAll: Handler) {
   sink.clear();
   return HttpServer.builder().documents(document).catchAll(catchAll).logger(logger).build();
 }
 
-const request = (method: string, target: string): ServerRequest => ({ method, target, headers: new Headers() });
+const request = (method: string, target: string, headers?: HeadersInit): ServerRequest => ({
+  method,
+  target,
+  headers: new Headers(headers),
+});
 
 const ask = (catchAll: Handler, method = "GET", target = "/pets") => serverOf(catchAll).handle(request(method, target));
 
 const warning = "every request to a secured operation is answered 401: the server needs an authenticator and an authorizer";
 
 const errorRecords = () => sink.records.filter((record) => record.level === "error");
+
+const accessRecords = () => sink.records.filter((record) => record.message === "http request");
 
 describe("HttpServer.handle", () => {
   afterEach(() => {
@@ -94,6 +102,18 @@ describe("HttpServer.handle", () => {
   });
 
   it.each([
+    ["GET", "/livez", "http.health"],
+    ["POST", "/readyz?full=1", "http.health"],
+    ["GET", "/nowhere", "http.unmatched"],
+    ["DELETE", "/pets", "http.unmatched"],
+    ["GET", "/secret", "GET /secret"],
+  ])("records %s %s under the entry point %s", async (method, target, entryPoint) => {
+    await ask(async () => ({}), method, target);
+
+    expect(accessRecords()).toMatchObject([{ execution_context: { entry_point: entryPoint } }]);
+  });
+
+  it.each([
     ["GET", "/nowhere", 404, "Not Found", "not_found", "not found", "/nowhere"],
     ["GET", "/livez", 404, "Not Found", "not_found", "not found", "/livez"],
     ["OPTIONS", "*", 404, "Not Found", "not_found", "not found", "*"],
@@ -141,7 +161,9 @@ describe("HttpServer.handle", () => {
     await server.handle(request("GET", "/pets"));
     await server.handle(request("GET", "/secret"));
 
-    expect(sink.records.map(({ level, message }) => [level, message])).toEqual([["warn", warning]]);
+    expect(sink.records.filter((record) => record.level !== "info").map(({ level, message }) => [level, message])).toEqual([
+      ["warn", warning],
+    ]);
   });
 
   it("warns through its own category without a logger, and only where an operation is secured", async () => {
@@ -154,14 +176,16 @@ describe("HttpServer.handle", () => {
       .catchAll(async () => ({}))
       .build()
       .handle(request("GET", "/a"));
-    expect(sink.records).toEqual([]);
+    expect(sink.records.filter((record) => record.level === "warn")).toEqual([]);
 
     await HttpServer.builder()
       .documents(document)
       .catchAll(async () => ({}))
       .build()
       .handle(request("GET", "/a"));
-    expect(sink.records.map(({ category, message }) => [category, message])).toEqual([["vipengele.httpserver", warning]]);
+    expect(sink.records.filter((record) => record.level === "warn").map(({ category, message }) => [category, message])).toEqual([
+      ["vipengele.httpserver", warning],
+    ]);
   });
 
   it("prefers the handler of an operation to the catchAll", async () => {
@@ -194,10 +218,52 @@ describe("HttpServer.handle", () => {
     expect([response.status, response.body, response.headers.get("Content-Type")]).toEqual([status, null, null]);
   });
 
-  it("passes on a Response", async () => {
-    const answered = new Response("hello", { status: 202 });
+  it("sends the status, headers and body of a Response, under the Request ID of the request", async () => {
+    const headers = new Headers({ "X-A": "1", "X-Request-Id": "of-the-handler" });
+    headers.append("Set-Cookie", "a=1");
+    headers.append("Set-Cookie", "b=2");
+    const answered = new Response("hello", { status: 202, headers });
 
-    expect(await ask(async () => answered)).toBe(answered);
+    const response = await serverOf(async () => answered).handle(request("GET", "/pets", { "X-Request-Id": "abc" }));
+
+    expect([response.status, response.headers.get("X-A"), response.headers.get("X-Request-Id")]).toEqual([202, "1", "abc"]);
+    // A browser keeps no Set-Cookie on a Response, so there both are empty.
+    expect(response.headers.getSetCookie()).toEqual(answered.headers.getSetCookie());
+    expect(await response.text()).toBe("hello");
+  });
+
+  it("adds the Request ID to a Response with immutable headers", async () => {
+    const response = await ask(async () => Response.redirect("http://example.com/", 302));
+
+    expect([response.status, response.headers.get("Location")]).toEqual([302, "http://example.com/"]);
+    expect(response.headers.get("X-Request-Id")).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it("answers one Response to two requests under the Request ID of each", async () => {
+    const shared = new Response(null, { status: 204 });
+    const server = serverOf(async () => shared);
+
+    const answers = await Promise.all(["a", "b"].map((id) => server.handle(request("GET", "/pets", { "X-Request-Id": id }))));
+
+    expect(answers.map((response) => response.headers.get("X-Request-Id"))).toEqual(["a", "b"]);
+  });
+
+  it.each([
+    ["a status no response is built with", async () => Response.error()],
+    [
+      "a body already read",
+      async () => {
+        const read = new Response("hello");
+        await read.text();
+        return read;
+      },
+    ],
+  ])("answers 500 and logs once for a Response with %s", async (_, handler) => {
+    const response = await ask(handler);
+
+    expect([response.status, response.headers.has("X-Request-Id")]).toEqual([500, true]);
+    expect(errorRecords()).toHaveLength(1);
+    expect(accessRecords()).toMatchObject([{ attributes: { status: 500 } }]);
   });
 
   it("answers HEAD with the status and headers alone, and ends the body it drops", async () => {
@@ -284,6 +350,97 @@ describe("HttpServer.handle", () => {
       expect(errorRecords()).toHaveLength(1);
     },
   );
+
+  it.each([
+    ["GET", "/pets?token=abc", 200, "/pets", 0],
+    ["HEAD", "/nowhere", 404, "/nowhere", 0],
+    ["GET", "/pets", 500, "/pets", 1],
+  ])("writes one access record for %s %s answered %i", async (method, target, status, path, errors) => {
+    const response = await ask(
+      async () => {
+        if (status === 500) {
+          throw new Error("down");
+        }
+        return {};
+      },
+      method,
+      target,
+    );
+
+    expect(accessRecords()).toMatchObject([
+      { level: "info", request_id: response.headers.get("X-Request-Id"), attributes: { method, path, status } },
+    ]);
+    const { attributes } = accessRecords()[0] as { attributes: Record<string, unknown> };
+    expect(Object.keys(attributes).sort()).toEqual(["duration", "method", "path", "status"]);
+    expect(Number.isInteger(attributes.duration) && (attributes.duration as number) >= 0).toBe(true);
+    expect(errorRecords()).toHaveLength(errors);
+  });
+
+  it("redacts a URL inside the path in the access record and the error record", async () => {
+    const server = HttpServer.builder()
+      .documents({
+        openapi: "3.1.0",
+        info,
+        paths: { "/to/{url}": { get: { parameters: [{ name: "url", in: "path", required: true, schema: {} }], responses } } },
+      })
+      .catchAll(async () => {
+        throw new Error("down");
+      })
+      .logger(logger)
+      .build();
+    sink.clear();
+
+    await server.handle(request("GET", "/to/https%3A%2F%2Fuser%3Ahunter2%40example.com"));
+
+    const path = "/to/https://[REDACTED]:[REDACTED]@example.com";
+    expect([errorRecords()[0]?.attributes.path, accessRecords()[0]?.attributes.path]).toEqual([path, path]);
+  });
+
+  it("sends the correlation ID that came in with a call of the handler", async () => {
+    let sent = new Headers();
+    const client = HttpClient.builder()
+      .correlationHeaders(true)
+      .fetch(async (_, init) => {
+        sent = new Headers(init.headers);
+        return new Response();
+      })
+      .build();
+    const server = serverOf(async (ctx) => {
+      await client.get("https://example.com/").send(ctx);
+      return {};
+    });
+
+    await server.handle(request("GET", "/pets", { "X-Correlation-Id": "from-the-caller" }));
+
+    expect(sent.get("X-Correlation-Id")).toBe("from-the-caller");
+  });
+
+  it("keeps the IDs of overlapping requests apart", async () => {
+    let arrived = 0;
+    let release = () => {};
+    const both = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const server = serverOf(async (ctx) => {
+      arrived += 1;
+      if (arrived === 2) {
+        release();
+      }
+      await both;
+      return { body: ctx.get(requestIdKey) };
+    });
+    const ids = ["first", "second"];
+
+    const answers = await Promise.all(
+      ids.map((id) => server.handle(request("GET", "/pets", { "X-Request-Id": id, "X-Correlation-Id": `c-${id}` }))),
+    );
+
+    expect(await Promise.all(answers.map((response) => response.json()))).toEqual(ids);
+    expect(answers.map((response) => response.headers.get("X-Request-Id"))).toEqual(ids);
+    expect(accessRecords().map((record) => [record.request_id, record.correlation_id])).toEqual(
+      expect.arrayContaining(ids.map((id) => [id, `c-${id}`])),
+    );
+  });
 
   it("starts a Unit of Work for each request", async () => {
     const seen: ExecutionContext[] = [];

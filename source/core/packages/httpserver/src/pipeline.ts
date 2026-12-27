@@ -1,9 +1,11 @@
-import { ExecutionContext, requestIdKey } from "@vipengele/ts-core-common/execution-context";
+import { type ExecutionContext, REQUEST_ID_HEADER } from "@vipengele/ts-core-common/execution-context";
 import { Logging } from "@vipengele/ts-core-observability/logger";
+import { redactPath, startAccessRecord } from "./access-log";
 import { type DeclaredOperation, operationKey } from "./document";
 import { isRequestRefusedError, RequestRefusedError } from "./errors";
 import type { HttpRequest, HttpResponse } from "./handler";
 import { forbidsBody, isFinalStatus, problemResponse } from "./problem";
+import { createRequestContext, entryPointOf } from "./request-context";
 import { createMatcher, type Match } from "./routing/matcher";
 import { decodePath, isEscapedWell, pathOfTarget } from "./routing/target";
 import type { ServerDefinition } from "./server";
@@ -54,11 +56,12 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     return checkResponse(toResponse(await (handler as NonNullable<typeof handler>)(context, request)));
   }
 
-  return async ({ method, target }) => {
+  return async ({ method, target, headers }) => {
+    const record = startAccessRecord(logger);
     const path = pathOfTarget(target);
     const found = match(method, path);
     const instance = decodePath(path);
-    const { context, requestId } = createRequestContext(entryPointOf(found?.operation));
+    const { context, requestId } = createRequestContext(headers, entryPointOf(path, found?.operation));
     if (unsaid) {
       unsaid = false;
       logger.warn(context, "every request to a secured operation is answered 401: the server needs an authenticator and an authorizer");
@@ -66,33 +69,23 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
 
     let response: Response;
     try {
-      response = await serve(context, path, found);
+      response = outgoing(await serve(context, path, found), method, requestId);
     } catch (thrown) {
       const refused = isRequestRefusedError(thrown);
       const refusal = refused ? thrown : new RequestRefusedError({ status: 500, code: "internal_error", message: "internal server error" });
       // A refusal is the handler's own answer, so only the cause of a server error is news.
       if (!refused || (thrown.cause !== undefined && !(isFinalStatus(thrown.status) && thrown.status < 500))) {
-        logger.error(context, "http handler error", refused ? thrown.cause : thrown, { method, path: instance, code: refusal.code });
+        logger.error(context, "http handler error", refused ? thrown.cause : thrown, {
+          method,
+          path: redactPath(instance),
+          code: refusal.code,
+        });
       }
-      response = problemResponse(refusal, instance, requestId);
+      response = outgoing(problemResponse(refusal, instance, requestId), method, requestId);
     }
-    return method === "HEAD" ? withoutBody(response) : response;
+    record(context, { method, path: instance, status: response.status });
+    return response;
   };
-}
-
-/** The execution context and the Request ID of one request. */
-function createRequestContext(entryPoint: string): { context: ExecutionContext; requestId: string } {
-  const context = ExecutionContext.root().newUnitOfWork(entryPoint);
-  const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  context.set(requestIdKey, requestId);
-  return { context, requestId };
-}
-
-function entryPointOf(operation: DeclaredOperation | undefined): string {
-  if (operation === undefined) {
-    return "http.unmatched";
-  }
-  return operation.id || `${operation.method} ${operation.template.path}`;
 }
 
 /** The hardening stage: what a request must satisfy whatever it asks for. */
@@ -162,8 +155,20 @@ function toResponse(result: HttpResponse | Response): Response {
   return new Response(JSON.stringify(body), { status, headers: merged });
 }
 
-function withoutBody(response: Response): Response {
-  // A body a handler has locked cannot be cancelled, and is the handler's to end.
-  response.body?.cancel().catch(() => undefined);
-  return new Response(null, response);
+/**
+ * `response` as it is sent: carrying the Request ID, and without its body for a HEAD request. It is a
+ * copy, since the headers of a Response can be immutable and one Response can answer many requests.
+ * It throws for a Response that cannot be copied: of a status no response is built with, such as that
+ * of `Response.error()`, or with a body already read.
+ */
+function outgoing(response: Response, method: string, requestId: string): Response {
+  let { body } = response;
+  if (method === "HEAD") {
+    // A body a handler has locked cannot be cancelled, and is the handler's to end.
+    body?.cancel().catch(() => undefined);
+    body = null;
+  }
+  const sent = new Response(body, response);
+  sent.headers.set(REQUEST_ID_HEADER, requestId);
+  return sent;
 }
