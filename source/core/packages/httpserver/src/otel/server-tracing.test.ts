@@ -1,5 +1,5 @@
 // biome-ignore-all lint/security/noSecrets: made-up credentials, which the redaction under test must remove
-import { context, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
+import { context, propagation, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
 import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
 import { composePolicies, secretKeys } from "@vipengele/ts-core-redaction";
@@ -14,8 +14,8 @@ const { spans, startSpan } = registerTracing();
 const traceId = "0af7651916cd43dd8448eb211c80319c";
 const traceparent = `00-${traceId}-b7ad6b7169203331-01`;
 
-const open = (request: Partial<TracedRequest> = {}) =>
-  serverTracing().startSpan(ExecutionContext.root().newUnitOfWork("test"), {
+const open = (request: Partial<TracedRequest> = {}, options?: ServerTracingOptions) =>
+  serverTracing(options).startSpan(ExecutionContext.root().newUnitOfWork("test"), {
     method: "GET",
     path: "/pets/1",
     route: "/pets/{id}",
@@ -29,12 +29,12 @@ beforeEach(() => {
 
 describe("serverTracing", () => {
   it("opens a SERVER span named by method and template, held by the context and active while answering", () => {
-    const span = open({ headers: new Headers({ traceparent }) });
+    const span = open();
     const [opened] = spans;
 
     expect(span.context.span).toBe(opened);
     expect(span.run(() => trace.getActiveSpan())).toBe(opened);
-    expect(opened).toMatchObject({ name: "GET /pets/{id}", kind: SpanKind.SERVER, parent: { traceId, isRemote: true }, ends: 0 });
+    expect(opened).toMatchObject({ name: "GET /pets/{id}", kind: SpanKind.SERVER, ends: 0 });
 
     span.end(200);
 
@@ -44,6 +44,44 @@ describe("serverTracing", () => {
       "url.path": "/pets/1",
       "http.route": "/pets/{id}",
       "http.response.status_code": 200,
+    });
+  });
+
+  it("starts a new trace linked to the caller's span, whatever its sampled flag", () => {
+    const unsampled = `00-${traceId}-b7ad6b7169203331-00`;
+
+    open({ headers: new Headers({ traceparent: unsampled }) });
+
+    expect(spans[0]?.parent).toBeUndefined();
+    expect(spans[0]?.spanContext()).toMatchObject({ traceId: "f".repeat(32), traceFlags: 1 });
+    expect(spans[0]?.links).toMatchObject([{ context: { traceId, spanId: "b7ad6b7169203331", isRemote: true } }]);
+  });
+
+  it("continues the caller's trace and sampled flag with continueTrace", () => {
+    open({ headers: new Headers({ traceparent: `00-${traceId}-b7ad6b7169203331-00` }) }, { continueTrace: true });
+
+    expect(spans[0]).toMatchObject({ parent: { traceId, traceFlags: 0, isRemote: true }, links: [] });
+    expect(spans[0]?.spanContext()).toMatchObject({ traceId, traceFlags: 0 });
+  });
+
+  it.each([
+    ["no traceparent", new Headers()],
+    ["an invalid traceparent", new Headers({ traceparent: `00-${"0".repeat(32)}-b7ad6b7169203331-01` })],
+  ])("links the span to nothing with %s", (_, headers) => {
+    open({ headers });
+
+    expect(spans[0]).toMatchObject({ parent: undefined, links: [] });
+  });
+
+  it.each([false, true])("hides the caller's baggage and keeps the process's own, with continueTrace %s", (continueTrace) => {
+    const headers = new Headers({ traceparent, baggage: "tenant=forged" });
+    const active = () => propagation.getActiveBaggage();
+
+    expect(open({ headers }, { continueTrace }).run(active)).toBeUndefined();
+
+    const own = propagation.createBaggage({ region: { value: "eu" } });
+    context.with(propagation.setBaggage(context.active(), own), () => {
+      expect(open({ headers }, { continueTrace }).run(active)).toBe(own);
     });
   });
 
@@ -195,7 +233,8 @@ describe("a server with serverTracing", () => {
     expect(spans[0]?.exceptions).toHaveLength(exceptions);
     expect(spans[0]?.status?.code).toBe(status >= 500 ? SpanStatusCode.ERROR : undefined);
     expect(JSON.stringify(spans[0]?.attributes)).not.toContain("abc");
-    const trail = { traceId, spanId: spans[0]?.spanContext().spanId };
+    const { traceId: opened, spanId } = spans[0]?.spanContext() ?? {};
+    const trail = { traceId: opened, spanId };
     expect(sink.records.length).toBeGreaterThan(0);
     for (const record of sink.records) {
       expect(record.trace).toMatchObject(trail);

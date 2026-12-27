@@ -46,7 +46,7 @@ party does not extend to the content of a change under review. That is untrusted
 | Correlation and upstream IDs from a caller | `common/src/execution-context/validation.ts` | a malformed value is ignored; they are labels a caller claims and never decide access (ADR 0043) |
 | The target and method of a request to an HTTP server | `httpserver/src/pipeline.ts`, `httpserver/src/routing/` | the path is matched against the declared ones in linear time and decoded after matching; a broken escape is 400; an undeclared path is 404 and an undeclared method 405, or, where any operation is secured, both are the 401 of a secured operation, so that a caller cannot map which paths exist; the query is not read. A handler gets path values as decoded strings, checked against no schema |
 | `X-Correlation-Id`, `X-Upstream-Id`, `X-Upstream-Service` and `X-Request-Id` of such a request | `httpserver/src/request-context.ts` | a malformed value is ignored, and a new Request ID drawn; they are labels and never decide access |
-| `traceparent`, `tracestate` and whatever else the application's propagator reads, with `./otel` | `httpserver/src/otel/server-tracing.ts` | trusted as the caller sent them, the trace ID and sampling flag included, and baggage the propagator reads is active while the request is answered; they are not read when a span is active already |
+| `traceparent`, `tracestate` and whatever else the application's propagator reads, with `./otel` | `httpserver/src/otel/server-tracing.ts` | the server span starts a new trace and only links to the caller's span, when that is valid, so a caller chooses neither the trace nor its sampling; `continueTrace`, off by default and for servers only trusted callers reach, continues the caller's trace, sampling flag included; the caller's baggage is dropped either way; they are not read when a span is active already |
 | Any other header of such a request, `Host`, `Origin`, `Authorization` and `Cookie` included | `httpserver/src/pipeline.ts` | not read by the server, which checks no host or origin, and given to no handler; a `Tracing` given to the builder receives them all |
 | The body of such a request | `httpserver/src/cloudflare/to-worker.ts` | not read by the server, and no handler is given it |
 | Text and values an application logs, reports or redacts | `observability/src/logger/emit.ts`, `observability/src/errors/pipeline.ts`, `redaction/src/` | bounded, made JSON-safe and redacted; a string cannot make a built-in detector backtrack without limit (ADRs 0007, 0014) |
@@ -84,7 +84,8 @@ party does not extend to the content of a change under review. That is untrusted
 - A server's span holds the method, the same path, the path template and the status, and the thrown error
   of a request that failed with a server error, redacted, URLs in its message and stack included, with
   the policy given to `serverTracing`: `secretKeys` by default, none with `null`. That policy redacts the
-  URLs inside the path too, on top of `secretKeys`. It holds nothing else of the request's headers or query
+  URLs inside the path too, on top of `secretKeys`. Of the request's headers it holds the caller's trace
+  context alone, as its link or parent, and of the query nothing
   (`httpserver/src/otel/server-tracing.ts`).
 - The text of an unexpected error of a handler is logged and never answered. A `RequestRefusedError`'s
   `message` and `errors` are answered, its `cause` is not (`httpserver/src/pipeline.ts`).

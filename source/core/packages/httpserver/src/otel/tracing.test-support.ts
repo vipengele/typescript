@@ -3,6 +3,7 @@ import {
   type Context,
   type ContextManager,
   context,
+  type Link,
   propagation,
   ROOT_CONTEXT,
   type Span,
@@ -19,6 +20,7 @@ export type RecordedSpan = Span & {
   readonly kind: SpanOptions["kind"];
   readonly attributes: Attributes;
   readonly parent: SpanContext | undefined;
+  readonly links: readonly Link[];
   readonly exceptions: unknown[];
   status: SpanStatus | undefined;
   ends: number;
@@ -27,17 +29,18 @@ export type RecordedSpan = Span & {
 const spans: RecordedSpan[] = [];
 
 function startSpan(name: string, options: SpanOptions = {}, parent: Context = context.active()): RecordedSpan {
-  const parentContext = trace.getSpanContext(parent);
+  const parentContext = options.root === true ? undefined : trace.getSpanContext(parent);
   const spanId = String(spans.length + 1).padStart(16, "0");
   const span: RecordedSpan = {
     name,
     kind: options.kind,
     attributes: { ...options.attributes },
     parent: parentContext,
+    links: options.links ?? [],
     exceptions: [],
     status: undefined,
     ends: 0,
-    spanContext: () => ({ traceId: parentContext?.traceId ?? "f".repeat(32), spanId, traceFlags: 1 }),
+    spanContext: () => ({ traceId: parentContext?.traceId ?? "f".repeat(32), spanId, traceFlags: parentContext?.traceFlags ?? 1 }),
     setAttribute(key, value) {
       span.attributes[key] = value;
       return span;
@@ -90,19 +93,21 @@ function stackContextManager(): ContextManager {
   return manager;
 }
 
-/** Reads a `traceparent` header of the W3C form, without validating it. */
+/** Reads a `traceparent` header of the W3C form, without validating it, and a `baggage` header of one entry. */
 const propagator: TextMapPropagator = {
   inject: () => {},
   extract(base, carrier, getter) {
     getter.keys(carrier);
+    const [key = "", value] = String(getter.get(carrier, "baggage") ?? "").split("=");
+    const extracted = value === undefined ? base : propagation.setBaggage(base, propagation.createBaggage({ [key]: { value } }));
     const sent = getter.get(carrier, "traceparent");
     if (typeof sent !== "string") {
-      return base;
+      return extracted;
     }
-    const [, traceId = "", spanId = ""] = sent.split("-");
-    return trace.setSpanContext(base, { traceId, spanId, traceFlags: 1, isRemote: true });
+    const [, traceId = "", spanId = "", flags = ""] = sent.split("-");
+    return trace.setSpanContext(extracted, { traceId, spanId, traceFlags: Number.parseInt(flags, 16), isRemote: true });
   },
-  fields: () => ["traceparent"],
+  fields: () => ["traceparent", "baggage"],
 };
 
 /** Registers a recording tracer, a propagator and a context manager for this test file. */

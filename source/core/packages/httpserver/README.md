@@ -180,9 +180,14 @@ A thrown error that is not a refusal is one `http handler error` record more, at
 ## Tracing
 
 `tracing(serverTracing())` opens one server span per request, health paths excepted, named by the
-method and the path template. It continues the trace the application's registered OpenTelemetry
-propagator reads from the request headers, or annotates the span that is already active. The request's
-context holds the span. The package registers no provider, exporter or propagator.
+method and the path template, or annotates the span that is already active. The request's context holds
+the span. The package registers no provider, exporter or propagator.
+
+The span starts a new trace, with a link to the caller's span when the application's registered
+OpenTelemetry propagator reads a valid one from the request headers. A caller so decides neither which
+trace the span joins nor whether it is sampled. On a server that only trusted callers can reach,
+`serverTracing({ continueTrace: true })` continues the caller's trace instead. The caller's baggage is
+dropped either way.
 
 The thrown error of a request that failed with a server error, and `url.path`, are redacted with
 `secretKeys`, which misses names such as `apikey`. Pass a policy of your own, or `null` for none; the
