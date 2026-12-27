@@ -87,7 +87,9 @@ ignored.
 
 Reads `--key=value`, `--key value`, and `--key` alone for a boolean, which never takes the next
 argument. A repeated key takes the last. `options.aliases` maps an argument name, without its dashes,
-to a key. An unknown key, a missing value, a single dash and a positional argument are errors.
+to a key. An alias matching a declared key or section other than its own, or another alias with a
+different key, is an error. An unknown key, a missing value, a single dash and a positional argument
+are errors.
 
 An error names an argument by its declared key or alias, `argument --server.port`, and any other by
 its position. An unknown key also names the nearest declared section around it, as in

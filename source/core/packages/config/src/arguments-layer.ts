@@ -4,17 +4,31 @@ import type { ConfigurationLayer, ConfigurationProblem, ConfigurationValue } fro
 /**
  * Reads `--key=value`, `--key value`, and `--key` alone for a boolean, which never takes the next
  * argument as its value. A repeated key takes the last. `aliases` maps an argument name, without its
- * dashes, to a key.
+ * dashes, to a key. An alias that matches a declared key or section other than its own, or another
+ * alias with a different key, is a problem.
  *
  * An argument is named by its alias or declared key, and by its position when it has neither.
  */
 export function argumentsLayer(args: readonly string[], options: { aliases?: Readonly<Record<string, string>> } = {}): ConfigurationLayer {
-  const aliases = new Map(Object.entries(options.aliases ?? {}).map(([alias, key]) => [matchedKey(alias), { alias, key }]));
+  const aliasEntries = Object.entries(options.aliases ?? {});
   return {
     read(keys) {
       const match = keyMatcher(keys);
       const values = new Map<string, ConfigurationValue>();
       const problems: ConfigurationProblem[] = [];
+      const aliases = new Map<string, { alias: string; key: string }>();
+      for (const [alias, key] of aliasEntries) {
+        const matched = matchedKey(alias);
+        const other = aliases.get(matched);
+        if (other !== undefined && matchedKey(other.key) !== matchedKey(key)) {
+          problems.push(problemAt(`alias ${alias}`, `same name as alias ${other.alias}`));
+        }
+        const { kind, name } = match(alias);
+        if (name !== undefined && matchedKey(name) !== matchedKey(key)) {
+          problems.push(problemAt(`alias ${alias}`, `same name as ${kind === "section" ? "section" : "key"} ${name}`));
+        }
+        aliases.set(matched, { alias, key });
+      }
       for (let index = 0; index < args.length; index++) {
         const argument = args[index] as string;
         const position = `argument ${index + 1}`;

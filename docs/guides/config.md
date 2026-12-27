@@ -87,8 +87,9 @@ In a file key and an argument name, case, `-` and `_` do not count inside a segm
 An environment name is matched exactly, and only the names of declared keys are looked up.
 
 A boolean argument can stand alone, as `--debug`. It never takes the next argument, so write
-`--debug=false`. A repeated argument takes the last. An alias gives a key a second argument name.
-There are no single-dash arguments.
+`--debug=false`. A repeated argument takes the last. An alias gives a key a second argument name,
+which cannot be that of another declared key or section, or of an alias for a different key. There
+are no single-dash arguments.
 
 ## Values
 

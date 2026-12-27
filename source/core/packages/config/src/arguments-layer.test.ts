@@ -28,6 +28,12 @@ describe("accepted forms", () => {
     expect(load(["--server.port=abc", "--SERVER.PORT", "2", "--p=3"], { p: "server.port" }).value.server.port).toBe(3);
   });
 
+  test("aliases that match each other or a declared key are accepted when they share its target", () => {
+    const aliases = { "d-v": "debug", DV: "De-bug", Name: "name" };
+
+    expect(load(["--dv", "--name", "n"], aliases).value).toMatchObject({ debug: true, name: "n" });
+  });
+
   test("an alias maps an argument name to a key", () => {
     const { value, sources } = load(["--v", "--PORT", "1"], { v: "debug", port: "server.port" });
 
@@ -67,6 +73,16 @@ describe("errors", () => {
     expect(problems).toStrictEqual([
       { key: "max_retries", source: "argument --max_retries", message: "argument --max_retries: missing value" },
     ]);
+  });
+
+  test.each([
+    [{ v: "debug", V: "name" }, ["alias V: same name as alias v"]],
+    [{ "max-r": "server.max_retries", maxR: "server.port" }, ["alias maxR: same name as alias max-r"]],
+    [{ Name: "server.port" }, ["alias Name: same name as key name"]],
+    [{ SERVER: "name" }, ["alias SERVER: same name as section server"]],
+    [{ "server.Max-Retries": "server.port" }, ["alias server.Max-Retries: same name as key server.max_retries"]],
+  ])("an alias colliding with another name is a problem, with no argument given: %j", (aliases, problems) => {
+    expect(problemsOf(() => load([], aliases))).toEqual(problems);
   });
 
   test("an alias of an undeclared key is unknown", () => {
