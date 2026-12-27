@@ -33,8 +33,8 @@ const twice = "config.yaml:1: a duplicate key";
 const nested = "database.password: invalid nested key from config.yaml:1";
 
 const inArguments: [string[], string[]][] = [
-  [["--database.password:hunter2"], ["argument 1: unknown key"]],
-  [["--database.password hunter2"], ["argument 1: unknown key"]],
+  [["--database.password:hunter2"], ['argument 1: unknown key in "database"']],
+  [["--database.password hunter2"], ['argument 1: unknown key in "database"']],
   [["--pasword", "hunter2"], ["argument 1: unknown key"]],
   [["--hunter2=x"], ["argument 1: unknown key"]],
   [["--debug", "--hunter2"], ["argument 2: unknown key"]],
@@ -59,7 +59,7 @@ const inArguments: [string[], string[]][] = [
   ]),
   [
     ["--name", "--database.hunter2"],
-    ["argument --name: missing value", "argument 2: unknown key"],
+    ["argument --name: missing value", 'argument 2: unknown key in "database"'],
   ],
   [
     ["--name", "--name.hunter2"],
@@ -105,7 +105,10 @@ test.each([
 test("an unknown key of any layer is given by its source, without a key", () => {
   const layer = { read: () => ({ values: [{ key: "database.hunter2", text: "x", source: "vault" }], problems: [] }) };
 
-  expect(errorOf(layer).problems).toStrictEqual([{ source: "vault", message: "vault: unknown key" }]);
+  expect(errorOf(layer).problems).toStrictEqual([{ source: "vault", message: 'vault: unknown key in "database"' }]);
+  expect(errorOf(argumentsLayer(["--Database.hunter2=x"])).problems).toStrictEqual([
+    { source: "argument 1", message: 'argument 1: unknown key in "database"' },
+  ]);
   expect(errorOf(argumentsLayer(["--name=a", "--debug", "--prot=1"])).problems).toStrictEqual([
     { source: "argument 3", message: "argument 3: unknown key" },
   ]);

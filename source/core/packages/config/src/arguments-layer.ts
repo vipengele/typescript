@@ -1,4 +1,4 @@
-import { keyMatcher, matchedKey, problemAt } from "./keys";
+import { keyMatcher, matchedKey, problemAt, unknownKeyAt } from "./keys";
 import type { ConfigurationLayer, ConfigurationProblem, ConfigurationValue } from "./types";
 
 /**
@@ -26,7 +26,8 @@ export function argumentsLayer(args: readonly string[], options: { aliases?: Rea
         const equals = argument.indexOf("=");
         const given = argument.slice(2, equals < 0 ? undefined : equals);
         const { alias, key } = aliases.get(matchedKey(given)) ?? { alias: undefined, key: given };
-        const { kind, name, type } = match(key);
+        const found = match(key);
+        const { kind, name, type } = found;
         const source = name === undefined ? position : `argument --${alias ?? name}`;
         const next = args[index + 1];
 
@@ -40,7 +41,7 @@ export function argumentsLayer(args: readonly string[], options: { aliases?: Rea
           index++;
         }
         if (kind === "unknown") {
-          problems.push(problemAt(source, "unknown key"));
+          problems.push(unknownKeyAt(source, found));
         } else if (text === undefined) {
           problems.push(problemAt(source, "missing value", name));
         } else {

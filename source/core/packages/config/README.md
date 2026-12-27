@@ -88,7 +88,8 @@ argument. A repeated key takes the last. `options.aliases` maps an argument name
 to a key. An unknown key, a missing value, a single dash and a positional argument are errors.
 
 An error names an argument by its declared key or alias, `argument --server.port`, and any other by
-its position alone, `argument 3: unknown key`.
+its position. An unknown key also names the nearest declared section around it, as in
+`argument 3: unknown key in "server"`, or is `argument 3: unknown key` where there is none.
 
 ### `yamlFileLayer(path)`
 
@@ -110,4 +111,6 @@ An unknown key is reported by its line and the nearest declared section around i
 
 A `ConfigurationLayer` is `{ read(keys) }`. `keys` lists each declared key and its type, and `read`
 returns `{ values, problems }`, each value as text with its `source`. An error prints the `source` of
-a value and the layer's own problems as they are, so keep undeclared names out of both.
+a value and the layer's own problems as they are, so keep undeclared names out of both. A value under
+an unknown key is reported by its `source`, as in `vault: unknown key in "database"`, or
+`vault: unknown key` where no declared section is around it.

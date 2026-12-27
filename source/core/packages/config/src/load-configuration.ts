@@ -1,6 +1,6 @@
 import { declare, type Leaf, type Scalar, type ScalarType, type Section } from "./defaults";
 import { ConfigurationError } from "./errors";
-import { type KeyMatch, keyMatcher, problemAt } from "./keys";
+import { type KeyMatch, keyMatcher, unknownKeyAt } from "./keys";
 import type { Configuration, ConfigurationKey, ConfigurationLayer, ConfigurationProblem, ConfigurationValue } from "./types";
 
 const DECIMAL = /^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i;
@@ -60,11 +60,12 @@ function convert(leaf: Leaf, given: ConfigurationValue, problems: ConfigurationP
   return values;
 }
 
-function mismatch({ name, holder }: KeyMatch, source: string): ConfigurationProblem {
+function mismatch(found: KeyMatch, source: string): ConfigurationProblem {
+  const { name, holder } = found;
   if (name !== undefined) {
     return typeProblem(name, "section", source);
   }
-  return holder === undefined ? problemAt(source, "unknown key") : typeProblem(holder, "nested key", source);
+  return holder === undefined ? unknownKeyAt(source, found) : typeProblem(holder, "nested key", source);
 }
 
 function build(section: Section, values: ReadonlyMap<string, Scalar | readonly Scalar[]>): object {

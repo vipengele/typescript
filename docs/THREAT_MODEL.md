@@ -71,10 +71,10 @@ party does not extend to the content of a change under review. That is untrusted
 - A verifier's refusal reason is for the application's log, never for the caller.
 - A configuration error quotes only text that is not of the key's number or boolean type,
   JSON-escaped and cut to its first 100 characters. A name the defaults do not declare may be a secret
-  written in the wrong place, so it is never printed: the error gives its file and line, or the
-  position of the argument. Only a declared key, section or argument alias is named. What a layer of
-  the application's own puts in a `source` or a problem is printed as it is (`config/src/keys.ts`,
-  `config/src/load-configuration.ts`, ADR 0047).
+  written in the wrong place, so it is never printed: the error gives its file and line, the position
+  of the argument or the layer's `source`, and the nearest declared section around it. Only a declared
+  key, section or argument alias is named. What a layer of the application's own puts in a `source` or
+  a problem is printed as it is (`config/src/keys.ts`, `config/src/load-configuration.ts`, ADR 0047).
 
 ## Mechanisms to reuse
 

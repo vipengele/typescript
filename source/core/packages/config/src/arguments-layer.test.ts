@@ -38,9 +38,9 @@ describe("accepted forms", () => {
 
 describe("errors", () => {
   test.each([
-    [["--server.prot"], "argument 1: unknown key"],
-    [["--server.prot=secret"], "argument 1: unknown key"],
-    [["--server.prot", "secret"], "argument 1: unknown key"],
+    [["--server.prot"], 'argument 1: unknown key in "server"'],
+    [["--server.prot=secret"], 'argument 1: unknown key in "server"'],
+    [["--server.prot", "secret"], 'argument 1: unknown key in "server"'],
     [["--"], "argument 1: unknown key"],
     [["--name"], "argument --name: missing value"],
     [["--name", "--debug"], "argument --name: missing value"],

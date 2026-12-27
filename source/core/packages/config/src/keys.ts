@@ -57,3 +57,8 @@ export function keyMatcher(keys: readonly ConfigurationKey[]): (name: string) =>
 export function problemAt(source: string, reason: string, name?: string): ConfigurationProblem {
   return { ...(name === undefined ? {} : { key: name }), source, message: `${source}: ${reason}` };
 }
+
+/** The problem of a name that is not declared: the nearest declared section around it, never the name itself. */
+export function unknownKeyAt(source: string, { section }: KeyMatch): ConfigurationProblem {
+  return problemAt(source, section === undefined ? "unknown key" : `unknown key in ${JSON.stringify(section)}`);
+}

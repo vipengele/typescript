@@ -133,7 +133,7 @@ With `server.prot: 80` and `debug: yes` in `config.yaml`,
 config.yaml:1: unknown key in "server"
 debug: invalid boolean "yes" from config.yaml:2
 server.port: invalid number "abc" from env APP_SERVER_PORT
-argument 1: unknown key
+argument 1: unknown key in "server"
 argument 2: single-dash arguments are not accepted
 ```
 
@@ -144,9 +144,10 @@ JSON-escaped and cut to 100 characters. A secret given to a number or boolean ke
 in the error. No other problem quotes a value.
 
 A name the defaults do not declare is never printed, since it may be a secret in the wrong place, as
-in `{password:x}` or `--password:x`. The error gives its location instead: the file, the line and the
-nearest declared section around it, or the position of the argument. Declared keys and sections are
-named in their canonical spelling, and an argument given by an alias is named by that alias.
+in `{password:x}` or `--password:x`. The error gives its location instead: the file and line, the
+position of the argument, or the `source` given by a layer of your own. An unknown key also names the
+nearest declared section around it, where there is one. Declared keys and sections are named in their
+canonical spelling, and an argument given by an alias is named by that alias.
 
 ## Workers
 

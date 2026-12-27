@@ -13,9 +13,10 @@ Typed configuration from layers. Entry points: `.` (`loadConfiguration`, `enviro
 - All problems of all layers, the defaults' included, are reported in one `ConfigurationError`.
 - Only text that is not of the key's number or boolean type is quoted.
 - A name the defaults do not declare is never printed, whatever it looks like: it may be a secret, and
-  nothing tells the two apart. Its problem gives the location alone and has no `key`. `keyMatcher` in
-  `src/keys.ts` returns canonical declared names only, and a problem names a key by what it returns,
-  never by the text that was given. An alias the application declared may be named.
+  nothing tells the two apart. Its problem gives the location and the nearest declared section, and
+  has no `key`; `unknownKeyAt` in `src/keys.ts` builds it for every layer. `keyMatcher` there returns
+  canonical declared names only, and a problem names a key by what it returns, never by the text that
+  was given. An alias the application declared may be named.
 - Names come from outside, so they are looked up in a `Map` or as own properties, and result objects
   are built with `Object.fromEntries`: a key named `__proto__` or `constructor` is ordinary data.
 - Dependencies are `@vipengele/ts-core-common`, resolved through its built `dist/`, so it is built

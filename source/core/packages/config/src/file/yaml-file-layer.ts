@@ -1,5 +1,5 @@
 import { type Alias, isAlias, isMap, isScalar, isSeq, LineCounter, parseDocument, visit } from "yaml";
-import { keyMatcher, matchedKey, problemAt } from "../keys";
+import { keyMatcher, matchedKey, problemAt, unknownKeyAt } from "../keys";
 import type { ConfigurationKey, ConfigurationLayer, ConfigurationProblem, ConfigurationValue, LayerReading } from "../types";
 
 interface FileSystem {
@@ -86,8 +86,7 @@ function readText(path: string, text: string, keys: readonly ConfigurationKey[])
     report(node, name === undefined ? unnamed : named(JSON.stringify(name)), name);
   };
   const unknown = (node: unknown, key: string): void => {
-    const { section } = match(key);
-    report(node, section === undefined ? "unknown key" : `unknown key in ${JSON.stringify(section)}`);
+    problems.push(unknownKeyAt(at(node), match(key)));
   };
   const duplicate = (node: unknown, key: string): void => {
     reportKey(node, key, (name) => `duplicate key ${name}`, "a duplicate key");
