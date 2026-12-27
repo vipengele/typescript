@@ -1861,9 +1861,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:missing-host-origin-check",
+      "check_reason": "Host and Origin checks need options and preflight answers this change does not have, are the second task of vipengele/typescript#256, and the package stays private until then.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/package.json:4",
@@ -2171,9 +2172,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:missing-origin-check",
+      "check_reason": "Host and Origin checks need options and preflight answers this change does not have, are the second task of vipengele/typescript#256, and the package stays private until then.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/package.json:4",
@@ -2596,9 +2598,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:missing-origin-check",
+      "check_reason": "Host and Origin checks need options and preflight answers this change does not have, are the second task of vipengele/typescript#256, and the package stays private until then.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/package.json:4",
@@ -2650,9 +2653,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:shared-mutable-state",
+      "check_reason": "Only trusted application code can change the document after the build, and no caller or documentation does.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/README.md:55-64",
@@ -2699,13 +2703,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "8b195d5e625dbcc8f866b78ebeb835e406db1759",
-    "pass": 3,
-    "review_base": null,
-    "started": "2026-12-27T13:44:12Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "a88eae4eb8b273e098b2caf3fa397dd10efda04b",
   "phase": "pr",
   "steps": [
@@ -2768,6 +2766,22 @@
       "pass": 3,
       "recorded": "2026-12-27T13:44:10Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "2fa21abece6d",
+        "443691d857d7",
+        "9dbd161501a6",
+        "efb1311957f3"
+      ],
+      "head_after": "8b195d5e625dbcc8f866b78ebeb835e406db1759",
+      "head_before": "8b195d5e625dbcc8f866b78ebeb835e406db1759",
+      "pass": 3,
+      "recorded": "2026-12-27T13:45:11Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
