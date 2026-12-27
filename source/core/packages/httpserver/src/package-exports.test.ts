@@ -24,6 +24,11 @@ const exportSubPaths = exportEntries.map(([key]) => subPathOf(key));
 const tsupSubPaths = [...tsupConfig.matchAll(entryPattern)].map((match) => match[1]);
 
 describe("package exports and tsup entries", () => {
+  it("reads at least one sub-path entry from each side", () => {
+    expect(exportSubPaths.length).toBeGreaterThan(0);
+    expect(tsupSubPaths.length).toBeGreaterThan(0);
+  });
+
   it("builds a tsup entry for every exports sub-path", () => {
     expect([...tsupSubPaths].sort()).toEqual(expect.arrayContaining([...exportSubPaths].sort()));
   });
