@@ -202,8 +202,9 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `HttpServerConfigError` (`httpserver.config`). `handle({ method, target, headers, body })` is what
     a host adapter calls. A handler takes an `ExecutionContext` and the request, of which only the
     decoded path parameters and the matched operation are filled and the body is unread, and refuses by
-    throwing `RequestRefusedError`, answered as problem details; nothing is checked against the
-    document's schemas. An operation with declared `security` answers 401, as unknown paths and
+    throwing `RequestRefusedError`, answered as problem details; `build()` compiles the
+    documents' schemas and reports `invalid_schema` problems, dangerous `pattern`s included, but no request or response is
+    checked against them. An operation with declared `security` answers 401, as unknown paths and
     undeclared methods then do too, and no `Host` or `Origin` is checked. `/livez` and `/readyz` need no credentials. Each request has a Unit of Work continuing the
     three inbound correlation headers, a Request ID and one `info` access record. `./cloudflare`'s
     `toWorker(server)` returns `{ fetch }`; `./otel`'s `serverTracing()` opens one server span per

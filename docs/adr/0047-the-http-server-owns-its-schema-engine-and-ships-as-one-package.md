@@ -16,7 +16,7 @@ A library that documents and passes the shared cases would be a reason to revisi
 ## What it costs
 
 - The engine is ours to maintain. It is checked by the shared cases and by the official JSON Schema test suite for the draft, less what this server does not do (`$dynamicRef`, `$vocabulary`, references to other documents, formats as mere annotations).
-- `pattern` runs on the runtime's own `RegExp`, which can backtrack. Start-up refuses lookaround, backreferences and a repeated group in which the next character can be matched in more than one way, such as `(a+)+` or `(a|aa)*`. This also refuses some patterns that match every text in one way, which have to be rewritten. A group whose every step is decided by the next character, such as `(-[a-z]+)*`, is accepted. The exponential forms therefore never run; a pattern slower than linear in another way still can.
+- `pattern` runs on the runtime's own `RegExp`, which can backtrack. Start-up refuses lookaround, backreferences and a repeated group in which the next character can be matched in more than one way, such as `(a+)+` or `(a|aa)*`. This also refuses some patterns that match every text in one way, which have to be rewritten. A group whose every step is decided by the next character, such as `(-[a-z]+)*`, is accepted. No accepted pattern therefore takes time exponential in the text's length; it can still be slower than linear, and outside repeated groups the ways to match multiply with the pattern's own length.
 - A whole number in a request, written with digits only, that a JavaScript number cannot hold exactly is never rounded: it is refused with 400, or read as a string in a parameter that may be one.
 
 ## One package
