@@ -779,9 +779,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Two independent operator mistakes are needed and the harm is silent. A key without its value takes a following argument unless it starts with '--' (arguments-layer.ts:53-60), and a single-dash argument on its own is always refused (arguments-layer.ts:35-38). Either mistake alone is reported. Accepting '-5' after a key is tested use (arguments-layer.test.ts:12). The dismissal's cited lines 39, 21 and 21-25 are stale at HEAD; the conditions hold at 53-56 and 35-38.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/config/src/arguments-layer.ts:21-25",
@@ -837,9 +838,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The behaviour is real (defaults.ts:51), but nothing that ships reaches it: loadConfiguration is called only in this package's tests and in documentation examples, none with an empty number or boolean list, and README.md:67-69, docs/guides/config.md:97-98 and types.ts:56-60 say such a list is loaded as strings.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/config/README.md:67-69",
@@ -1009,9 +1011,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:diagnostic-lost",
+      "check_reason": "The scenario does not happen at HEAD. keys.ts:62-64 names the nearest declared section on both paths (load-configuration.ts:68, arguments-layer.ts:57-58), as undeclared-names.test.ts:105-108 and arguments-layer.test.ts:47-48 assert.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/config/src/keys.ts:61-64",
@@ -1468,9 +1471,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The code behaves as described (defaults.ts:84-86, yaml-file-layer.ts:153-155), but no call or documented defaults declares an empty nested object, and an empty section declares nothing a layer could set. The load would stop with file and line and no setting would be lost.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/config/src/defaults.ts:84-86",
@@ -1533,13 +1537,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "62441a31506adfe048d035038c64c1f08f20fa94",
-    "pass": 3,
-    "review_base": null,
-    "started": "2026-12-27T13:17:45Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "a88eae4eb8b273e098b2caf3fa397dd10efda04b",
   "phase": "pr",
   "steps": [
@@ -1610,6 +1608,22 @@
       "pass": 3,
       "recorded": "2026-12-27T13:17:33Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "35023e6157d8",
+        "8527d80212ce",
+        "aa5ce8a15d6b",
+        "dcf3bdde3e01"
+      ],
+      "head_after": "62441a31506adfe048d035038c64c1f08f20fa94",
+      "head_before": "62441a31506adfe048d035038c64c1f08f20fa94",
+      "pass": 3,
+      "recorded": "2026-12-27T13:18:42Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
