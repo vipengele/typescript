@@ -91,7 +91,7 @@ describe("serverTracing", () => {
 
   it.each([
     [{ password: "hunter2", at: "https://u:hunter2@example.com" }, "[REDACTED]"],
-    ['{"password":"hunter2"', "[REDACTED]"],
+    ['{"password":"hunter2"', "[REDACTED: unparseable structured value]"],
     ["plain words", "plain words"],
   ])("records the thrown value %j without its secrets", (thrown, contained) => {
     open().end(500, thrown);
@@ -99,6 +99,17 @@ describe("serverTracing", () => {
     const recorded = spans[0]?.exceptions[0] as { message: string } | undefined;
     expect(recorded?.message).toContain(contained);
     expect(recorded?.message).not.toContain("hunter2");
+  });
+
+  it("redacts a URL's password in a thrown object's string that the length limit falls inside", () => {
+    // Long enough that its start is still inside the limit once the JSON around the string is counted.
+    const password = "swordfish".repeat(20);
+
+    open().end(500, { note: `${"x".repeat(8100)} https://alice:${password}@api.test/` });
+
+    const written = JSON.stringify([spans[0]?.exceptions, spans[0]?.status]);
+    expect(spans[0]?.exceptions).toHaveLength(1);
+    expect(written).not.toContain("sword");
   });
 
   it("annotates the active span, holds it on the context and leaves it open", () => {

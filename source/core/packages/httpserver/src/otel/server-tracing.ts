@@ -1,6 +1,6 @@
-import { type Attributes, context, propagation, type Span, SpanKind, SpanStatusCode, type TextMapGetter, trace } from "@opentelemetry/api";
-import { serializeError } from "@vipengele/ts-core-common";
-import { redact, redactUrlsInText, secretKeys } from "@vipengele/ts-core-redaction";
+import { type Attributes, context, propagation, SpanKind, SpanStatusCode, type TextMapGetter, trace } from "@opentelemetry/api";
+import { recordFailure } from "@vipengele/ts-core-observability/otel";
+import { secretKeys } from "@vipengele/ts-core-redaction";
 import type { TracedRequest, Tracing } from "../builder";
 
 const TRACER_NAME = "@vipengele/ts-core-httpserver";
@@ -28,39 +28,6 @@ function describe({ method, path, route }: TracedRequest): { name: string; attri
     name: route === undefined ? named : `${named} ${route}`,
     attributes: Object.fromEntries(Object.entries(all).filter(([, value]) => value !== undefined)),
   };
-}
-
-/**
- * The message of a thrown value that is not an `Error`, which is the value as JSON text or a string
- * that reads like it: redacted by key, or dropped whole when it does not parse.
- */
-function redactStructured(message: string): string {
-  const text = message.trimStart();
-  if (!(text.startsWith("{") || text.startsWith("["))) {
-    return message;
-  }
-  try {
-    return JSON.stringify(redact(JSON.parse(text), secretKeys));
-  } catch {
-    return "[REDACTED]";
-  }
-}
-
-/**
- * Records `thrown` on `span` as an exception, redacted with `secretKeys`, and returns its message. The
- * strings are serialized whole and cut by `redactUrlsInText`: a cut made first can hide a URL's
- * password from the scan.
- */
-function recordFailure(span: Span, thrown: unknown): string {
-  const error = serializeError(thrown, { maxStringLength: Number.POSITIVE_INFINITY });
-  const message = redactUrlsInText(error.synthetic === true ? redactStructured(error.message) : error.message, secretKeys);
-  span.recordException({
-    name: error.type,
-    message,
-    ...(error.stack === undefined ? {} : { stack: redactUrlsInText(error.stack, secretKeys) }),
-    ...(error.code === undefined ? {} : { code: error.code }),
-  });
-  return message;
 }
 
 /**
@@ -96,9 +63,12 @@ export function serverTracing(): Tracing {
         run: (fn) => context.with(trace.setSpan(parent, span), fn),
         end(status, error) {
           span.setAttribute("http.response.status_code", status);
-          const message = error === undefined ? undefined : recordFailure(span, error);
           if (status >= 500) {
-            span.setStatus({ code: SpanStatusCode.ERROR, ...(message === undefined ? {} : { message }) });
+            if (error === undefined) {
+              span.setStatus({ code: SpanStatusCode.ERROR });
+            } else {
+              recordFailure(span, error, secretKeys);
+            }
           }
           if (active === undefined) {
             span.end();
