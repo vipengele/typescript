@@ -1,0 +1,17 @@
+# @vipengele/ts-core-openapi-client
+
+Calls to an API through types generated from its OpenAPI 3.1 document. The one entry point is `.`:
+`OpenApiRequestError`, `OpenApiUnexpectedAnswerError` and their guards. Run commands from
+`source/core` (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`, `pnpm format:check`).
+ADR-0046 records the decisions.
+
+## Invariants
+
+- The package knows the document only through types, and generates no code.
+- Everything about sending belongs to the `HttpClient` the application passes in: no filter, `fetch`
+  option or retry lives here.
+- No parameter value and nothing a server sent reaches an error message or its `cause`. A path in an
+  error is the template.
+- `OpenApiUnexpectedAnswerError` defines `problem` and `headers` as non-enumerable.
+- The only dependencies are `@vipengele/ts-core-common` and `@vipengele/ts-core-http`, resolved
+  through their built `dist/`, so they are built before this package's tests run.
