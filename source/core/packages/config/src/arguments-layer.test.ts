@@ -60,7 +60,7 @@ describe("errors", () => {
     ["a token under a declared key's name", "--name.abcDEF123"],
     ["a token under a section's name", "--server.abcDEF123"],
   ])("%s given as the value of an argument", (_, secret) => {
-    test.each(["--name", "--nmae", "--server", "--name.first", "-password", "password"])(
+    test.each(["--name", "--nmae", "--nmae=", "--server", "--name.first", "-password", "-password=", "password", "password="])(
       "after %s is named by its position",
       (argument) => {
         const reading = argumentsLayer([argument, secret]).read([
@@ -74,9 +74,25 @@ describe("errors", () => {
     );
   });
 
-  test.each(["-p=x", "p=x"])("after %s, which holds its own value, an unknown argument is named by its text", (argument) => {
-    expect(problemsOf(() => load([argument, "--typo"]))[1]).toBe("argument --typo: unknown key");
+  test.each([
+    ["--name=", { name: "" }],
+    ["--debug=", { debug: "" }],
+  ])("a token after %s, which sets an empty value, is named by its position", (argument, set) => {
+    const reading = argumentsLayer([argument, "--abcDEF123"]).read([
+      { key: "name", type: "string" },
+      { key: "debug", type: "boolean" },
+    ]);
+
+    expect(Object.fromEntries(reading.values.map(({ key, text }) => [key, text]))).toEqual(set);
+    expect(reading.problems).toEqual([{ source: "argument 2", message: "argument 2: unknown key" }]);
   });
+
+  test.each(["-p=x", "p=x", "--name=x", "--debug"])(
+    "after %s, which holds its own value, an unknown argument is named by its text",
+    (argument) => {
+      expect(problemsOf(() => load([argument, "--typo"])).at(-1)).toBe("argument --typo: unknown key");
+    },
+  );
 
   test("each of a chain of possible values is named by its position", () => {
     expect(problemsOf(() => load(["--name", "--abc", "--server", "--def", "value", "--ghi"]))).toEqual([

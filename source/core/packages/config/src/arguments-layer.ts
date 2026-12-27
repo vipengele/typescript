@@ -1,6 +1,12 @@
 import { keyMatcher, matchedKey } from "./keys";
 import type { ConfigurationLayer, ConfigurationProblem, ConfigurationValue } from "./types";
 
+/** Whether an argument carries its own value: an `=` with at least one character after it. */
+function carriesValue(argument: string): boolean {
+  const equals = argument.indexOf("=");
+  return equals >= 0 && equals < argument.length - 1;
+}
+
 /**
  * Reads `--key=value`, `--key value`, and `--key` alone for a boolean, which never takes the next
  * argument as its value. A repeated key takes the last. `aliases` maps an argument name, without its
@@ -23,8 +29,8 @@ export function argumentsLayer(args: readonly string[], options: { aliases?: Rea
           const source = `argument ${index + 1}`;
           const reason = argument.startsWith("-") ? "single-dash arguments are not accepted" : "unexpected positional argument";
           problems.push({ source, message: `${source}: ${reason}` });
-          // Without `=`, it may be a mistyped name whose value comes next.
-          valueExpected = !argument.includes("=");
+          // Without a value of its own, it may be a mistyped name whose value comes next.
+          valueExpected = !carriesValue(argument);
           continue;
         }
         const equals = argument.indexOf("=");
@@ -40,7 +46,8 @@ export function argumentsLayer(args: readonly string[], options: { aliases?: Rea
         const next = args[index + 1];
         const following = next === undefined || next.startsWith("--") ? undefined : next;
         const isBoolean = found?.kind === "value" && found.key.type === "boolean";
-        valueExpected = equals < 0 && !isBoolean && following === undefined;
+        // A boolean written alone takes no value.
+        valueExpected = !carriesValue(argument) && !(isBoolean && equals < 0) && following === undefined;
 
         let text: string;
         if (equals >= 0) {

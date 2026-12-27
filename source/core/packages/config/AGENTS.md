@@ -11,11 +11,12 @@ Typed configuration from layers. Entry points: `.` (`loadConfiguration`, `enviro
 - A layer returns raw text. `src/load-configuration.ts` converts it, so every layer accepts the same
   values.
 - All problems of all layers, the defaults' included, are reported in one `ConfigurationError`.
-- Only text that is not of the key's number or boolean type is quoted. An argument is named up to its
-  `=`. A positional or single-dash argument, and one that stands where a value is expected and names
-  no declared key or alias, is named by its position, since any of them may be a secret. A value is
-  expected after an argument without `=` that is positional or single-dash, or that starts with `--`,
-  has been given no value and is not a boolean.
+- Only text that is not of the key's number or boolean type is quoted. An argument is named up to
+  its `=`. A positional or single-dash argument, and one that stands where a value is expected and
+  names no declared key or alias, is named by its position, since any of them may be a secret. A
+  value is expected after an argument that does not carry its own value, an `=` with at least one
+  character after it, when that argument is positional or single-dash, or starts with `--`, has not
+  taken the next argument and is not a boolean written alone.
 - Names come from outside, so they are looked up in a `Map` or as own properties, and result objects
   are built with `Object.fromEntries`: a key named `__proto__` or `constructor` is ordinary data.
 - Dependencies are `@vipengele/ts-core-common`, resolved through its built `dist/`, so it is built

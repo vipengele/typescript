@@ -144,9 +144,10 @@ JSON-escaped and cut to 100 characters. A secret given to a number or boolean ke
 in the error. No other problem quotes a value: an argument is named up to its `=`, or by its
 position. It is named by its position when it does not start with `--`, or when it starts with `--`,
 names no declared key or alias, and stands where a value is expected. A value is expected after an
-argument without `=` that is positional or single-dash, or that starts with `--`, has been given no
-value and is not a boolean. A secret that starts with `--` and is given as such a value is therefore
-not printed.
+argument that does not carry its own value, an `=` with at least one character after it, when that
+argument is positional or single-dash, or starts with `--`, has not taken the next argument and is
+not a boolean written alone. A secret that starts with `--` and is given as such a value is
+therefore not printed.
 
 In a file, a declared key or section is always named. An undeclared key is named only when it is
 made of ASCII letters, digits, `_`, `-` and `.`, with `<<` allowed as its last segment, and it is
