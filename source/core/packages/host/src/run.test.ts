@@ -664,7 +664,8 @@ describe("the flush", () => {
 
   test("is written to the console when it fails, and changes nothing", async () => {
     const written = vi.spyOn(console, "error").mockImplementation(() => {});
-    const broken = new Error("offline");
+    const cause = Object.assign(new Error("refused"), { headers: { authorization: "Bearer inner" } });
+    const broken = Object.assign(new Error("offline", { cause }), { headers: { authorization: "Bearer outer" } });
     const thrown = new Error("threw");
     const other = vi.fn(async () => true);
     const run = running(
@@ -684,11 +685,12 @@ describe("the flush", () => {
     expect(written.mock.calls).toHaveLength(3);
     expect(written.mock.calls).toEqual(
       expect.arrayContaining([
-        ["A log sink failed to flush.", broken],
-        ["A log sink failed to flush.", thrown],
+        ["A log sink failed to flush.", expect.stringMatching(/offline[\s\S]*refused/)],
+        ["A log sink failed to flush.", expect.stringContaining("threw")],
         ["A log sink did not flush every record within 2000 ms."],
       ]),
     );
+    expect(written.mock.calls.join("\n")).not.toContain("Bearer");
   });
 
   test("ends after 2 seconds for all sinks together, a rejection after that being handled", async () => {

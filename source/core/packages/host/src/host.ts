@@ -5,6 +5,7 @@ import { argumentsLayer, environmentLayer } from "@vipengele/ts-core-config";
 import { type Logger, type LoggerProvider, Logging } from "@vipengele/ts-core-observability/logger";
 import { HostError } from "./errors";
 import type { HostConfiguration, HostDefaults, HostOptions, Loaded, WorkerHostOptions } from "./options";
+import { printable } from "./printable";
 import type { Service, SignalSource } from "./service";
 import { type AddedService, ServiceRun } from "./service-run";
 import { type SetUp, setUp } from "./set-up";
@@ -176,7 +177,7 @@ function forWorker<T extends HostDefaults>(options: WorkerHostOptions<T>): Worke
         try {
           done = setUp(options, logger, { layers: [environmentLayer(options.envPrefix, variables)], levelSpec });
         } catch (error) {
-          console.error(error);
+          console.error(printable(error));
           const problem = { type: "about:blank", title: "Internal Server Error", status: 500 };
           return new Response(JSON.stringify(problem), { status: 500, headers: { "Content-Type": "application/problem+json" } });
         }

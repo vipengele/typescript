@@ -1,4 +1,5 @@
 import type { Scheduler } from "@vipengele/ts-core-common";
+import { printable } from "./printable";
 import type { FlushableSink } from "./set-up";
 
 /** How long all the sinks together may take to flush. */
@@ -22,7 +23,7 @@ export async function flushSinks(sinks: readonly FlushableSink[], scheduler: Sch
           console.error(`A log sink did not flush every record within ${FLUSH_TIMEOUT_MS} ms.`);
         }
       } catch (error) {
-        console.error("A log sink failed to flush.", error);
+        console.error("A log sink failed to flush.", printable(error));
       }
     }),
   );

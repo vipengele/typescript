@@ -1,5 +1,4 @@
 import { contextKey, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
-import { isConfigurationError } from "@vipengele/ts-core-config";
 import { Logging } from "@vipengele/ts-core-observability/logger";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Host, isHostError } from "./index";
@@ -124,7 +123,8 @@ describe("handle", () => {
     const before = recordingSink();
     const after = recordingSink();
     Logging.configure((builder) => builder.addLevels({ app: "debug" }).addSink(before));
-    const failure = new Error("secret detail");
+    const cause = Object.assign(new Error("upstream refused"), { headers: { authorization: "Bearer inner" } });
+    const failure = Object.assign(new Error("secret detail", { cause }), { headers: { authorization: "Bearer outer" } });
     let failing = step;
     const failAt = (current: string) => {
       if (failing === current) {
@@ -147,7 +147,12 @@ describe("handle", () => {
     expect(refused.headers.get("Content-Type")).toBe("application/problem+json");
     expect(await refused.json()).toEqual({ type: "about:blank", title: "Internal Server Error", status: 500 });
     expect(next).not.toHaveBeenCalled();
-    expect(written).toHaveBeenCalledExactlyOnceWith(step === "configuration" ? expect.toSatisfy(isConfigurationError) : failure);
+    expect(written).toHaveBeenCalledOnce();
+    const text = written.mock.calls[0]?.[0] as string;
+    expect(text).not.toContain("Bearer");
+    for (const shown of step === "configuration" ? ["ConfigurationError", "retries"] : ["secret detail", "upstream refused"]) {
+      expect(text).toContain(shown);
+    }
     expect(isHostError(thrownBy(host.configuration))).toBe(true);
     host.logger("app").debug(ExecutionContext.root(), "kept");
     expect(before.messages).toEqual(["kept"]);

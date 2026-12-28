@@ -1,5 +1,5 @@
-import type { Attributes, SerializedError } from "@vipengele/ts-core-common";
-import { type RedactionPolicy, type RedactOptions, redact } from "@vipengele/ts-core-redaction";
+import { type Attributes, type SerializedError, serializeError } from "@vipengele/ts-core-common";
+import { type RedactionPolicy, type RedactOptions, redact, secretKeys } from "@vipengele/ts-core-redaction";
 
 /**
  * How records are redacted: a `RedactionPolicy` from `@vipengele/ts-core-redaction` (the
@@ -98,4 +98,14 @@ export function redactError<T extends SerializedError & { cause?: T; errors?: T[
     redacted.errors = entries.map((entry) => redactError(entry, policy));
   }
   return redacted;
+}
+
+/**
+ * `thrown` and the chain behind it as a logged error is redacted with `secretKeys`, for a failure
+ * written outside a Logger. Messages and stacks are kept whole and are not scanned.
+ *
+ * Framework-internal, not for application use.
+ */
+export function redactThrown(thrown: unknown): SerializedError {
+  return redactError(serializeError(thrown, { maxStringLength: Number.POSITIVE_INFINITY }), secretKeys);
 }
