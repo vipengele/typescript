@@ -177,8 +177,9 @@ test("a failed first set-up answers 500, and the next request sets up", async ()
   expect(failed.headers.get("content-type")).toBe("application/problem+json");
   expect(await failed.json()).toEqual({ type: "about:blank", title: "Internal Server Error", status: 500 });
 
-  expect(errors).toContain("The host failed to set up.");
-  expect(errors).toContain("the first set-up fails");
+  // Standard error and the response arrive in no fixed order.
+  await expect.poll(() => errors).toContain("The host failed to set up.");
+  await expect.poll(() => errors).toContain("the first set-up fails");
 
   const recovered = await fetch(urls.failing);
 
