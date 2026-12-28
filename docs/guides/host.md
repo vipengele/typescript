@@ -118,10 +118,14 @@ wrapped inside another is not flushed by the Host.
 
 A failed or incomplete flush does not change the outcome. The Host writes it to its console sink as an
 `error` record under `vipengele.host`, whatever the log level, and even when the callback did not add
-that sink. The record goes to no other sink. It is redacted as the callback's `redaction` says, and
-passes the processors given to `addProcessor` and to `addSink` with `consoleSink`: one that returns
-`null` or throws drops it. Error messages and stacks are not scanned for secrets, so keep secrets out
-of them.
+that sink. The record goes to no other sink, and none of the callback's `redaction` or processors
+applies to it.
+
+The record shows the type, code, message and stack of the error, of its `cause` chain and of its
+`errors`. It leaves out every other property of an error, the content of a thrown object or array, and
+the Root Context's properties, since any of them may be private. Error messages and stacks, and a thrown
+string, are not scanned for secrets, so keep secrets out of them, and put what the operator needs in
+the message.
 
 ## Exiting and error reporting
 
@@ -185,10 +189,9 @@ describes, and `VPG_LOG` counts only as a string. `configuration()` and `executi
 
 When set-up fails, the Host answers 500 with a problem body that says nothing of the error, and tries
 again on the next call. It writes the error to the console as an `error` record under
-`vipengele.host`, in the format that suits the runtime. No setting of yours is in force yet, so the
-record is redacted with the default `secretKeys` policy, whatever `redaction` the callback asks for,
-and it carries the properties `initialise` has set. Error messages and stacks are not scanned for
-secrets. An error from your handler passes through.
+`vipengele.host`, in the format that suits the runtime. The record shows and leaves out what that of a
+[failed flush](#log-sinks) does, so the properties `initialise` has set are not in it. An error from
+your handler passes through.
 
 A Worker's Host has no `run()` and flushes no sink. A sink that holds records back, such as the OTLP
 or batching sink, can lose them when the isolate stops, so log to the console on Workers.

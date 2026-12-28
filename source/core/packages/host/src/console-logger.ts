@@ -1,10 +1,40 @@
-import { type ConfigureCallback, type Logger, Logging } from "@vipengele/ts-core-observability/logger";
+import type { SerializedError } from "@vipengele/ts-core-common";
+import { type Logger, Logging, type LogRecord, type Sink } from "@vipengele/ts-core-observability/logger";
+
+const WITHHELD = "a thrown value whose content is not shown";
+
+/**
+ * Each link of the chain with its type, message, code and stack alone. A value that is not an `Error`
+ * has its JSON text as its message, so text that opens an object or an array is withheld.
+ */
+function withoutProperties({ type, message, code, stack, synthetic, cause, errors }: SerializedError): SerializedError {
+  return {
+    type,
+    message: synthetic && /^\s*[{[]/.test(message) ? WITHHELD : message,
+    code,
+    stack,
+    synthetic,
+    cause: cause && withoutProperties(cause),
+    errors: errors?.map(withoutProperties),
+  };
+}
+
+/** Takes out everything the application keeps under keys of its own: the context's properties and those of each error. */
+function reportOnly(record: LogRecord): LogRecord {
+  return { ...record, attributes: {}, error: record.error && withoutProperties(record.error) };
+}
 
 /**
  * The Logger a Host reports with when the application's logging cannot carry the report: it is not
- * set up, or one of its sinks is what failed. It has a provider of its own, whose sink, redaction
- * and processors are what `configure` adds, and which `VPG_LOG` does not reach.
+ * set up, or one of its sinks is what failed. It writes to `sink` alone, and no setting of the
+ * application or of `VPG_LOG` reaches it. Which keys the application holds to be private cannot be
+ * known here, so a report carries no value under a key but an error's `code`, and is not redacted.
  */
-export function createConsoleLogger(configure: ConfigureCallback): Logger {
-  return Logging.createProvider((builder) => configure(builder.ignoreEnvironment())).logger("vipengele.host");
+export function createConsoleLogger(sink: Sink): Logger {
+  return Logging.createProvider((builder) =>
+    builder
+      .ignoreEnvironment()
+      .redaction(null)
+      .addSink(sink, { processors: [reportOnly] }),
+  ).logger("vipengele.host");
 }

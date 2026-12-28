@@ -51,9 +51,9 @@ export interface WorkerHost<T> extends Host<T> {
    * Sets the Host up on the first call, with `bindings` as the environment, then answers with
    * `next`, whose errors pass through. A number, a boolean or an array of these is read as
    * `environmentLayer` reads it, a binding of another kind sets nothing, and `VPG_LOG` counts only as
-   * a string. When set-up fails, the error is written to the console as a log record redacted with
-   * `secretKeys`, whose error messages and stacks are not scanned for secrets; the answer is a 500
-   * that says nothing of it, and the next call tries again.
+   * a string. When set-up fails, the type, code, message and stack of each error in the chain are
+   * written to the console as a log record, unscanned for secrets, and no property of an error or of
+   * the Root Context is; the answer is a 500 that says nothing of it, and the next call tries again.
    */
   handle(bindings: object, next: () => Response | Promise<Response>): Promise<Response>;
 }
@@ -181,11 +181,7 @@ function forWorker<T extends HostDefaults>(options: WorkerHostOptions<T>): Worke
         try {
           done = setUp(options, logger, { layers: [environmentLayer(options.envPrefix, variables)], levelSpec });
         } catch (error) {
-          createConsoleLogger((builder) => builder.addSink(createConsoleSink())).error(
-            ExecutionContext.root(),
-            "The host failed to set up.",
-            error,
-          );
+          createConsoleLogger(createConsoleSink()).error(ExecutionContext.root(), "The host failed to set up.", error);
           const problem = { type: "about:blank", title: "Internal Server Error", status: 500 };
           return new Response(JSON.stringify(problem), { status: 500, headers: { "Content-Type": "application/problem+json" } });
         }

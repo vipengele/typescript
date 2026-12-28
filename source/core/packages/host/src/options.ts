@@ -21,7 +21,10 @@ export type HostConfiguration<T> = T & { readonly logging: { readonly level: str
 /** What the `logging` callback is given beside the builder. */
 export interface LoggingInput<T> {
   readonly configuration: HostConfiguration<T>;
-  /** The Host's own console sink, in the format `logging.format` asks for. The callback adds it, or no console is written to. */
+  /**
+   * The Host's own console sink, in the format `logging.format` asks for. The callback adds it
+   * for log records to reach the console. The Host reports a sink that fails to flush here, added or not.
+   */
   readonly consoleSink: Sink;
 }
 

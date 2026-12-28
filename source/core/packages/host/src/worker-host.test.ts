@@ -156,11 +156,11 @@ describe("handle", () => {
     for (const shown of [
       "vipengele.host",
       "The host failed to set up.",
-      ...(step === "configuration" ? ["ConfigurationError", "retries"] : ["secret detail", "upstream refused", "E_SETUP", "eu-west"]),
+      ...(step === "configuration" ? ["ConfigurationError", "retries"] : ["secret detail", "upstream refused", "E_SETUP"]),
     ]) {
       expect(text).toContain(shown);
     }
-    expect(text).not.toContain("Bearer");
+    expect(text).not.toMatch(/Bearer|eu-west/);
     expect(isHostError(thrownBy(host.configuration))).toBe(true);
     host.logger("app").debug(ExecutionContext.root(), "kept");
     expect(before.messages).toEqual(["kept"]);
@@ -185,15 +185,15 @@ describe("handle", () => {
         default: kind.isDefault,
         logging: () => {
           if (failing) {
-            throw { status: 503, authorization: "Bearer plain" };
+            throw { status: 503, customerRef: "plain-ref" };
           }
         },
       });
 
       expect((await host.handle({ VPG_LOG: "*:off" }, ok)).status).toBe(500);
       expect(calls).toHaveLength(1);
-      expect(JSON.stringify(calls)).toContain("503");
-      expect(JSON.stringify(calls)).not.toContain("Bearer");
+      expect(JSON.stringify(calls)).toContain("The host failed to set up.");
+      expect(JSON.stringify(calls)).not.toMatch(/customerRef|plain-ref/);
 
       failing = false;
       expect((await host.handle({}, ok)).status).toBe(200);
@@ -201,6 +201,32 @@ describe("handle", () => {
       expect(calls).toHaveLength(1);
     },
   );
+
+  test("reports a failure without the values under the application's keys, on every request", async () => {
+    const calls = captureErrors();
+    const customerRef = contextKey<string>("customerRef");
+    const host = Host.forWorker({
+      ...options,
+      initialise: (root) => root.set(customerRef, "root-ref"),
+      logging: (builder) => {
+        builder.redaction({ keys: ["customerRef"] });
+        const cause = Object.assign(new Error("bad option"), { customerRef: "inner-ref" });
+        throw Object.assign(new Error("no sink", { cause }), { customerRef: "outer-ref" });
+      },
+    });
+
+    for (let request = 0; request < 2; request += 1) {
+      expect((await host.handle({}, ok)).status).toBe(500);
+    }
+
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      const text = JSON.stringify(call);
+      expect(text).toContain("no sink");
+      expect(text).toContain("bad option");
+      expect(text).not.toMatch(/customerRef|-ref/);
+    }
+  });
 
   test("passes an error of next through, thrown or rejected", async () => {
     const calls = captureErrors();

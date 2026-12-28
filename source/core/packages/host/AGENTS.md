@@ -18,9 +18,11 @@ decisions.
 - `Sink` and the logger provider have no `flush`; the Host takes the sinks from the settings
   `configure` returns and flushes those that have one. It closes none.
 - The Host formats and prints nothing itself. A failed flush and a Worker's failed set-up are log
-  records of a provider that has only a console sink (`src/console-logger.ts`), so redaction, bounds,
-  escaping and layout are the logger's. A failed flush meets the application's redaction and
-  processors; a failed set-up the default redaction.
+  records of a provider that has only a console sink (`src/console-logger.ts`), so bounds, escaping and
+  layout are the logger's.
+- Such a report carries no value under a key of the application's: no Root Context property, no
+  property of an error but its `code`, no content of a thrown object. It therefore reads no redaction
+  or processor of the application, whose private keys cannot be known when set-up fails.
 - A Worker's failed set-up is answered with a 500 that carries nothing of the error.
 - The package depends on no server and no server adapter.
 - Dependencies are `@vipengele/ts-core-common`, `-config` and `-observability`, resolved through their

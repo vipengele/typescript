@@ -1,12 +1,6 @@
+import { contextKey, type ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
-import {
-  createBatchingSink,
-  createTestSink,
-  redactionProcessor,
-  setWarnTarget,
-  type Sink,
-  type TestSink,
-} from "@vipengele/ts-core-observability/logger";
+import { createBatchingSink, createTestSink, redactionProcessor, type Sink, type TestSink } from "@vipengele/ts-core-observability/logger";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createHost } from "./host";
 import { Host, type HostOptions, isHostError, type NodeHost } from "./index";
@@ -756,17 +750,19 @@ describe("the flush", () => {
     expect(records.find(({ error }) => error?.message === "offline")).toMatchObject({
       message: "A log sink failed to flush.",
       error: {
+        type: "Error",
         code: "ECONNRESET",
-        data: { token: "[REDACTED]", host: "collector" },
         stack: expect.any(String),
-        cause: { message: "refused", data: { headers: { authorization: "[REDACTED]" }, attempt: 3 } },
+        cause: { type: "Error", message: "refused", stack: expect.any(String) },
       },
     });
     expect(records.find(({ error }) => error?.message === "threw")).toMatchObject({ message: "A log sink failed to flush." });
     expect(records.find(({ error }) => error === undefined)).toMatchObject({
       message: "A log sink did not flush every record within 2000 ms.",
     });
-    expect(JSON.stringify(calls)).not.toContain("Bearer");
+    for (const kept of ["Bearer", "collector", "attempt"]) {
+      expect(JSON.stringify(calls)).not.toContain(kept);
+    }
   });
 
   /** Runs a host whose one flushable sink rejects with `thrown`, and gives what the console was sent. */
@@ -797,53 +793,103 @@ describe("the flush", () => {
     expect(await printedFor(new Error("offline"), { env: { VPG_LOG: "*:off" } })).toHaveLength(1);
   });
 
+  const customerRef = contextKey<string>("customerRef");
+  const initialise = (root: ExecutionContext) => root.set(customerRef, "root-ref");
   const customer = () =>
-    Object.assign(new Error("offline", { cause: Object.assign(new Error("refused"), { customerRef: "inner-ref" }) }), {
-      customerRef: "outer-ref",
-      token: "outer-token",
-      region: "eu",
+    Object.assign(
+      new AggregateError([Object.assign(new Error("first"), { customerRef: "entry-ref" }), { customerRef: "plain-ref" }], "offline", {
+        cause: Object.assign(new Error("refused"), { customerRef: "inner-ref" }),
+      }),
+      { code: "E_FLUSH", customerRef: "outer-ref" },
+    );
+
+  test("is reported without the values under the application's keys when it wraps the console sink", async () => {
+    const calls = captureErrors();
+    const service = obedientService("only");
+    service.finishing.resolve();
+    const host = hostWith({
+      args: ["--log-format=json"],
+      initialise,
+      logging: (builder, { consoleSink }) => {
+        builder
+          .addSink(createBatchingSink(consoleSink, { scheduler: time.scheduler }), {
+            processors: [redactionProcessor({ keys: ["customerRef"] })],
+          })
+          .addSink(Object.assign(recordingSink(), { flush: async () => false }))
+          .addSink(Object.assign(recordingSink(), { flush: () => Promise.reject(customer()) }));
+      },
     });
-  const policy = { keys: ["customerRef"] };
+    host.add(service);
+    const run = running(host);
+    await settle();
+
+    expect(run.outcome).toBe("resolved");
+    expect(calls.map((call) => JSON.parse(call[1] as string).message).sort()).toEqual([
+      "A log sink did not flush every record within 2000 ms.",
+      "A log sink failed to flush.",
+    ]);
+    expect(JSON.stringify(calls)).not.toMatch(/customerRef|-ref/);
+  });
 
   test.each<[string, HostOptions<Settings>["logging"]]>([
-    ["builder's redaction", (builder) => builder.addLevels({}).redaction(policy)],
-    ["processors", (builder) => builder.addProcessor(redactionProcessor(policy))],
+    ["registers no console sink", (builder) => builder.addSink(recordingSink())],
     [
-      "console sink's own processors",
-      (builder, { consoleSink }) => builder.addSink(consoleSink, { processors: [redactionProcessor(policy)] }),
+      "masks the key for its own sink alone",
+      (b) => b.addSink(recordingSink(), { processors: [redactionProcessor({ keys: ["customerRef"] })] }),
     ],
-  ])("is reported redacted by the application's %s", async (_from, logging) => {
-    const [line] = await printedFor(customer(), { logging });
+    ["switched redaction off", (builder) => builder.redaction(null)],
+    ["drops every record in a processor", (builder) => builder.addProcessor(() => null)],
+    [
+      "has a processor that throws",
+      (builder, { consoleSink }) =>
+        builder.addSink(consoleSink, {
+          processors: [
+            () => {
+              throw new Error("broken processor");
+            },
+          ],
+        }),
+    ],
+  ])("is reported with the chain's messages and no property when the application %s", async (_what, logging) => {
+    const [line = "", ...others] = await printedFor(customer(), { logging, initialise });
 
-    expect(JSON.parse(line as string).error).toMatchObject({
-      data: { customerRef: "[REDACTED]", region: "eu" },
-      cause: { data: { customerRef: "[REDACTED]" } },
+    expect(others).toEqual([]);
+    expect(JSON.parse(line)).toMatchObject({
+      message: "A log sink failed to flush.",
+      attributes: {},
+      error: {
+        type: "AggregateError",
+        message: "offline",
+        code: "E_FLUSH",
+        cause: { message: "refused" },
+        errors: [{ message: "first" }, { message: "a thrown value whose content is not shown" }],
+      },
     });
-    expect(line).not.toContain("-ref");
+    expect(line).not.toMatch(/customerRef|-ref/);
   });
 
-  test("is reported unredacted when the application switched redaction off", async () => {
-    const [line] = await printedFor(customer(), { logging: (builder) => builder.redaction(null) });
+  test.each<[string, unknown]>([
+    ["an object", { status: 503, customerRef: "plain-ref" }],
+    ["an array", ["plain-ref"]],
+    ["JSON text after a byte order mark", '\ufeff {"customerRef":"plain-ref"}'],
+    ["JSON text nested too deep to redact", "[".repeat(4_000) + "]".repeat(4_000)],
+    ["JSON text too long to be read whole", "[".repeat(100_000) + "]".repeat(100_000)],
+  ])("is reported without the content of a rejection that is %s", async (_what, thrown) => {
+    const [line = ""] = await printedFor(thrown);
 
-    expect(JSON.parse(line as string).error.data).toEqual({ customerRef: "outer-ref", token: "outer-token", region: "eu" });
+    expect(JSON.parse(line).error).toEqual({ type: "Error", message: "a thrown value whose content is not shown", synthetic: true });
   });
 
-  test("is not reported when a processor of the application throws", async () => {
-    const warnings: string[] = [];
-    setWarnTarget((message) => void warnings.push(message));
-    const logging: HostOptions<Settings>["logging"] = (builder) =>
-      builder.addProcessor(() => {
-        throw new Error("broken processor");
-      });
+  test("shows a rejection that is plain text", async () => {
+    const [line = ""] = await printedFor("collector refused");
 
-    expect(await printedFor(customer(), { logging })).toEqual([]);
-    expect(warnings).toEqual([expect.stringContaining("broken processor")]);
+    expect(JSON.parse(line).error.message).toBe("collector refused");
   });
 
-  test("shows a rejection that is not an Error, its secrets masked", async () => {
-    const [line] = await printedFor({ status: 503, authorization: "Bearer plain" });
+  test("shows a backslash before an n as it is", async () => {
+    const [text = ""] = await printedFor(new Error("cannot load C:\\node_modules\\new"), { args: ["--log-format=text"] });
 
-    expect(JSON.parse(JSON.parse(line as string).error.message)).toEqual({ status: 503, authorization: "[REDACTED]" });
+    expect(text).toContain("C:\\node_modules\\new");
   });
 
   test("shows control characters escaped and later lines indented as text", async () => {
@@ -860,19 +906,6 @@ describe("the flush", () => {
     for (const line of text.split("\n").slice(1)) {
       expect(line).toMatch(/^ {2}/);
     }
-  });
-
-  test("changes nothing when it fails with JSON text nested too deep to redact, reported or not", async () => {
-    // How deep a record can be redacted depends on the runtime's stack; one that cannot be is dropped.
-    const printed = await printedFor("[".repeat(4_000) + "]".repeat(4_000));
-
-    expect(printed.length).toBeLessThanOrEqual(1);
-  });
-
-  test("is reported without the content of JSON text too long to be read whole", async () => {
-    const [line] = await printedFor("[".repeat(100_000) + "]".repeat(100_000));
-
-    expect(JSON.parse(line as string).error.message).toContain("REDACTED");
   });
 
   test("ends after 2 seconds for all sinks together, a rejection after that being handled", async () => {

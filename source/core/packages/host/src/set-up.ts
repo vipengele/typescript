@@ -25,10 +25,7 @@ export interface SetUp<T> {
   readonly root: ExecutionContext;
   /** The sinks the Host was given that have a `flush` function, in the order they were added. */
   readonly flushable: readonly FlushableSink[];
-  /**
-   * Writes to the Host's console sink alone, whether or not the application added that sink, with the
-   * redaction and the processors the application's records meet on their way to it.
-   */
+  /** Writes to the Host's console sink alone, whether or not the application added that sink. */
   readonly consoleLogger: Logger;
 }
 
@@ -116,14 +113,10 @@ export function setUp<T extends HostDefaults>(
       settings = configureLogger();
     });
   }
-  const { sinks, processors, redaction } = settings;
-  const consoleProcessors = sinks.find(({ sink }) => sink === consoleSink)?.processors ?? [];
   return {
     configuration,
     root,
-    flushable: sinks.map(({ sink }) => sink).filter(isFlushable),
-    consoleLogger: createConsoleLogger((builder) =>
-      builder.redaction(redaction).addSink(consoleSink, { processors: [...processors, ...consoleProcessors] }),
-    ),
+    flushable: settings.sinks.map(({ sink }) => sink).filter(isFlushable),
+    consoleLogger: createConsoleLogger(consoleSink),
   };
 }
