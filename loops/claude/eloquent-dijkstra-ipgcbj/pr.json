@@ -221,9 +221,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Both conditions hold at their lines and are independent: a read part must refer into webhooks, callbacks or headers, and that same schema must have a malformed or shared name. builder.ts:163-171 does not pass on the compiled schemas, so nobody loses by it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/builder.ts:158-171",
@@ -332,9 +333,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Both conditions hold at their lines and are independent: a read part must refer into webhooks, callbacks or headers, and that same schema must have a malformed or shared name. builder.ts:163-171 does not pass on the compiled schemas, so nobody loses by it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/document/walk.ts:223-231",
@@ -394,9 +396,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Both conditions hold and are independent: the reference must point into an x- extension or other plain data, and the schema there must declare its own $id or anchor that a reference is resolved through. The scenario given is a loud start-up refusal.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/document/walk.ts:223-231",
@@ -457,9 +460,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "performance",
+      "check_reason": "The order of judging is as described, but judge is called only from tests and schema.test-support.ts, so no outside value reaches the wasted work or the slow match.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/schema/evaluate.ts:47",
@@ -542,9 +546,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:accepted-risk",
+      "check_reason": "Judged on the code alone: no request or response text reaches a document's pattern, since evaluate.ts:174 and 309 are reached only through judge, which has no non-test caller.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/pipeline.ts:156-162",
@@ -604,9 +609,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Both conditions hold at their lines and are independent: a read part must refer into webhooks, callbacks or headers, and that same schema must have a malformed or shared name. builder.ts:163-171 does not pass on the compiled schemas, so nobody loses by it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/document/walk.ts:223-231",
@@ -666,9 +672,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Only the application's own document can hold a Date, Map or Set there, no ordinary value does, and nothing shipped judges by the compiled schemas.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/schema/compile.ts:41-49",
@@ -748,13 +755,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "eaab5dcb0ede59ba1edb024b7f90b7663eea90f3",
-    "pass": 3,
-    "review_base": null,
-    "started": "2026-12-28T07:22:54Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "4edbb96aff39e5b6b2bf49bf1ec07947fe6089de",
   "phase": "pr",
   "steps": [
@@ -882,6 +883,23 @@
         "scope": "full change (no earlier review by this installation reached a verdict)"
       },
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "2b2d8793e39a",
+        "323ec0f70ab0",
+        "e0604d4b9854",
+        "f58f7dd762a9",
+        "f8a30066e3a3"
+      ],
+      "head_after": "eaab5dcb0ede59ba1edb024b7f90b7663eea90f3",
+      "head_before": "eaab5dcb0ede59ba1edb024b7f90b7663eea90f3",
+      "pass": 3,
+      "recorded": "2026-12-28T07:24:19Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
