@@ -8,6 +8,7 @@ import { createHealthStage, HEALTH_PATHS } from "./health/health";
 import { forbidsBody, isFinalStatus, problemResponse } from "./problem";
 import { createRequestContext, entryPointOf } from "./request-context";
 import { createRequestCheck } from "./request-shape";
+import { createResponseCheck, isResponseRefusedError } from "./response-shape";
 import { createMatcher, type Match } from "./routing/matcher";
 import { decodePath, isEscapedWell, pathOfTarget, queryOfTarget } from "./routing/target";
 import type { ServerDefinition } from "./server";
@@ -31,6 +32,7 @@ export type ServerRequest = {
 export function createPipeline(definition: ServerDefinition): (request: ServerRequest) => Promise<Response> {
   const match = createMatcher(definition.operations);
   const checkRequest = createRequestCheck(definition);
+  const checkResponse = createResponseCheck(definition);
   const logger = definition.logger ?? Logging.logger("vipengele.httpserver");
   const health = createHealthStage({ liveness: definition.liveness, readiness: definition.readiness, logger });
   const secured = definition.operations.some(isSecured);
@@ -66,7 +68,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
       },
     };
     // `build` has seen to it that an operation without a handler has a catchAll.
-    return checkResponse(toResponse(await (handler as NonNullable<typeof handler>)(context, request)));
+    return checkResponse(operation, toResponse(await (handler as NonNullable<typeof handler>)(context, request)));
   }
 
   return async (sent) => {
@@ -94,8 +96,17 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     } catch (thrown) {
       const refused = isRequestRefusedError(thrown);
       const refusal = refused ? thrown : new RequestRefusedError({ status: 500, code: "internal_error", message: "internal server error" });
-      // A refusal is the handler's own answer, so only the cause of a server error is news.
-      if (!refused || (thrown.cause !== undefined && !(isFinalStatus(thrown.status) && thrown.status < 500))) {
+      if (isResponseRefusedError(thrown)) {
+        failure = thrown;
+        logger.error(context, "http response refused", undefined, {
+          method,
+          path: redactPath(instance),
+          operation_id: found?.operation?.id,
+          keyword: thrown.keyword,
+          location: thrown.location,
+        });
+      } else if (!refused || (thrown.cause !== undefined && !(isFinalStatus(thrown.status) && thrown.status < 500))) {
+        // A refusal is the handler's own answer, so only the cause of a server error is news.
         failure = refused ? thrown.cause : thrown;
         logger.error(context, "http handler error", failure, {
           method,
@@ -159,11 +170,6 @@ function authorize(operation: DeclaredOperation): void {
 /** The one refusal of a caller without credentials, so that nothing tells one cause of it from another. */
 function unauthorized(): RequestRefusedError {
   return new RequestRefusedError({ status: 401, code: "unauthorized", message: "authentication required" });
-}
-
-/** The response shape stage: every response goes out as it is. */
-function checkResponse(response: Response): Response {
-  return response;
 }
 
 function toResponse(result: HttpResponse | Response): Response {

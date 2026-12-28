@@ -19,7 +19,9 @@ const logger = Logging.logger("worker");
 let arrived = 0;
 
 const ok = { responses: { 200: { description: "ok" } } };
-const named = { ...ok, parameters: [{ name: "name", in: "path", required: true, schema: { type: "string" } }] };
+const answering = (mediaType) => ({ responses: { 200: { description: "ok", content: { [mediaType]: {} } } } });
+const json = answering("application/json");
+const named = { ...json, parameters: [{ name: "name", in: "path", required: true, schema: { type: "string" } }] };
 
 const server = HttpServer.builder()
   .documents({
@@ -28,10 +30,10 @@ const server = HttpServer.builder()
     components: { securitySchemes: { token: { type: "http", scheme: "bearer" } } },
     paths: {
       "/wait/{name}": { get: named },
-      "/stream": { get: ok },
+      "/stream": { get: answering("text/plain") },
       "/upload": { post: ok },
       "/secured": { get: { ...ok, security: [{ token: [] }] } },
-      "/records": { get: ok },
+      "/records": { get: json },
     },
   })
   .handler("GET", "/wait/{name}", async (ctx, request) => {
@@ -57,7 +59,7 @@ const server = HttpServer.builder()
         }
       },
     });
-    return new Response(body);
+    return new Response(body, { headers: { "Content-Type": "text/plain" } });
   })
   .handler("POST", "/upload", async () => ({}))
   .handler("GET", "/secured", async () => ({}))
@@ -71,7 +73,7 @@ const server = HttpServer.builder()
 // so a slow machine does not cause a second run.
 let runs = 0;
 const open = HttpServer.builder()
-  .documents({ openapi: "3.1.0", info: { title: "open", version: "1" }, paths: { "/stream": { get: ok }, "/runs": { get: ok } } })
+  .documents({ openapi: "3.1.0", info: { title: "open", version: "1" }, paths: { "/stream": { get: ok }, "/runs": { get: json } } })
   .handler("GET", "/stream", async () => ({}))
   .handler("GET", "/runs", async () => ({ body: runs }))
   .readiness("slow once", () => {

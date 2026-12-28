@@ -5,12 +5,12 @@ import {
   judge,
   plainValue,
   pointerOf,
-  readJson,
   type Schema,
   type SchemaObject,
 } from "@vipengele/ts-core-jsonschema";
-import { isObject, type JsonObject, named } from "./document/json";
-import type { DeclaredMediaType, DeclaredOperation } from "./document/operations";
+import { type ContentPlan, isJsonType, matchMedia, planContent, readJsonBytes } from "./content";
+import { type JsonObject, named } from "./document/json";
+import type { DeclaredOperation } from "./document/operations";
 import type { CompiledSchemas } from "./document/read-documents";
 import { mediaTypeOf } from "./document/walk";
 import { type FieldError, RequestRefusedError } from "./errors";
@@ -18,9 +18,6 @@ import type { ServerRequest } from "./pipeline";
 
 const MAX_DEPTH = 100;
 const MAX_FAILURES = 100;
-
-/** A type and a subtype, each a token of RFC 9110, in lower case. */
-const MEDIA_TYPE = /^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+$/;
 
 /** The keywords of a schema that say nothing of the bytes of a body, `x-` extensions aside. */
 const ANNOTATIONS = new Set([
@@ -41,9 +38,7 @@ const ANNOTATIONS = new Set([
 ]);
 
 /** How a body of the media type of one content key is taken. */
-type MediaPlan = {
-  /** What a JSON body is judged by. */
-  readonly schema: Schema | undefined;
+type MediaPlan = ContentPlan & {
   /** Whether a body that is not JSON is taken. It is not under a range whose schema states a rule, which nothing checks. */
   readonly takesBytes: boolean;
 };
@@ -82,17 +77,15 @@ export function createBodyPlanner(schemas: readonly CompiledSchemas[]): (operati
     return false;
   };
 
-  const planMedia = (document: number, { mediaType, schema }: DeclaredMediaType): [string, MediaPlan] => {
-    const key = mediaTypeOf(mediaType);
-    const value = schema?.value;
-    const compiled = isObject(value) ? schemas[document]?.get(value) : (value as boolean | undefined);
-    return [key, { schema: compiled, takesBytes: !(key.endsWith("/*") && statesRule(compiled)) }];
-  };
+  const planMedia = ([key, { schema }]: [string, ContentPlan]): [string, MediaPlan] => [
+    key,
+    { schema, takesBytes: !(key.endsWith("/*") && statesRule(schema)) },
+  ];
 
   return ({ document, requestBody }) =>
     requestBody && {
       required: requestBody.required,
-      content: new Map(requestBody.content.map((media) => planMedia(document, media))),
+      content: new Map(Array.from(planContent(schemas, document, requestBody.content), planMedia)),
     };
 }
 
@@ -143,9 +136,8 @@ export async function readBody(
   }
 
   const type = mediaTypeOf(headers.get("content-type") ?? "");
-  const range = `${type.slice(0, type.indexOf("/"))}/*`;
-  const media = MEDIA_TYPE.test(type) ? (plan?.content.get(type) ?? plan?.content.get(range) ?? plan?.content.get("*/*")) : undefined;
-  const json = type === "application/json" || type.endsWith("+json");
+  const media = matchMedia(plan?.content, type);
+  const json = isJsonType(type);
   if (media === undefined || !(json || media.takesBytes)) {
     return refuse(415, "unsupported_media_type", "unsupported media type");
   }
@@ -176,16 +168,14 @@ function failed(path: string, message: string): ReadBody {
 }
 
 function readJsonBody(schema: Schema | undefined, bytes: Uint8Array): ReadBody {
-  let text: string;
-  try {
-    // A byte order mark is kept, for the reader to refuse it as `JSON.parse` does.
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return failed("", "is not UTF-8");
-  }
-  const read = readJson(text, MAX_DEPTH);
+  const read = readJsonBytes(bytes, MAX_DEPTH);
   if (!read.ok) {
-    const messages = { malformed: "is not JSON", "repeated-name": "repeats a name", "too-deep": "is nested too deeply" };
+    const messages = {
+      "not-utf8": "is not UTF-8",
+      malformed: "is not JSON",
+      "repeated-name": "repeats a name",
+      "too-deep": "is nested too deeply",
+    };
     return failed("", messages[read.reason]);
   }
 

@@ -1,4 +1,3 @@
-const SHAPES = "request and response shapes";
 const AUTH = "authentication and hardening";
 
 /**
@@ -15,18 +14,6 @@ export const PENDING: Readonly<Record<string, Readonly<Record<string, readonly s
       "an origin that is not allowed is forbidden",
       "a preflight of a secured operation needs no credentials",
       "OPTIONS without the preflight headers needs credentials",
-    ],
-  },
-  responses: {
-    [SHAPES]: [
-      "a JSON response that does not match its schema is an internal error",
-      "a JSON response that repeats a name is an internal error",
-      "an undeclared success status is an internal error",
-      "an undeclared redirect status is an internal error",
-      "an undeclared content type is an internal error",
-      "an undeclared client error in another content type is an internal error",
-      "an undeclared server error in another content type is an internal error",
-      "HEAD is checked as its GET",
     ],
   },
   routing: {

@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Handler, HttpServer, RequestRefusedError, type ServerRequest } from "./index";
 
 const info = { title: "t", version: "1" };
-const responses = { "204": { description: "none" } };
+const responses = { default: { description: "no content" } };
+const answering = (mediaType: string) => ({ description: "ok", content: { [mediaType]: {} } });
 
 const document = {
   openapi: "3.1.0",
@@ -16,7 +17,12 @@ const document = {
     "/pets": {
       get: {
         operationId: "listPets",
-        responses: { "200": { description: "ok", content: { "application/json": { example: ["cat"] } } } },
+        responses: {
+          "200": { description: "ok", content: { "application/json": { example: ["cat"] } } },
+          "202": answering("text/plain"),
+          "203": answering("application/x+json"),
+          ...responses,
+        },
       },
       post: { operationId: "", responses },
     },
@@ -266,7 +272,7 @@ describe("HttpServer.handle", () => {
     const server = serverOf(async () => ({}));
     expect(sink.records).toEqual([]);
 
-    await server.handle(request("GET", "/pets"));
+    await server.handle(request("GET", "/open"));
     await server.handle(request("GET", "/secret"));
 
     expect(sink.records.filter((record) => record.level !== "info").map(({ level, message }) => [level, message])).toEqual([
@@ -309,9 +315,9 @@ describe("HttpServer.handle", () => {
   });
 
   it("sends the status, headers and body of an HttpResponse", async () => {
-    const response = await ask(async () => ({ status: 201, headers: { "Content-Type": "application/x+json", "X-A": "1" }, body: null }));
+    const response = await ask(async () => ({ status: 203, headers: { "Content-Type": "application/x+json", "X-A": "1" }, body: null }));
 
-    expect([response.status, response.headers.get("Content-Type"), response.headers.get("X-A")]).toEqual([201, "application/x+json", "1"]);
+    expect([response.status, response.headers.get("Content-Type"), response.headers.get("X-A")]).toEqual([203, "application/x+json", "1"]);
     expect(await response.text()).toBe("null");
   });
 
@@ -321,7 +327,7 @@ describe("HttpServer.handle", () => {
     [{ status: 205, body: 1 }, 205],
     [{ status: 304, body: 1 }, 304],
   ])("sends no body for %j", async (result, status) => {
-    const response = await ask(async () => result);
+    const response = await ask(async () => result, "POST");
 
     expect([response.status, response.body, response.headers.get("Content-Type")]).toEqual([status, null, null]);
   });
@@ -361,7 +367,7 @@ describe("HttpServer.handle", () => {
     [
       "a body already read",
       async () => {
-        const read = new Response("hello");
+        const read = new Response("hello", { status: 202 });
         await read.text();
         return read;
       },
@@ -381,16 +387,21 @@ describe("HttpServer.handle", () => {
         cancelled = true;
       },
     });
-    const response = await ask(async () => new Response(body, { status: 202, headers: { "X-A": "1" } }), "HEAD");
+    const response = await ask(
+      async () => new Response(body, { status: 202, headers: { "Content-Type": "text/plain", "X-A": "1" } }),
+      "HEAD",
+    );
 
     expect([response.status, response.headers.get("X-A"), response.body, cancelled]).toEqual([202, "1", null, true]);
   });
 
   it("answers HEAD although the handler holds the body", async () => {
-    const answered = new Response("hello");
+    const answered = new Response("hello", { status: 202 });
     answered.body?.getReader();
 
-    expect((await ask(async () => answered, "HEAD")).body).toBeNull();
+    const response = await ask(async () => answered, "HEAD");
+
+    expect([response.status, response.body]).toEqual([202, null]);
   });
 
   it("answers HEAD refusals without a body", async () => {
@@ -702,5 +713,77 @@ describe("HttpServer.handle with a request to check", () => {
     const response = await serving(async () => ({})).handle(post("/secret/a", body));
 
     expect([response.status, pulls, body.locked]).toEqual([401, 0, false]);
+  });
+});
+
+describe("HttpServer.handle with a response to check", () => {
+  const pet = { type: "object", properties: { name: { type: "string" } }, additionalProperties: { type: "integer" } };
+  const checked = {
+    openapi: "3.1.0",
+    info,
+    paths: {
+      "/to/{url}": {
+        get: {
+          operationId: "getPet",
+          parameters: [{ name: "url", in: "path", required: true, schema: {} }],
+          responses: { "200": { description: "ok", content: { "application/json": { schema: pet } } } },
+        },
+      },
+    },
+  };
+
+  function serving(handler: Handler, tracing?: Parameters<ReturnType<typeof HttpServer.builder>["tracing"]>[0]) {
+    sink.clear();
+    const builder = HttpServer.builder().documents(checked).catchAll(handler).logger(logger);
+    return (tracing === undefined ? builder : builder.tracing(tracing)).build();
+  }
+
+  const target = "/to/https%3A%2F%2Fuser%3Ahunter2%40example.com";
+
+  it("answers 500 and writes one record that holds no value of the response", async () => {
+    const server = serving(async () => ({ body: { name: "Rex", age: "of-the-response" } }));
+
+    const response = await server.handle(request("GET", target));
+
+    const answer = await response.text();
+    expect([response.status, answer.includes("of-the-response"), answer.includes('age"')]).toEqual([500, false, false]);
+    expect(JSON.parse(answer)).toMatchObject({ code: "internal_error", detail: "internal server error" });
+    expect(errorRecords()).toMatchObject([{ message: "http response refused" }]);
+    expect(errorRecords()[0]?.attributes).toEqual({
+      method: "GET",
+      path: "/to/https://[REDACTED]:[REDACTED]@example.com",
+      operation_id: "getPet",
+      keyword: "type",
+      location: "/age",
+    });
+    expect(errorRecords()[0]?.error).toBeUndefined();
+    expect(JSON.stringify(sink.records)).not.toContain("of-the-response");
+  });
+
+  it("gives its tracing a failure that holds no value of the response", async () => {
+    const end = vi.fn();
+    const server = serving(async () => ({ body: "hunter2" }), {
+      startSpan: (context) => ({ context, run: (fn) => fn(), end }),
+    });
+
+    await server.handle(request("GET", target));
+
+    const [[status, failure]] = end.mock.calls as [[number, Error]];
+    expect([status, failure.message]).toEqual([500, "the response does not match its operation: type"]);
+  });
+
+  it("answers 500 as for a thrown error when the stream of a JSON body fails", async () => {
+    const body = new ReadableStream({
+      pull(controller) {
+        controller.error(new Error("broken"));
+      },
+    });
+    const server = serving(async () => new Response(body, { headers: { "Content-Type": "application/json" } }));
+
+    const response = await server.handle(request("GET", target));
+
+    expect(response.status).toBe(500);
+    // The message of what reading the body fails with is the runtime's.
+    expect(errorRecords()).toMatchObject([{ message: "http handler error" }]);
   });
 });
