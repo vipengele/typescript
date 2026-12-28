@@ -6,8 +6,8 @@ Terms in bold are defined in [CONTEXT.md](../CONTEXT.md), and the reasons are in
 ## Overview
 
 A framework of small libraries that behave the same in the browser and in Node. Each **Project** is a
-pnpm workspace under `source/`, and all of them are released together at one version. `source/core`
-holds the libraries; `source/ts` holds `@vipengele/ts`, the umbrella most applications import. An
+pnpm workspace under `source/`, and each package has its own version. `source/core`
+holds the libraries and `@vipengele/ts`, the umbrella most applications import. An
 application passes an **Execution Context** to whatever logs, reports or calls out, and that value is
 where records and requests get their identity.
 
@@ -39,7 +39,7 @@ flowchart LR
 | `source/core/packages/host` | the **Host**: configuration, logging, the Root Context and **Hosted Service**s, for a Node process or a Worker | `common`, `config`, `observability` |
 | `source/core/packages/openapi-client` | the **OpenAPI Client**: the **API Shape** types, their openapi-typescript adapter and the request builder over an application's `HttpClient` | `common`, `http` |
 | `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, routing, refusals, health, `./cloudflare` and `./otel`; private, so not published | `common`, `redaction`, `observability` |
-| `source/ts/packages/ts` | re-exports, and no code of its own | `common`, `redaction`, `resilience`, `http`, `openapi-client` |
+| `source/core/packages/ts` | re-exports, and no code of its own | `common`, `redaction`, `resilience`, `http`, `openapi-client` |
 
 `@opentelemetry/api` is an optional peer of `http`, `httpserver` and `observability`. `yaml` is a
 dependency of `config`, and the first third-party runtime dependency in `source/core`. No package has
@@ -59,8 +59,8 @@ with security in effect.
 
 - **Invariant:** everything that builds, tests or ships is in a project under `source/`; the root holds
   only what crosses projects. (`.agentic-toolkit/definitions/rules/all-code-lives-under-source.md`)
-- **Invariant:** a dependency on another project's package is an exact pin and a matching `link:`
-  override. (ADR 0009, `.github/actions/verify-cross-project-deps`)
+- **Invariant:** a package depends on a sibling by `workspace:*`, and no package depends on another
+  project's: toleo orders and cascades releases only within one workspace. (ADR 0049)
 - **Invariant:** shipped source imports a `node:` specifier only with `import type`, and an `exports`
   target has no `node` or `browser` condition. Runtime differences are detected when first needed.
   (ADR 0004, `biome/no-node-imports.grit`)
@@ -123,9 +123,8 @@ in the [threat model](THREAT_MODEL.md).
   sub-paths has a `package-exports.test.ts` that fails when they differ.
 - **Tests** run in Node and in Chromium unless the file is named `*.node.test.ts` or
   `*.browser.test.ts`. A package resolves its siblings through their built `dist/`, so they build first.
-- **Releases** publish every project at one version, dependencies first. (ADR 0001,
-  `.github/workflows/release.yml`) The rule is to release through toleo, by merging a release pull request
-  on `main`. The workflow starts from a pushed tag instead, which [issue #273](https://github.com/vipengele/typescript/issues/273) tracks.
+- **Releases** go through toleo: merging its release pull request on `main` publishes each planned package
+  at its own version, dependencies first. (ADR 0049, `.github/workflows/toleo.yml`)
 
 ## What this is not
 

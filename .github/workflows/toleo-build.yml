@@ -1,0 +1,179 @@
+# toleo-build — this file is yours.
+# toleo created it once and will never modify or delete it again.
+#
+# The build stage of the toleo pipeline. toleo.yml calls it once for each module the release plan
+# lists, after the build of every module that one requires and before any tag of the module
+# exists, so a build that fails leaves no tag behind. It builds the files a release ships, such as
+# binaries and archives; a module whose release is only the tag builds nothing.
+#
+# toleo-scaffold-contract: 2
+#
+# The contract with toleo.yml:
+#
+# - It keeps `on: workflow_call` and the inputs `module`, `pending`, `unfinished` and `artifact`.
+#   toleo.yml calls it with all four, and fails when one is missing.
+# - It runs without credentials: toleo.yml passes it no secret, and its token holds exactly the
+#   permissions pipeline.stages.build in .toleo.yaml grants, `contents: read` and what that adds.
+#   This file declares no `permissions:` of its own, so it never narrows or widens that grant.
+# - `module` is the path of the module to build. `pending` and `unfinished` are the JSON arrays of
+#   that module's versions to build, the ones with no tag yet and the ones whose tag exists but
+#   whose Release is still a draft or missing. Each entry has `tag`, `module`, `path`, `version`,
+#   `level` and `commit`, the release commit to build at.
+# - It uploads one artifact, named by the input `artifact`, laid out `<tag>/<files>`, such as
+#   `libs/a/v0.2.0/a_linux_amd64.tar.gz`. The tag stage of the module attaches each tag's files to
+#   its draft Release.
+# - It reports the files it uploaded in the workflow output `assets`: a JSON array of their paths
+#   relative to the artifact root (`<tag>/<file>`), `[]` when it uploads nothing. The tag stage
+#   tags nothing unless exactly those files arrived, so a download that failed or came up short
+#   stops the release before any tag exists. A build that declares no output, or whose output is
+#   not a JSON array, is refused the same way. `upload-artifact` skips hidden files by default,
+#   so a dotfile listed here never arrives.
+# - It concludes `success` for every module the plan lists, a module it has nothing to build for
+#   included. The tag stage runs only after the module's build succeeded, so a build whose jobs
+#   all skip stops the module's release as a failed build would.
+#
+# The steps of a build, for one release commit:
+#
+#   - uses: actions/checkout@<sha>
+#     with:
+#       ref: <the entry's commit>
+#       persist-credentials: false
+#   - run: <build every entry into dist/<tag>/>
+#   - uses: actions/upload-artifact@<sha>
+#     with:
+#       name: ${{ inputs.artifact }}
+#       path: dist/
+#   - the job output `assets` set from the files copied into dist/, and the workflow output of
+#     the same name set to `${{ jobs.build.outputs.assets }}`.
+#
+# Here a build produces one package's `dist/`, which the ship stage publishes to npm. It attaches no
+# files to the GitHub Release, so `assets` is `[]`, and `dist/` travels in an artifact of its own,
+# whose name the tag stage does not look for. This is the job that runs third-party lifecycle
+# scripts, and it holds no credentials.
+name: toleo-build
+
+on:
+  workflow_call:
+    inputs:
+      module:
+        description: The path of the module to build.
+        type: string
+        required: true
+      pending:
+        description: The versions of the module with no tag yet, as a JSON array.
+        type: string
+        default: '[]'
+      unfinished:
+        description: The tagged versions of the module whose Release is a draft or missing, as a JSON array.
+        type: string
+        default: '[]'
+      artifact:
+        description: The name of the artifact that holds the built files, laid out as <tag>/<files>.
+        type: string
+        required: true
+    outputs:
+      assets:
+        description: The files the build uploaded, as a JSON array of <tag>/<file> paths; [] for none.
+        value: ${{ jobs.build.outputs.assets }}
+
+jobs:
+  entries:
+    runs-on: ubuntu-latest
+    outputs:
+      entries: ${{ steps.entries.outputs.entries }}
+    steps:
+      - id: entries
+        name: Read the versions to build
+        env:
+          MODULE: ${{ inputs.module }}
+          PENDING: ${{ inputs.pending }}
+          UNFINISHED: ${{ inputs.unfinished }}
+        run: |
+          set -euo pipefail
+          entries="$(jq -c -n --argjson pending "$PENDING" --argjson unfinished "$UNFINISHED" '$unfinished + $pending')"
+          if ! jq -e --arg module "$MODULE" 'length > 0 and all(.path == $module)' <<< "$entries" > /dev/null; then
+            echo "::error::the versions to build are not all versions of ${MODULE}, or there are none: ${entries}"
+            exit 1
+          fi
+          echo "entries=${entries}" >> "$GITHUB_OUTPUT"
+
+  # One job per version, each at its own release commit.
+  version:
+    needs: [entries]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        entry: ${{ fromJSON(needs.entries.outputs.entries) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.entry.path }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.entry.commit }}
+          # `pnpm install` runs postinstall scripts of the dependency tree, and a token left in
+          # .git/config is a token they can read.
+          persist-credentials: false
+
+      # A package is source/<project>/packages/<package>, and its project is the pnpm workspace that
+      # pins the package manager.
+      - id: package
+        name: The manifest carries the planned version
+        env:
+          MODULE_PATH: ${{ matrix.entry.path }}
+          VERSION: ${{ matrix.entry.version }}
+        run: |
+          set -euo pipefail
+          name="$(jq -r .name package.json)"
+          version="$(jq -r .version package.json)"
+          if [ "v${version}" != "$VERSION" ]; then
+            echo "::error::${name} is at ${version} in its manifest, and the plan releases ${VERSION}"
+            exit 1
+          fi
+          {
+            echo "name=${name}"
+            echo "workspace=${MODULE_PATH%/packages/*}"
+            echo "artifact=npm-dist-${MODULE_PATH//\//-}-${VERSION}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ${{ steps.package.outputs.workspace }}/package.json
+      # No cache: a release is built from nothing a pull request run could have written.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+      # The package and what it depends on, since a package resolves its siblings through their
+      # built dist/.
+      - name: Build the package
+        env:
+          NAME: ${{ steps.package.outputs.name }}
+        run: |
+          set -euo pipefail
+          pnpm --filter "${NAME}..." run build
+          if [ ! -d dist ]; then
+            echo "::error::the build of ${NAME} produced no dist/"
+            exit 1
+          fi
+
+      # A release finished by re-running every job uploads the same name again.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.artifact }}
+          path: ${{ matrix.entry.path }}/dist
+          if-no-files-found: error
+          overwrite: true
+
+  build:
+    needs: [version]
+    runs-on: ubuntu-latest
+    outputs:
+      assets: ${{ steps.none.outputs.assets }}
+    steps:
+      - id: none
+        name: No files to attach
+        run: echo 'assets=[]' >> "$GITHUB_OUTPUT"

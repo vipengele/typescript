@@ -1,5 +1,8 @@
 # A cross-project dependency is an exact pin, linked locally
 
+Status: superseded by `0049-packages-are-released-by-toleo-each-on-its-own-version.md`.
+The umbrella moved into `source/core`, and no package depends on another project's.
+
 A project that depends on a sibling project's package names it in its manifest at the exact release
 version, and its `pnpm-workspace.yaml` overrides that name with a `link:` to the sibling's package
 directory:

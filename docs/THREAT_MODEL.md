@@ -56,7 +56,7 @@ party does not extend to the content of a change under review. That is untrusted
 | A problem body a server answers the OpenAPI client with | `openapi-client/src/answer.ts` | kept only when it parses to a JSON object, in a non-enumerable `problem` of the error, so it is in neither the message nor what logging or serializing the error writes (`openapi-client/src/errors.ts`); the HTTP client's body logging, when the application turns it on, redacts it like any body (ADR 0032) |
 | Log text on its way to a console | `observability/src/logger/formatters/` | never placed in the console's format string (ADR 0018) |
 | A token endpoint's answer | `http/src/auth/token-support.ts` | shape and lifetime checked, and the token checked against the bearer charset before it is stored or sent (ADR 0031) |
-| Artifacts of the release build, which runs third-party install scripts | `.github/workflows/release.yml` | only files under a package's `dist/` are taken, unpacked apart from the checkout |
+| Artifacts of the release build, which runs third-party install scripts | `.github/workflows/toleo-ship.yml` | unpacked apart from the checkout, refused when they hold anything but files and directories, and copied only to the package's `dist/` |
 
 ## Logs, errors and telemetry
 
@@ -136,7 +136,8 @@ party does not extend to the content of a change under review. That is untrusted
   without a prototype, so a key named `__proto__` stays data (`redaction/src/redact.ts`,
   `observability/src/logger/settings.ts`).
 - **Publishing** holds no npm secret. The job that installs and builds has no publishing credential, and
-  the job that has one runs no install script (`.github/workflows/release.yml`).
+  the job that has one runs no install script (`.github/workflows/toleo-build.yml`,
+  `.github/workflows/toleo-ship.yml`).
 - **Dependencies** wait seven days after publication, may not lose provenance, and run an install script
   only when it is listed (`pnpm-workspace.yaml` of each project).
 
@@ -146,10 +147,8 @@ party does not extend to the content of a change under review. That is untrusted
   protected to the `main` branch.** A tag is no exception. The per-job `GITHUB_TOKEN` is not a stored
   secret.
 - **Every repository releases through toleo**: merging the release pull request on `main` is the release,
-  and no workflow releases from a pushed tag. This repository does not meet the rule yet, since
-  `.github/workflows/release.yml` starts from a tag.
-  [Issue #273](https://github.com/vipengele/typescript/issues/273) tracks it, and a
-  finding about it defers to that issue.
+  and no workflow releases from a pushed tag. (ADR 0049,
+  `.github/workflows/toleo.yml`)
 
 ## Accepted risks
 

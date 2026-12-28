@@ -19,5 +19,4 @@ exemptions:
     reason: 'A version bump of a dependency the base already declares, in a file lydite reads a version comparison from on both sides. A bump is exempt only when it stays within patch or minor and its licence and SCA rows are green, whoever wrote it. Rendered by gt from the dependabot: block of .gt-repo.yaml.'
     paths:
       - source/core/package-lock.json
-      - source/ts/package-lock.json
     versions: patch-and-minor

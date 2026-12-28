@@ -1,0 +1,194 @@
+# toleo-ship — this file is yours.
+# toleo created it once and will never modify or delete it again.
+#
+# The ship stage of the toleo pipeline: this repository's own publishing, such as pushing to a
+# registry, mirroring or deploying. toleo.yml calls it once for each module the release plan
+# lists, after the module's tags and their draft Releases exist and after the ship of every module
+# it requires, and makes the module's Releases public only after it succeeds.
+#
+# toleo-scaffold-contract: 2
+#
+# The contract with toleo.yml:
+#
+# - It keeps `on: workflow_call` and the inputs `module`, `pending` and `unfinished`. toleo.yml
+#   calls it with all three, and fails when one is missing.
+# - `module` is the path of the module to ship. `pending` and `unfinished` are the JSON arrays the
+#   build stage received, of entries with `tag`, `module`, `path`, `version`, `level` and `commit`.
+#   Every one of them is tagged by now.
+# - It holds this repository's credentials: toleo.yml passes it `secrets: inherit`, and grants
+#   its token exactly what pipeline.stages.ship in .toleo.yaml adds to `contents: read`. This
+#   file declares no `permissions:` of its own, so that grant is what its jobs get: to publish
+#   with `id-token: write` or upload to a Release with `contents: write`, add the permission to
+#   pipeline.stages.ship and run `toleo repo sync`.
+# - A step that exports a Go module for its mirror, `toleo go mirror export`, passes the `commit` of
+#   the module's `pending` or `unfinished` entry as `--commit`, so a run repeated after a later
+#   release merged still exports the release it is for.
+# - It is idempotent. A run that fails is finished by running toleo.yml again, which ships every
+#   unfinished release again, so a step that already succeeded must succeed again.
+# - It concludes `success` for every module the plan lists, a module it has nothing to ship for
+#   included. The announce stage runs only after the module's ship succeeded, so a ship whose jobs
+#   all skip stops the module's release as a failed ship would.
+# - It may attach more files to a draft Release, as `gh release upload <tag> <file> --clobber`,
+#   which needs `contents: write` in pipeline.stages.ship.
+#
+# Here a ship publishes one package to npm by trusted publishing: npm exchanges the run's OIDC token
+# (`id-token: write`, from .toleo.yaml) for a short-lived credential, so no npm secret exists in this
+# repository. A package's trusted publisher on npm names this repository, the `npm-release`
+# environment and **toleo.yml**: for a reusable workflow npm checks the file of the workflow that
+# calls it, not this one. npm enrols a publisher only on a name it already holds, so a new package
+# name is first created by a one-time manual publish (the `release` skill has the steps).
+name: toleo-ship
+
+on:
+  workflow_call:
+    inputs:
+      module:
+        description: The path of the module to ship.
+        type: string
+        required: true
+      pending:
+        description: The versions of the module tagged by this run, as a JSON array.
+        type: string
+        default: '[]'
+      unfinished:
+        description: The tagged versions of the module whose Release was a draft or missing, as a JSON array.
+        type: string
+        default: '[]'
+
+jobs:
+  entries:
+    runs-on: ubuntu-latest
+    outputs:
+      entries: ${{ steps.entries.outputs.entries }}
+    steps:
+      - id: entries
+        name: Read the versions to ship
+        env:
+          MODULE: ${{ inputs.module }}
+          PENDING: ${{ inputs.pending }}
+          UNFINISHED: ${{ inputs.unfinished }}
+        run: |
+          set -euo pipefail
+          entries="$(jq -c -n --argjson pending "$PENDING" --argjson unfinished "$UNFINISHED" '$unfinished + $pending')"
+          if ! jq -e --arg module "$MODULE" 'length > 0 and all(.path == $module)' <<< "$entries" > /dev/null; then
+            echo "::error::the versions to ship are not all versions of ${MODULE}, or there are none: ${entries}"
+            exit 1
+          fi
+          echo "entries=${entries}" >> "$GITHUB_OUTPUT"
+
+  ship:
+    needs: [entries]
+    runs-on: ubuntu-latest
+    # The environment limits which refs reach the publish credential, and npm checks it: a trusted
+    # publisher names it alongside the repository and the workflow file.
+    environment:
+      name: npm-release
+    strategy:
+      # One version at a time, so `latest` is decided against what is already published.
+      max-parallel: 1
+      matrix:
+        entry: ${{ fromJSON(needs.entries.outputs.entries) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.entry.path }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.entry.commit }}
+          persist-credentials: false
+
+      - id: package
+        name: Read the package
+        env:
+          MODULE_PATH: ${{ matrix.entry.path }}
+          VERSION: ${{ matrix.entry.version }}
+        run: |
+          set -euo pipefail
+          name="$(jq -r .name package.json)"
+          version="$(jq -r .version package.json)"
+          if [ "v${version}" != "$VERSION" ]; then
+            echo "::error::${name} is at ${version} in its manifest, and the plan releases ${VERSION}"
+            exit 1
+          fi
+          {
+            echo "name=${name}"
+            echo "version=${version}"
+            echo "workspace=${MODULE_PATH%/packages/*}"
+            echo "artifact=npm-dist-${MODULE_PATH//\//-}-${VERSION}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ${{ steps.package.outputs.workspace }}/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+          # Writes the .npmrc registry line the publish resolves against. Node 24 ships an npm new
+          # enough to perform the OIDC exchange.
+          registry-url: https://registry.npmjs.org
+
+      # `pnpm publish` rewrites `workspace:*` into the real version by reading the installed
+      # dependency, and refuses to pack without it. Scripts stay off: this job holds the credential a
+      # dependency's postinstall must never see.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      # The build job runs third-party scripts, so what it hands over is untrusted: it lands in the
+      # package's dist/ and nowhere else, and the manifest that is published is this checkout's.
+      # `--provenance` signs whatever is packed as coming from this commit.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.package.outputs.artifact }}
+          path: ${{ runner.temp }}/dist
+      - name: Only dist/ crosses from the build job
+        env:
+          STAGED: ${{ runner.temp }}/dist
+        run: |
+          set -euo pipefail
+          other="$(find "$STAGED" ! -type d ! -type f)"
+          if [ -n "$other" ]; then
+            echo "::error::the build artifact carries something that is neither a file nor a directory"
+            printf '%s\n' "$other"
+            exit 1
+          fi
+          rm -rf dist
+          cp -R "$STAGED" dist
+
+      # A published version is immutable, and a run that failed is finished by running the workflow
+      # again, so the registry is asked first: 200 is published already, 404 is not. Any other answer
+      # is fatal, because publishing would be a guess.
+      #
+      # `latest` is what a bare `npm install` resolves, so a version older than the one that holds it
+      # takes `previous` instead, and a pre-release takes `beta`.
+      - name: Publish to npm
+        env:
+          NAME: ${{ steps.package.outputs.name }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          encoded="${NAME//\//%2F}"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            "https://registry.npmjs.org/${encoded}/${VERSION}" || true)"
+          case "$status" in
+            200) echo "${NAME}@${VERSION} is on the registry already"; exit 0 ;;
+            404) ;;
+            *)
+              echo "::error::the registry answered ${status} for ${NAME}@${VERSION}, so whether it is published is unknown"
+              exit 1
+              ;;
+          esac
+
+          if ! tags="$(curl --silent --show-error --fail "https://registry.npmjs.org/-/package/${encoded}/dist-tags")"; then
+            echo "::error::npm has no package ${NAME}: create the name and enrol its trusted publisher first (the release skill has the steps)"
+            exit 1
+          fi
+          current="$(jq -r '.latest // empty' <<< "$tags")"
+
+          dist_tag=latest
+          if [[ "$VERSION" == *-* ]]; then
+            dist_tag=beta
+          elif [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$VERSION" "$current" | sort -V | tail -n 1)" != "$VERSION" ]; then
+            dist_tag=previous
+          fi
+          echo "publishing ${NAME}@${VERSION} under ${dist_tag}"
+          pnpm publish --provenance --access public --no-git-checks --ignore-scripts --tag "$dist_tag"

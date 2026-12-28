@@ -10,7 +10,7 @@ is erased whole; `import { type X }` keeps a side-effect import under `verbatimM
 
 ## Applies to
 
-Every non-test `src/**/*.ts` under `source/core` and `source/ts`, enforced by
+Every non-test `src/**/*.ts` under `source/core`, enforced by
 `biome/no-node-imports.grit` and `biome/check-node-import-ban.mjs`. Test files are exempt.
 
 ## Example

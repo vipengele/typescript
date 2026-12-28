@@ -1,17 +1,18 @@
 # Vipengele TypeScript
 
 The TypeScript framework of the vipengele platform: runtime-agnostic libraries for the browser and
-Node, released together at one version.
+Node.
 
 ## Language
 
 **Project**:
-A self-contained pnpm workspace under `source/<project>/`. Every project is released on every tag
-`vX.Y.Z`, at that version, after the projects it depends on (ADR-0001). `core` is the first.
+A self-contained pnpm workspace under `source/<project>/`. Its packages are
+released one by one, each on its own version (ADR-0049). `core` is the first.
 _Avoid_: package (a project holds several), module, repo
 
 **Package**:
-One published npm package inside a project, named `@vipengele/ts-<project>-<name>`.
+One published npm package inside a project, named `@vipengele/ts-<project>-<name>`. The umbrella
+`@vipengele/ts` is the one exception (ADR-0003).
 _Avoid_: library (ambiguous between package and project)
 
 **Runtime**:
