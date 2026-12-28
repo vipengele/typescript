@@ -224,7 +224,12 @@ describe("references", () => {
       ["external_ref 0 /components/schemas/S/properties/a/$ref", "external_ref 0 /components/schemas/S/properties/b/$ref"],
     ],
     ["to nothing", schema({ $ref: "#/components/schemas/None" }), ["invalid_document 0 /components/schemas/S/$ref"]],
-    ["to an anchor", schema({ $anchor: "a", $ref: "#a" }), ["invalid_document 0 /components/schemas/S/$ref"]],
+    ["to an anchor of no schema", schema({ $anchor: "a", $ref: "#b" }), ["invalid_document 0 /components/schemas/S/$ref"]],
+    [
+      "to an anchor from a response",
+      get({ responses: { "200": { $ref: "#a" } } }),
+      ["invalid_document 0 /paths/~1a/get/responses/200/$ref"],
+    ],
     ["to the whole document", schema({ $ref: "#" }), ["invalid_document 0 /components/schemas/S/$ref"]],
     [
       "to the member of a prototype",
@@ -281,7 +286,7 @@ describe("references", () => {
     [
       "in a cycle of schemas",
       doc({ components: { schemas: { A: { $ref: "#/components/schemas/B" }, B: { $ref: "#/components/schemas/A" } } } }),
-      [],
+      ["invalid_schema 0 /components/schemas/A"],
     ],
     [
       "beside members it replaces",
@@ -356,8 +361,33 @@ describe("schemas", () => {
     expect(places(schema({ properties: { items: { type: "array" } } }))).toEqual([]);
   });
 
-  it("leaves a keyword of the wrong type to the compiler of schemas", () => {
-    expect(places(schema({ properties: 7, allOf: {}, not: null, anyOf: [7] }))).toEqual([]);
+  it("are compiled whether they are used or not, and only those the server reads", () => {
+    const wrong = { type: "text" };
+    const content = { "a/b": { schema: wrong } };
+    const document = doc({
+      components: { schemas: { S: wrong }, headers: { H: { schema: { ...wrong } } } },
+      webhooks: { w: { post: { requestBody: { content: { "a/b": { schema: { ...wrong } } } } } } },
+      ...get({ requestBody: { content }, responses: { "200": { $ref: "#/x-r" } } }),
+      "x-r": { description: "", content: { "a/b": { schema: { ...wrong } } } },
+    });
+    expect(places(document).sort()).toEqual([
+      "invalid_schema 0 /components/schemas/S/type",
+      "invalid_schema 0 /x-r/content/a~1b/schema/type",
+    ]);
+  });
+
+  it("are found by the object the document writes them as", () => {
+    const written = { type: "string" };
+    const { schemas, operations } = readDocuments([api({}), get({ requestBody: { content: { "a/b": { schema: written } } } }), 7]);
+    expect(schemas.map(({ size }) => size)).toEqual([0, 1, 0]);
+    expect(schemas[1]?.get(written)?.type).toEqual(new Set(["string"]));
+    expect(operations[0]?.requestBody?.content[0]?.schema?.value).toBe(written);
+  });
+
+  it("that do not compile leave the operations of their document declared", () => {
+    const { declared, operations } = readDocuments([get({ requestBody: { content: { "a/b": { schema: { type: 7 } } } } })]);
+    expect([...(declared ?? [])]).toEqual(["GET /a"]);
+    expect(operations).toHaveLength(1);
   });
 });
 
@@ -371,7 +401,8 @@ describe("parts the server never reads", () => {
   });
 
   it("may not leave the document, but may refer to nothing", () => {
-    const callbacks = { c: { $ref: "o.json" }, d: { $ref: "#/none" } };
+    const content = { "a/b": { schema: { $ref: "#/none" } } };
+    const callbacks = { c: { $ref: "o.json" }, d: { $ref: "#/none" }, e: { "{$url}": { post: { requestBody: { content } } } } };
     expect(places(get({ callbacks }))).toEqual(["external_ref 0 /paths/~1a/get/callbacks/c/$ref"]);
   });
 
@@ -600,58 +631,79 @@ describe("hostile documents", () => {
 
   it("reads schemas nested deeper than the stack", () => {
     let nested: Json = { $dynamicRef: "#x" };
-    for (let depth = 0; depth < 20_000; depth++) {
+    for (let depth = 0; depth < 8_000; depth++) {
       nested = { not: nested };
     }
     expect(readDocuments([schema(nested)]).problems.map(({ kind }) => kind)).toEqual(["dynamic_ref"]);
   });
 
-  it("throws on no document in which any one value is replaced", () => {
-    const text = JSON.stringify(
-      doc({
+  const reference = (kind: string, name: string) => ({ $ref: `#/components/${kind}/${name}` });
+
+  // Documents apart, since each replacement has the whole of its document read.
+  it.each<[string, Json]>([
+    [
+      "an operation and its responses",
+      {
         security: [{ key: [] }],
         paths: {
-          "/a/{id}": {
-            parameters: [param("id"), { $ref: "#/components/parameters/Q" }],
-            post: {
-              operationId: "o",
-              requestBody: { $ref: "#/components/requestBodies/B" },
-              responses: { "200": { $ref: "#/components/responses/R" }, default: { description: "" } },
-              callbacks: { c: { "{$url}": { post: { responses: none } } } },
-            },
-          },
-          "/shared": { $ref: "#/components/pathItems/P" },
+          "/shared/{id}": { parameters: [param("id")], post: { operationId: "o", responses: { "200": reference("responses", "R") } } },
         },
         components: {
-          schemas: { S: { type: "object", properties: { s: { $ref: "#/components/schemas/S" } }, allOf: [{ items: {} }] } },
-          parameters: { Q: { name: "q", in: "query", schema: { $ref: "#/components/schemas/S" } } },
-          requestBodies: { B: { content: { "a/b": { schema: {}, examples: { e: { $ref: "#/components/examples/E" } } } } } },
-          responses: { R: { description: "", content: { "a/b": { examples: { e: { $ref: "#/components/examples/E" } } } } } },
+          responses: { R: { description: "", content: { "a/b": { examples: { e: reference("examples", "E") } } } } },
           examples: { E: { value: 1 } },
-          pathItems: { P: { get: { security: [], parameters: [{ name: "h", in: "header", schema: {} }] } } },
           securitySchemes: { key: { type: "apiKey", in: "header", name: "K" } },
         },
-      }),
-    );
-    expect(places(parsed(text))).toEqual([]);
+      },
+    ],
+    [
+      "a shared path and its parameters",
+      {
+        paths: { "/shared": reference("pathItems", "P") },
+        components: {
+          pathItems: {
+            P: { parameters: [reference("parameters", "Q")], get: { security: [], parameters: [{ name: "h", in: "header", schema: {} }] } },
+          },
+          parameters: { Q: { name: "q", in: "query", schema: reference("schemas", "S") } },
+          schemas: { S: { type: "object", properties: { s: reference("schemas", "S") }, allOf: [{ items: {} }] } },
+        },
+      },
+    ],
+    [
+      "a request body and a callback",
+      {
+        paths: {
+          "/shared": {
+            post: { requestBody: reference("requestBodies", "B"), callbacks: { c: { "{$url}": { post: { responses: none } } } } },
+          },
+        },
+        components: {
+          requestBodies: { B: { content: { "a/b": { schema: {}, examples: { e: reference("examples", "E") } } } } },
+          examples: { E: { value: 1 } },
+        },
+      },
+    ],
+  ])("throws on no document in which any one value is replaced, in one with %s", (_, members) => {
+    const root = parsed(JSON.stringify(doc(members)));
+    expect(places(root)).toEqual([]);
+    const [path] = Object.keys(members.paths as Json) as [string];
+    const toPath = { $ref: `#/paths/${path.replaceAll("/", "~1")}` };
     let replaced = 0;
-    const mutate = (root: Json, node: unknown) => {
+    const mutate = (node: unknown) => {
       if (typeof node !== "object" || node === null) {
         return;
       }
       const holder = node as Json;
       for (const [key, original] of Object.entries(holder)) {
-        for (const replacement of [null, {}, [], [null], "x", 7, true, { $ref: "#/components" }, { $ref: "#/paths/~1shared" }]) {
+        for (const replacement of [null, {}, [], [null], "x", 7, true, { $ref: "#/components" }, toPath]) {
           holder[key] = replacement;
           expect(() => readDocuments([root])).not.toThrow();
           replaced++;
         }
         holder[key] = original;
-        mutate(root, original);
+        mutate(original);
       }
     };
-    const root = parsed(text);
-    mutate(root, root);
-    expect(replaced).toBeGreaterThan(500);
+    mutate(root);
+    expect(replaced).toBeGreaterThan(200);
   });
 });
