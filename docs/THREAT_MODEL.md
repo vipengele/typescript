@@ -103,12 +103,12 @@ party does not extend to the content of a change under review. That is untrusted
   (`httpserver/src/otel/server-tracing.ts`).
 - The text of an unexpected error of a handler is logged and never answered. A `RequestRefusedError`'s
   `message` and `errors` are answered, its `cause` is not (`httpserver/src/pipeline.ts`).
-- The health endpoints are open to anyone, and probes share the runs of the checks: a server instance has
-  at most one run of a check inside its time limit and reuses its outcome, so callers cannot raise the load
-  on what the check reaches beyond one run per reuse time. A check which ignores its `AbortSignal` leaves
-  unfinished work behind, at most one more per time limit plus reuse time, whatever the number of callers
-  (ADR 0048). A failed check's name and error are logged, and the answer is one word
-  (`httpserver/src/health/health.ts`).
+- The health endpoints are open to anyone, and probes share the runs of the checks. After the first run, a
+  server instance starts another run of a check only when the last one settled at least the reuse time
+  ago, or had not settled 3 seconds after it started, however many callers there are. A check which
+  ignores its `AbortSignal` can leave unfinished work behind after any run, and the server does not limit
+  how much of it accumulates (ADR 0048). A failed check's name and error are logged, and the answer is one
+  word (`httpserver/src/health/health.ts`).
 
 ## Mechanisms to reuse
 
