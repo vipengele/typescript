@@ -217,6 +217,18 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
+  packages/host:
+    dependencies:
+      '@vipengele/ts-core-common':
+        specifier: workspace:*
+        version: link:../common
+      '@vipengele/ts-core-config':
+        specifier: workspace:*
+        version: link:../config
+      '@vipengele/ts-core-observability':
+        specifier: workspace:*
+        version: link:../observability
+
   packages/http:
     dependencies:
       '@vipengele/ts-core-common':

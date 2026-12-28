@@ -31,7 +31,9 @@ repository also holds the workflow that publishes the packages.
   the global object, the browser storage and the channel between tabs with these packages.
 - **The application, to choose which hosts are called.** The HTTP client sends a request to the address it
   is given. What it guarantees is that a bearer token stays on the configured origin.
-- **The repository's maintainers, and the operator** who runs and configures the application.
+- **The repository's maintainers, and the operator** who runs and configures the application. The
+  environment, arguments and Worker bindings a Host reads are the operator's: `handle` is given the
+  bindings, and nothing of the request.
 - **The owner's own tools** in CI: `gt`, `toleo`, `lydite` and `agentic-toolkit`.
 
 Pull request content, forks, issue text, anything fetched from the network and every request an HTTP
@@ -91,6 +93,15 @@ party does not extend to the content of a change under review. That is untrusted
   Only a declared key, section or argument alias is named. What a layer of the application's own
   puts in a `source` or a problem is printed as it is (`config/src/keys.ts`,
   `config/src/load-configuration.ts`, ADR 0047).
+- A Worker's Host that cannot set up, and a Host whose log sink fails to flush, log the thrown error
+  through a logger provider that writes to the console alone, bounded and escaped like any other record.
+  The application's redaction and processors do not apply, so the record holds nothing they could mask
+  by key but an error's `code`: of each error in the chain it has the type, code, message and stack,
+  and it leaves out every other property, the content of a thrown object or array, and the Root
+  Context's properties. Error messages and stacks, and a thrown string, are not scanned, a
+  configuration error's quoted text included. The Worker's caller gets a 500 with
+  `type`, `title` and `status` alone (`host/src/console-logger.ts`, `host/src/set-up.ts`,
+  `host/src/host.ts`, `host/src/flush-sinks.ts`).
 - An HTTP server's access record holds the method, the path without the query and with the secrets of any
   URL inside it redacted, the status and the duration, beside the context's Request ID, correlation and
   upstream IDs, execution and principal fields and, redacted, its properties. The path is the

@@ -26,6 +26,9 @@ const LEVEL_WIDTH = 5;
 /** Indentation added for each link of an error chain below the outermost one. */
 const INDENT = "  ";
 
+/** Writes the text of one segment that `ansiFormatter` styles with the SGR sequence `style`. */
+export type Paint = (style: string, text: string) => string;
+
 /** `text` in `style`, reset straight after so the style never reaches the next segment. */
 function styled(style: string, text: string): string {
   return `${style}${text}${RESET}`;
@@ -106,6 +109,24 @@ function renderError(error: SerializedError, prefix: string, indent: string): st
   return lines.join("\n");
 }
 
+/** The layout `ansiFormatter` documents, as `["%s", line]`, with `paint` writing each styled segment. */
+export function layout(record: LogRecord, paint: Paint): readonly unknown[] {
+  const time = paint(DIM, new Date(record.time).toISOString());
+  const level = paint(LEVEL_STYLES[record.level], record.level.toUpperCase().padEnd(LEVEL_WIDTH));
+  const category = paint(BOLD, continued(visible(record.category)));
+  let line = `${time} ${level} ${category} ${continued(visible(record.message))}`;
+  if (Object.keys(record.attributes).length > 0) {
+    line += ` ${visible(JSON.stringify(record.attributes))}`;
+  }
+  if (record.downstream_request_id !== undefined) {
+    line += ` downstream_request_id=${continued(visible(record.downstream_request_id))}`;
+  }
+  if (record.error !== undefined) {
+    line += `\n${renderError(record.error, "", INDENT)}`;
+  }
+  return ["%s", line];
+}
+
 /**
  * Formats a record for a colour terminal: the time as dim UTC ISO 8601 text, the level upper-cased
  * and padded in its {@link LEVEL_STYLES} colour, the category in bold, then the message unstyled.
@@ -125,19 +146,6 @@ function renderError(error: SerializedError, prefix: string, indent: string): st
  */
 export const ansiFormatter: Formatter = {
   format(record: LogRecord, _resource: Resource): readonly unknown[] {
-    const time = styled(DIM, new Date(record.time).toISOString());
-    const level = styled(LEVEL_STYLES[record.level], record.level.toUpperCase().padEnd(LEVEL_WIDTH));
-    const category = styled(BOLD, continued(visible(record.category)));
-    let line = `${time} ${level} ${category} ${continued(visible(record.message))}`;
-    if (Object.keys(record.attributes).length > 0) {
-      line += ` ${visible(JSON.stringify(record.attributes))}`;
-    }
-    if (record.downstream_request_id !== undefined) {
-      line += ` downstream_request_id=${continued(visible(record.downstream_request_id))}`;
-    }
-    if (record.error !== undefined) {
-      line += `\n${renderError(record.error, "", INDENT)}`;
-    }
-    return ["%s", line];
+    return layout(record, styled);
   },
 };

@@ -76,6 +76,22 @@ components:
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-common run build'
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-config run build'
 
+  - name: core-host
+    dir: source/core/packages/host
+    runner: vitest
+    # host imports @vipengele/ts-core-common, @vipengele/ts-core-config and
+    # @vipengele/ts-core-observability through their package.json `exports`, which point at dist/,
+    # and its shutdown test runs host's own dist/ in a process; lydite's vitest runner has no build
+    # graph, so the builds run here, each after everything it is built against.
+    depends_on: [core-common, core-redaction, core-resilience, core-observability, core-config]
+    setup:
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-common run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-redaction run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-resilience run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-observability run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-config run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-host run build'
+
   - name: core-openapi-client
     dir: source/core/packages/openapi-client
     runner: vitest
