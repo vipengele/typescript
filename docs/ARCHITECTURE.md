@@ -23,6 +23,8 @@ flowchart LR
   observability --> resilience & redaction & common
   resilience --> common
   auth --> common
+  config --> common
+  host --> config & observability & common
 ```
 
 | Where | Purpose | Depends on |
@@ -33,12 +35,15 @@ flowchart LR
 | `source/core/packages/observability` | `./logger`, `./errors` and `./otel`; `src/delivery` and `src/otlp` are internal and shared by the first two | `common`, `redaction`, `resilience` |
 | `source/core/packages/http` | the client and its **Filter Chain**, OAuth2 in `src/auth`, `./response-cache`, `./logging` and `./otel` | `common`, `redaction`, `resilience`; `observability` as an optional peer |
 | `source/core/packages/auth` | verification of incoming identity tokens, one sub-path per provider | `common` |
+| `source/core/packages/config` | typed configuration from defaults, the environment and arguments; `./file` adds a YAML file | `common`; `yaml`, from `./file` only |
+| `source/core/packages/host` | the **Host**: configuration, logging, the Root Context and **Hosted Service**s, for a Node process or a Worker | `common`, `config`, `observability` |
 | `source/core/packages/openapi-client` | the **OpenAPI Client**: the **API Shape** types, their openapi-typescript adapter and the request builder over an application's `HttpClient` | `common`, `http` |
 | `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, a schema engine, routing, refusals, health, `./cloudflare` and `./otel`; private, so not published | `common`, `redaction`, `observability` |
 | `source/ts/packages/ts` | re-exports, and no code of its own | `common`, `redaction`, `resilience`, `http`, `openapi-client` |
 
-`@opentelemetry/api` is an optional peer of `http`, `httpserver` and `observability`. No package has
-another third-party runtime dependency.
+`@opentelemetry/api` is an optional peer of `http`, `httpserver` and `observability`. `yaml` is a
+dependency of `config`, and the first third-party runtime dependency in `source/core`. No package has
+another. (ADR 0047)
 
 A log call goes from `observability/src/logger/logger.ts` (level, sinks, sampling, rate limit) to
 `emit.ts`, which builds, redacts and freezes the **Log Record** and hands it to each **Sink**. A captured
@@ -75,6 +80,11 @@ with security in effect.
 - **Invariant:** nothing at module scope of `httpserver`, or in building a server, draws a random value
   or starts a timer, which workerd refuses there. (`httpserver/src/cloudflare/workerd.node.test.ts`)
 - **Invariant:** `auth` depends only on `common`, and the umbrella does not re-export it. (ADR 0042)
+- **Invariant:** `config` never reads `process.env` or `process.argv`, and only its `./file` imports
+  `yaml`. (ADR 0047, `config/src/file/isolation.node.test.ts` holds the second half)
+- **Invariant:** `host` depends on no server and no **Server Adapter**. An adapter that runs a server
+  under a Host depends on `host`, never the reverse, and the core of `httpserver` depends on neither.
+  (ADR 0047, `adr/0047-a-host-runs-a-service-and-a-worker-host-sets-up-on-its-first-request.md`)
 - **Invariant:** the umbrella lists each name it re-exports, never `export *`. (ADR 0036)
 - **Invariant:** state every copy of a package must share is behind a `Symbol.for` slot on
   `globalThis`, and an object another copy may touch keeps its state under `Symbol.for` keys.
@@ -93,8 +103,12 @@ The libraries meet the outside at `fetch` (`http/src/dispatch.ts`, the token sou
 the transports and `delivery` of `observability`, and Google's signing keys in `auth`), at the console,
 at IndexedDB (the **Offline Queue** and the **Response Store**), at `localStorage`, the page URL and
 `VPG_LOG` for log levels, at `BroadcastChannel` and Web Locks between tabs, and at the globals that
-automatic breadcrumbs wrap. Requests come in at `HttpServer.handle` (`httpserver/src/pipeline.ts`). What
-crosses each is in the [threat model](THREAT_MODEL.md).
+automatic breadcrumbs wrap. Requests come in at `HttpServer.handle` (`httpserver/src/pipeline.ts`).
+`config` meets the outside at the YAML file its `./file` reads through
+`process.getBuiltinModule("node:fs")`, and at the environment and command-line arguments, which the
+application reads and hands to a layer. `host` reads the environment and arguments of a Node process,
+listens for its SIGINT and SIGTERM, and takes a Worker's bindings from `handle`. What crosses each is
+in the [threat model](THREAT_MODEL.md).
 
 ## Cross-cutting concerns
 

@@ -329,7 +329,7 @@ Logging.configure((b) => b.addSink(createConsoleSink()));
 
 To assert on records instead of printing them, use the test sink (**The test sink**, above).
 
-The three formatters:
+The four formatters:
 
 - **`jsonLinesFormatter`** — one JSON object per line, keyed `time`, `level`, `category`,
   `message`, `attributes`, `error` (absent without one), `trace_id` and `span_id` (absent without a
@@ -348,6 +348,15 @@ The three formatters:
 
   ```text
   2025-10-09T08:53:20.123Z INFO  app.checkout order placed {"orderId":"o-1"}
+  ```
+
+- **`plainFormatter`** — the line of `ansiFormatter` without escape codes, for output that does not
+  render them, such as a file or a log collector. The console sink never picks it on its own.
+
+  ```ts
+  import { createConsoleSink, Logging, plainFormatter } from "@vipengele/ts-core-observability/logger";
+
+  Logging.configure((b) => b.addSink(createConsoleSink({ formatter: plainFormatter })));
   ```
 
 - **`browserFormatter`** — a `%c` format string for the time, level and category with a CSS
@@ -576,8 +585,8 @@ trace.getTracer("checkout").startActiveSpan("place order", (span) => {
 - **Processors** — a `LogProcessor` cannot add, replace or strip `trace` or a context field: its
   output takes them from the record it was handed.
 - **Formatters** — `jsonLinesFormatter` writes `trace_id` and `span_id` after `error`, and omits both
-  without a trace; the flags are not written. `ansiFormatter`, `browserFormatter` and
-  `createTestSink` show nothing of the trace; the test sink keeps the record, so
+  without a trace; the flags are not written. `ansiFormatter`, `plainFormatter`,
+  `browserFormatter` and `createTestSink` show nothing of the trace; the test sink keeps the record, so
   `sink.records[0]?.trace` is there to assert on.
 
 ```text

@@ -31,7 +31,9 @@ repository also holds the workflow that publishes the packages.
   the global object, the browser storage and the channel between tabs with these packages.
 - **The application, to choose which hosts are called.** The HTTP client sends a request to the address it
   is given. What it guarantees is that a bearer token stays on the configured origin.
-- **The repository's maintainers, and the operator** who runs and configures the application.
+- **The repository's maintainers, and the operator** who runs and configures the application. The
+  environment, arguments and Worker bindings a Host reads are the operator's: `handle` is given the
+  bindings, and nothing of the request.
 - **The owner's own tools** in CI: `gt`, `toleo`, `lydite` and `agentic-toolkit`.
 
 Pull request content, forks, issue text, anything fetched from the network and every request an HTTP
@@ -82,6 +84,24 @@ party does not extend to the content of a change under review. That is untrusted
 - URLs in free text are redacted before the text is truncated and before value detectors run over it. A
   cut or a detector that comes first can hide a password from the scan.
 - A verifier's refusal reason is for the application's log, never for the caller.
+- A configuration error quotes only text that is not of the key's number or boolean type,
+  JSON-escaped and cut to its first 100 characters. A URL in it is quoted as it is written, its
+  credentials included, and the rule on URLs in free text above does not apply: logging a URL is
+  accepted practice, and a password does not belong in one. A name the defaults do not declare may
+  be a secret written in the wrong place, so it is never printed: the error gives its file and line,
+  the position of the argument or the layer's `source`, and the nearest declared section around it.
+  Only a declared key, section or argument alias is named. What a layer of the application's own
+  puts in a `source` or a problem is printed as it is (`config/src/keys.ts`,
+  `config/src/load-configuration.ts`, ADR 0047).
+- A Worker's Host that cannot set up, and a Host whose log sink fails to flush, log the thrown error
+  through a logger provider that writes to the console alone, bounded and escaped like any other record.
+  The application's redaction and processors do not apply, so the record holds nothing they could mask
+  by key but an error's `code`: of each error in the chain it has the type, code, message and stack,
+  and it leaves out every other property, the content of a thrown object or array, and the Root
+  Context's properties. Error messages and stacks, and a thrown string, are not scanned, a
+  configuration error's quoted text included. The Worker's caller gets a 500 with
+  `type`, `title` and `status` alone (`host/src/console-logger.ts`, `host/src/set-up.ts`,
+  `host/src/host.ts`, `host/src/flush-sinks.ts`).
 - An HTTP server's access record holds the method, the path without the query and with the secrets of any
   URL inside it redacted, the status and the duration, beside the context's Request ID, correlation and
   upstream IDs, execution and principal fields and, redacted, its properties. The path is the
@@ -133,6 +153,8 @@ party does not extend to the content of a change under review. That is untrusted
 | Risk | Why it is accepted | Holds as long as |
 |---|---|---|
 | A secret written into a log message, or into the message or stack of an `Error`, reaches the sink as written | redaction works on keys and structure, and keeping secrets out of free text is the caller's (ADRs 0007, 0014) | the package README says so |
+| A secret set under a configuration key of another type appears in the start-up error | a type error quotes the offending value, as in vipengele/go, so the wrong setting can be seen (ADR 0047) | only text that is not of the key's number or boolean type is quoted, cut to its first 100 characters |
+| A password written in a URL that is set under a configuration key of another type appears in the start-up error | URLs are logged as a matter of course, so a password in one is the mistake of whoever wrote it, and the package does not mask it | the URL comes from the operator's own configuration |
 | A credential, token or contact detail that an API takes in a request path is in the HTTP server's access record, error record and span | every server and proxy on the way is assumed to log URLs, so the defect is an API that puts one there | the query is not logged, and the secrets of a URL inside the path are redacted |
 | A `pattern` of a document that an HTTP server accepts can take time that grows faster than linearly with the length of the text it is matched against. Outside repeated groups, the ways to match also multiply with the pattern's own length, as in `(a\|a)(a\|a)`. Only a `maxLength` in the same schema as the `pattern` bounds the text, nothing bounds a member name matched by `patternProperties`, and a text of several million characters can make the match throw | the document is the application's, and refusing every such pattern would refuse ordinary ones | the server judges no request or response by its schemas, since judging one needs a bound on the length of its text, and start-up refuses lookaround, backreferences, inline modifiers, syntax it does not know, and a repeated group that can match nothing or match a next character in more than one way (`httpserver/src/schema/pattern.ts`) |
 | `secretKeys` misses plurals and run-together names such as `apikey` | whole-word matching gives the default a meaning that can be stated; an application adds its own spellings (ADR 0011) | an application can add to the policy |
