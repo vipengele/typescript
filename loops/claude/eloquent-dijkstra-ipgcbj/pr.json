@@ -540,7 +540,14 @@
     }
   ],
   "max": 5,
-  "open": null,
+  "open": {
+    "head": "eaab5dcb0ede59ba1edb024b7f90b7663eea90f3",
+    "opened_by": "run",
+    "pass": 3,
+    "review_base": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
+    "started": "2026-12-28T07:15:35Z",
+    "step": "pass"
+  },
   "origin_base": "4edbb96aff39e5b6b2bf49bf1ec07947fe6089de",
   "phase": "pr",
   "steps": [
