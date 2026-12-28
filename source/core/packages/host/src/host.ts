@@ -1,9 +1,12 @@
+import { type Scheduler, systemScheduler } from "@vipengele/ts-core-common";
 import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { detectRuntime } from "@vipengele/ts-core-common/runtime";
 import { argumentsLayer, environmentLayer } from "@vipengele/ts-core-config";
 import { type Logger, type LoggerProvider, Logging } from "@vipengele/ts-core-observability/logger";
 import { HostError } from "./errors";
 import type { HostConfiguration, HostDefaults, HostOptions, Loaded, WorkerHostOptions } from "./options";
+import type { Service, SignalSource } from "./service";
+import { type AddedService, ServiceRun } from "./service-run";
 import { type SetUp, setUp } from "./set-up";
 
 /** What a service's code is passed to reach its configuration, logging and Root Context. */
@@ -17,7 +20,27 @@ export interface Host<T> {
 }
 
 /** A Host that has set up by the time it is returned. */
-export interface NodeHost<T> extends Host<T> {}
+export interface NodeHost<T> extends Host<T> {
+  /**
+   * Adds a service for `run` to start after those added before it. Throws a {@link HostError}
+   * `host.already-running` once `run` has been called.
+   */
+  add(service: Service): void;
+  /**
+   * Starts the services one by one and waits until all have finished. A failure, a SIGINT or a SIGTERM
+   * stops them in reverse order within the grace period, whose end, like a second signal, forces those
+   * left to close and waits for none of them.
+   *
+   * Resolves when every service finished, or stopped without error after a signal. Rejects otherwise
+   * with the first failure: a service's own error, or a {@link HostError} `host.grace-expired` or
+   * `host.interrupted`; later failures are logged. The log sinks are flushed first, for up to 2
+   * seconds, and stay open. The process's exit code is never set and the process never ended.
+   *
+   * Rejects with `host.no-service` when no service was added, after which one can be added and `run`
+   * called again, and with `host.already-running` on any call after the one that ran.
+   */
+  run(): Promise<void>;
+}
 
 /** A Host that sets up on its first request. */
 export interface WorkerHost<T> extends Host<T> {
@@ -33,18 +56,28 @@ export interface WorkerHost<T> extends Host<T> {
 
 /** Structural, since the package type-checks without `@types/node`. */
 interface ProcessSource {
-  readonly process: { readonly env: Readonly<Record<string, string | undefined>>; readonly argv: readonly string[] };
+  readonly process: { readonly env: Readonly<Record<string, string | undefined>>; readonly argv: readonly string[] } & SignalSource;
 }
 
 const ARGUMENT_ALIASES = { "log-level": "logging.level", "log-format": "logging.format" };
 
-/** The environment and arguments of the Node process; both empty in any other runtime. */
-function processSources(): { env: Readonly<Record<string, string | undefined>>; args: readonly string[] } {
+interface ProcessSources {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly args: readonly string[];
+  readonly signals?: SignalSource;
+}
+
+const DEFAULT_GRACE_PERIOD_MS = 10_000;
+/** The longest delay `setTimeout` honours; a longer one fires at once, which would leave no grace period at all. */
+const MAX_GRACE_PERIOD_MS = 2_147_483_647;
+
+/** The environment, arguments and signals of the Node process; none of them in any other runtime. */
+function processSources(): ProcessSources {
   if (detectRuntime() !== "node") {
     return { env: {}, args: [] };
   }
-  const { env, argv } = (globalThis as unknown as ProcessSource).process;
-  return { env, args: argv.slice(2) };
+  const { process } = globalThis as unknown as ProcessSource;
+  return { env: process.env, args: process.argv.slice(2), signals: process };
 }
 
 /** The logger a Host configures: the process-wide one, or an unconfigured provider of its own. */
@@ -59,12 +92,22 @@ function loggerOf(options: { readonly default?: boolean }): Pick<LoggerProvider,
  * @throws ConfigurationError when the configuration cannot be loaded, or `logging.level` or
  * `logging.format` holds a value the logger does not have.
  * @throws RootContextStartedError when the Host is the default one and the Root Context has started.
+ * @throws RangeError when `gracePeriodMs` is not above 0 and at most 2 147 483 647.
  */
 function create<T extends HostDefaults>(options: HostOptions<T>): NodeHost<Loaded<T>> {
+  return createHost(options, systemScheduler);
+}
+
+/** What `Host.create` does, with the timers of `run` on `scheduler`. */
+export function createHost<T extends HostDefaults>(options: HostOptions<T>, scheduler: Scheduler): NodeHost<Loaded<T>> {
+  const { gracePeriodMs = DEFAULT_GRACE_PERIOD_MS } = options;
+  if (!(gracePeriodMs > 0 && gracePeriodMs <= MAX_GRACE_PERIOD_MS)) {
+    throw new RangeError(`gracePeriodMs must be above 0 and at most ${MAX_GRACE_PERIOD_MS}, got ${gracePeriodMs}.`);
+  }
   const own = processSources();
   const env = options.env ?? own.env;
   const logger = loggerOf(options);
-  const { configuration, root } = setUp(options, logger, {
+  const { configuration, root, flushable } = setUp(options, logger, {
     layers: [
       ...(options.file === undefined ? [] : [options.file]),
       environmentLayer(options.envPrefix, env),
@@ -72,10 +115,41 @@ function create<T extends HostDefaults>(options: HostOptions<T>): NodeHost<Loade
     ],
     levelSpec: env.VPG_LOG,
   });
+  const added: AddedService[] = [];
+  let ran = false;
+
+  function refuseAfterRun(): void {
+    if (ran) {
+      throw new HostError("host.already-running", "The host has already been run: add every service first, and call `run` once.");
+    }
+  }
+
   return {
     logger: (category) => logger.logger(category),
     configuration: () => configuration,
     executionContext: () => root,
+    add(service) {
+      refuseAfterRun();
+      const { done } = service;
+      // A `done` that rejects before `run` is reported by the run; until then nothing else handles it.
+      done.catch(() => {});
+      added.push({ service, done });
+    },
+    async run() {
+      refuseAfterRun();
+      if (added.length === 0) {
+        throw new HostError("host.no-service", "The host has no service to run: call `add` before `run`.");
+      }
+      ran = true;
+      await new ServiceRun(added, {
+        context: root,
+        logger: logger.logger("vipengele.host"),
+        signals: options.signals ?? own.signals,
+        gracePeriodMs,
+        scheduler,
+        flushable,
+      }).execute();
+    },
   };
 }
 

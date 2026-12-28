@@ -1,9 +1,12 @@
 import { Logging } from "@vipengele/ts-core-observability/logger";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Host } from "./index";
+import { Host, type ShutdownSignal } from "./index";
 import { resetRealm } from "./realm.test-support";
+import { obedientService, settle } from "./service.test-support";
 
-const { process } = globalThis as unknown as { process: { argv: string[] } };
+const { process } = globalThis as unknown as {
+  process: { argv: string[]; listeners(signal: ShutdownSignal): (() => void)[] };
+};
 const argv = process.argv;
 
 beforeEach(resetRealm);
@@ -43,4 +46,20 @@ test("follows a VPG_LOG binding after the logger remembered the one of the proce
   await host.handle({ VPG_LOG: "db:error" }, () => new Response());
 
   expect(logger.enabled("warn")).toBe(false);
+});
+
+test("listens on the process for signals unless given a source", async () => {
+  const before = { SIGINT: process.listeners("SIGINT"), SIGTERM: process.listeners("SIGTERM") };
+  const host = Host.create({ defaults: {}, envPrefix: "", env: {}, args: [] });
+  host.add(obedientService("only"));
+
+  const run = host.run();
+  await settle();
+  const added = (signal: ShutdownSignal) => process.listeners(signal).filter((listener) => !before[signal].includes(listener));
+  expect(added("SIGINT")).toHaveLength(1);
+  const [onTerminate] = added("SIGTERM");
+  onTerminate?.();
+  await run;
+
+  expect({ SIGINT: process.listeners("SIGINT"), SIGTERM: process.listeners("SIGTERM") }).toEqual(before);
 });

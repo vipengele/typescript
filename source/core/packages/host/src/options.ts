@@ -1,6 +1,7 @@
 import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { Configuration, ConfigurationLayer } from "@vipengele/ts-core-config";
 import type { LoggingBuilder, Sink } from "@vipengele/ts-core-observability/logger";
+import type { SignalSource } from "./service";
 
 /**
  * The defaults a Host accepts: any object, whose `logging.level` and `logging.format`, where it
@@ -60,4 +61,8 @@ export type HostOptions<T extends HostDefaults> = WorkerHostOptions<T> & {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** The command-line arguments; the process's own unless given. */
   readonly args?: readonly string[];
+  /** How long all the services together may take to stop, above 0 and at most 2 147 483 647; 10 000 unless given. */
+  readonly gracePeriodMs?: number;
+  /** Where `run` listens for SIGINT and SIGTERM; the process itself unless given. */
+  readonly signals?: SignalSource;
 };

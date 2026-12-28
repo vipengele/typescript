@@ -13,7 +13,8 @@ import {
 } from "@vipengele/ts-core-observability/logger";
 import type { HostConfiguration, HostDefaults, Loaded, WorkerHostOptions } from "./options";
 
-export type FlushableSink = Sink & { flush(): Promise<void> };
+/** A sink that can hand on what it holds back. A flush that resolves to `false` did not hand on everything. */
+export type FlushableSink = Sink & { flush(timeoutMs?: number): Promise<unknown> };
 
 /** What a completed set-up leaves. */
 export interface SetUp<T> {
