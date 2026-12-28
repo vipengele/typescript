@@ -111,7 +111,7 @@ const open = HttpServer.builder()
 
 const workers = { secured: toWorker(server), unsecured: toWorker(open) };
 
-export default { fetch: (request) => workers[request.headers.get("X-Server") ?? "secured"].fetch(request) };
+export default { fetch: (request, env, ctx) => workers[request.headers.get("X-Server") ?? "secured"].fetch(request, env, ctx) };
 `;
 
 const CONFIG = `

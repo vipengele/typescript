@@ -19,6 +19,8 @@ export type ServerRequest = {
   readonly headers: Headers;
   /** The body as it arrives, when there is one. */
   readonly body?: ReadableStream<Uint8Array> | null;
+  /** Keeps `work` alive after the request ends, for a host that can end a request early. */
+  readonly waitUntil?: (work: Promise<unknown>) => void;
 };
 
 /**

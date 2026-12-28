@@ -14,11 +14,33 @@ test("the server is handed the request with its URL as sent, and its answer is r
   const url = "https://acme.example/a%2Fb?q=%20";
   const request = new Request(url, { method: "POST", body: "hello" });
 
-  expect(await worker.fetch(request)).toBe(answer);
+  expect(await worker.fetch(request, {}, { waitUntil: () => {} })).toBe(answer);
   expect(handled).toHaveLength(1);
   const [{ method, target, headers, body }] = handled as [ServerRequest];
   expect(method).toBe("POST");
   expect(target).toBe(url);
   expect(headers).toBe(request.headers);
   expect(await new Response(body).text()).toBe("hello");
+});
+
+test("work given to the server's waitUntil reaches the context of the request", async () => {
+  const work = Promise.resolve();
+  const worker = toWorker({
+    handle: async ({ waitUntil }) => {
+      waitUntil?.(work);
+      return new Response();
+    },
+  });
+  // Cloudflare's `waitUntil` needs its context as `this`.
+  const ctx = {
+    held: [] as Promise<unknown>[],
+    waitUntil(given: Promise<unknown>) {
+      this.held.push(given);
+    },
+  };
+
+  await worker.fetch(new Request("https://acme.example/"), {}, ctx);
+
+  expect(ctx.held).toHaveLength(1);
+  expect(ctx.held[0]).toBe(work);
 });
