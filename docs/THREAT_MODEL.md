@@ -103,9 +103,10 @@ party does not extend to the content of a change under review. That is untrusted
   (`httpserver/src/otel/server-tracing.ts`).
 - The text of an unexpected error of a handler is logged and never answered. A `RequestRefusedError`'s
   `message` and `errors` are answered, its `cause` is not (`httpserver/src/pipeline.ts`).
-- The health endpoints are open to anyone, and each request runs the checks, so a flood loads what they
-  reach; [issue #283](https://github.com/vipengele/typescript/issues/283) tracks it. A failed check's
-  name and error are logged, and the answer is one word (`httpserver/src/health/health.ts`).
+- The health endpoints are open to anyone, and probes share the runs of the checks: a server instance has
+  at most one run of a check inside its time limit and reuses its outcome, so the number of callers does
+  not raise the load on what the checks reach (ADR 0048). A failed check's name and error are logged, and
+  the answer is one word (`httpserver/src/health/health.ts`).
 
 ## Mechanisms to reuse
 
@@ -151,6 +152,7 @@ party does not extend to the content of a change under review. That is untrusted
 | On a server, correlation IDs and the service name go to every host the client calls, third parties included | one ID follows an operation across services (ADR 0043) | the values grant no access, and a client can switch them off |
 | `..` in a request path can climb above the path of `baseUrl` | the path comes from the caller's own code, and the client cannot tell which part of the base is a boundary (ADR 0029) | the behaviour is documented |
 | Concurrent token verifications without a usable key each fetch Google's keys, and a long outage there refuses everybody | workerd cannot share a fetch between requests, and an expired key may have been withdrawn (ADR 0042) | verification fails closed |
+| Callers that reach many Worker isolates cause one run of a health check in each | the bound is per server instance, and isolates share no memory (ADR 0048) | each instance starts a check at most once per reuse time, whatever the number of callers |
 | `@vipengele/*` packages skip the seven-day wait | they are published from this organisation's repositories, with provenance, by trusted publishing (`pnpm-workspace.yaml`) | they are published that way |
 | The owner's own tools, such as the `gt` workflows, run in CI at a moving version | their owner is this repository's owner | the owner is the same, and every third-party action or download is pinned |
 | Dependabot's minor and patch updates merge without a person reading them | the waiting period gives a bad release time to be found | the waiting period and passing checks stay, and a major update needs a person |
