@@ -1,0 +1,17 @@
+{
+  "branch": "claude/exciting-fermat-mysdoz",
+  "created": "2026-12-28T07:56:10Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "318d7b18412d3eef27a5d933c369497d1c15300e",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-28T07:56:10Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
