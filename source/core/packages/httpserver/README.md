@@ -55,8 +55,9 @@ class Pets {
 const server = HttpServer.builder()
   .documents(document)
   .controllers(new Pets())
-  .readiness("database", async () => {
-    // Throw or reject when the database cannot be reached.
+  .readiness("database", async (_ctx, signal) => {
+    // `database` is the application's own client. A rejection fails the check.
+    await database.query("select 1", { signal });
   })
   .tracing(serverTracing())
   .build();
