@@ -3375,16 +3375,290 @@
       "path": "source/core/packages/host/src/set-up.ts",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:logging-rule-loosened",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/redaction/src/secret-keys.ts:3-17",
+        "source/core/packages/host/src/console-logger.ts:33-40",
+        "source/core/packages/http/src/logging/bodies.ts:95",
+        "source/core/packages/observability/src/logger/emit.test.ts:736",
+        "docs/guides/host.md:122-131"
+      ],
+      "finding": {
+        "category": "security:logging-rule-loosened",
+        "failure_scenario": "An application's `logging` callback calls `builder.redaction({ keys: [\"code\"] })` because its errors carry a one-time or authorization code in `code`. A flushable sink added with `addSink` rejects its `flush` with such an error (host/src/flush-sinks.ts, the `catch` that calls `consoleLogger.error`), or a Worker's `initialise`/`logging` callback throws one (host/src/host.ts, the `catch` in `handle`). The application's own logger would write the policy's replacement. The Host's console record shows the raw `code`. No caller in the tree sets such a policy; the entry point is the public `logging` and `addSink` API.",
+        "fingerprint": "c4c9bbda4f5b",
+        "issue": "The change adds a logging rule that exempts the Host's own reports from the application's redaction policy and processors, and says so for an error's `code`. At the base, the threat model says an error's structured data is redacted by policy before any sink sees it, and `redactError` passes `code` through the policy under the key `code` so that a policy matching it 'leaves it in clear nowhere'. `createConsoleLogger` sets `.redaction(null)` and copies `code` through, so a value the application chose to mask is printed in clear. The threat-model review note requires the owner to confirm a loosened logging rule. Whoever sets the code is the trusted application, but the failure exposes the value to everyone who reads the console logs. The question for the owner is whether this gap is worth closing where it starts.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "dbc27749795d0525e656b39b818d1fda6ba72cf8",
+        "roots": [
+          5071171361
+        ],
+        "severity": "AMBER",
+        "start_line": 96
+      },
+      "fingerprint": "c4c9bbda4f5b",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 96,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched every redaction call and every policy whose keys include code: only tests and the HTTP body logger's own OAuth policy, which never reaches a Host. No guide shows a logging policy matching code, or a secret in an error's code.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "Printing an error's code matters only when an application's policy matches the key code and a thrown error carries a sensitive value there. Nothing ships or documents either, and the default policy has no matcher for code, so an ordinary logger prints it too.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/redaction/src/secret-keys.ts:3-17",
+        "source/core/packages/config/src/load-configuration.ts:28-35",
+        "docs/guides/config.md:143-146",
+        "source/core/packages/host/src/host.ts:183-187",
+        "source/core/packages/host/src/console-logger.ts:33-40"
+      ],
+      "finding": {
+        "category": "security:threat-model",
+        "failure_scenario": "An application configures a redaction policy that matches the key `code`. `redactError` in observability/src/redaction.ts masks `code` in every ordinary record. A sink's `flush` then rejects with an Error carrying a sensitive string `code`, and `createConsoleLogger` with `.redaction(null)` prints it unmasked. Separately, on a Worker a secret bound to a numeric key makes `handle` log the ConfigurationError, with up to 100 characters of the secret quoted, on every request until the binding is fixed.",
+        "fingerprint": "c79afdea126c",
+        "issue": "The change edits the threat model to loosen a logging rule, which the threat-model review note says the owner must confirm. The base document says attributes and an error's structured data are redacted by key before any processor or sink sees them. The new bullet exempts the Host's own reports: they bypass the application's redaction and processors, an error's `code` is written in clear, and a configuration error's quoted text is now logged by the library itself. The base only accepted that text appearing in the start-up error. Whoever writes these values is the application or the operator, who already hold them, so nobody gains access. The harm is values reaching log storage that the application's policy would have masked.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "dbc27749795d0525e656b39b818d1fda6ba72cf8",
+        "roots": [
+          5071171367
+        ],
+        "severity": "AMBER",
+        "start_line": 98
+      },
+      "fingerprint": "c79afdea126c",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "20e57fc8fdf8ef28c5e214f6808005434feb233d",
+        "fingerprints": [
+          "be218ef9f334",
+          "24ab54693703",
+          "abadbaa6ac89",
+          "2bc3951a3faf",
+          "a0658ba822c3"
+        ]
+      },
+      "line": 98,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched for logging policies matching code: only tests and the HTTP body logger's. The quoted text comes only from the operator's own bindings, a wrong-type value no untrusted party supplies, and shows only in that operator's log.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "The code half is c4c9bbda4f5b. The quoted configuration text needs the operator to bind a secret to a key declared as a number or boolean; it reaches only the operator's own console, cut to 100 characters, as the config guide says. The Worker's caller gets a 500 with none of it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:information-disclosure",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:information-disclosure",
+        "failure_scenario": "The application's `logging` or `initialise` callback throws, or a sink's `flush` rejects with, a non-Error object that has a string-returning `toJSON`, for example `new URL('https://user:pass@collector/')` or `{ customerRef: 'c-1', toJSON() { return this.customerRef } }`. In common/src/serialization/engine.ts, `normalizeObject` calls `toJSON` (line 258) and `makeThrownValueLeaf` (line 339) uses the resulting string as `message`, with `synthetic: true`. The regex does not match `https://...` or `c-1`, and the provider has `redaction(null)`, so the value is written to the console by host.ts `handle` or flush-sinks.ts. The entry points are the public `logging`/`initialise` callbacks and `Sink.flush`. No caller in the tree throws such an object today.",
+        "fingerprint": "18623cede59a",
+        "issue": "The report withholds a thrown non-Error only when its serialized message opens with `{` or `[`. A thrown object whose `toJSON` returns a string (a `URL`, or an application object) serializes to that bare string, so its content is printed on the console, unredacted. This contradicts the rule stated in docs/THREAT_MODEL.md, the package README and the package AGENTS.md that the content of a thrown object is never shown. The operator's console log receives data the documentation promises is withheld.",
+        "origin": "introduced",
+        "path": "source/core/packages/host/src/console-logger.ts",
+        "reviewed_head": "dbc27749795d0525e656b39b818d1fda6ba72cf8",
+        "roots": [
+          5071171374
+        ],
+        "severity": "AMBER",
+        "start_line": 13
+      },
+      "fingerprint": "18623cede59a",
+      "fix_files": [
+        "source/core/packages/host/src/console-logger.ts",
+        "source/core/packages/host/src/run.test.ts",
+        "source/core/packages/host/README.md",
+        "docs/guides/host.md",
+        "docs/THREAT_MODEL.md"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "20e57fc8fdf8ef28c5e214f6808005434feb233d",
+        "fingerprints": [
+          "be218ef9f334",
+          "24ab54693703",
+          "abadbaa6ac89",
+          "2bc3951a3faf",
+          "a0658ba822c3"
+        ]
+      },
+      "line": 13,
+      "loses": "the application's users and the operator: the content of a thrown object, credentials in a URL included, is written in clear to the console",
+      "needs": [
+        {
+          "condition": "the thrown value, or a link of its chain, is a non-Error object whose toJSON returns a string",
+          "line": "source/core/packages/common/src/serialization/engine.ts:258"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 2,
+      "path": "source/core/packages/host/src/console-logger.ts",
+      "reachable_by": "source/core/packages/host/src/console-logger.ts:13",
+      "reason": "The report decides from the text whether to withhold a thrown value, so an object whose toJSON returns a string, such as a URL, is printed. The chain has had its redesign on the pull request.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:sensitive-data-in-logs",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:sensitive-data-in-logs",
+        "failure_scenario": "A sink's `flush` rejects with a non-`Error` object that has a string-returning `toJSON`, or an error's `cause` is one, for example `new Error(\"collector refused\", { cause: new URL(\"https://user:password@collector.example/v1/logs?token=abc\") })`. `serializeError` turns the cause into `{ type: \"Error\", message: \"https://user:password@collector.example/v1/logs?token=abc\", synthetic: true }`. The regular expression does not match, so the credentials and token go to the console under `vipengele.host`. The same happens when a Worker's `initialise` or `logging` callback throws it, on every request until set-up succeeds. No caller in the tree throws such a value; the entry points are the public `Sink.flush`, `initialise` and `logging` callbacks.",
+        "fingerprint": "7d840e85e028",
+        "issue": "The report withholds a thrown object's content only when its serialized message starts with `{` or `[`. `makeThrownValueLeaf` (common/src/serialization/engine.ts) calls a thrown object's `toJSON` and uses a string result as the message unquoted, so an object whose `toJSON` returns a string is printed whole. A `URL` is one such object. This breaks the guarantee stated in the README, the guide and the threat model that the content of a thrown object is never shown, and the report has redaction switched off. The application controls the thrown value, but the content is exposed to anyone who reads the console logs, without any sign that the promise was not kept. The question is whether to close the gap at this test.",
+        "origin": "introduced",
+        "path": "source/core/packages/host/src/console-logger.ts",
+        "reviewed_head": "dbc27749795d0525e656b39b818d1fda6ba72cf8",
+        "roots": [
+          5071171380
+        ],
+        "severity": "AMBER",
+        "start_line": 13
+      },
+      "fingerprint": "7d840e85e028",
+      "fix_files": [
+        "source/core/packages/host/src/console-logger.ts",
+        "source/core/packages/host/src/run.test.ts",
+        "source/core/packages/host/README.md",
+        "docs/guides/host.md",
+        "docs/THREAT_MODEL.md"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "20e57fc8fdf8ef28c5e214f6808005434feb233d",
+        "fingerprints": [
+          "be218ef9f334",
+          "24ab54693703",
+          "abadbaa6ac89",
+          "2bc3951a3faf",
+          "a0658ba822c3"
+        ]
+      },
+      "line": 13,
+      "loses": "the application's users and the operator: credentials in a thrown URL, or one set as an error's cause, are written in clear to the console",
+      "needs": [
+        {
+          "condition": "the thrown value, or a link of its chain, is a non-Error object whose toJSON returns a string",
+          "line": "source/core/packages/common/src/serialization/engine.ts:258"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 2,
+      "path": "source/core/packages/host/src/console-logger.ts",
+      "reachable_by": "source/core/packages/host/src/console-logger.ts:13",
+      "reason": "Same defect as 18623cede59a, reached through a cause too. The chain has had its redesign on the pull request.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "c2ef56fc5884",
+      "fix_files": [],
+      "line": 111,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/core/packages/host/src/set-up.ts",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness:flaky-test",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "f7d58acdb543",
+      "fix_files": [],
+      "line": 180,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/core/packages/host/src/workerd.node.test.ts",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "dbc27749795d0525e656b39b818d1fda6ba72cf8",
-    "pass": 2,
-    "review_base": "8de2e6f4eabf964a94abd3cb7f554d9d12442778",
-    "started": "2026-12-28T06:53:04Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "a4b0abffee489b9b0f810a63185d03daf72b88ef",
   "phase": "pr",
   "steps": [
@@ -3413,6 +3687,22 @@
       ],
       "pass": 1,
       "recorded": "2026-12-28T06:52:15Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "18623cede59a",
+        "7d840e85e028",
+        "c4c9bbda4f5b",
+        "c79afdea126c"
+      ],
+      "head_after": "dbc27749795d0525e656b39b818d1fda6ba72cf8",
+      "head_before": "dbc27749795d0525e656b39b818d1fda6ba72cf8",
+      "pass": 2,
+      "recorded": "2026-12-28T06:58:35Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
