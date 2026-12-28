@@ -1,5 +1,6 @@
 import { compileSchemas, type SchemaObject } from "@vipengele/ts-core-jsonschema";
 import type { StartupProblem } from "../errors";
+import { createPlanner } from "../parameters";
 import { isObject, type JsonObject, own } from "./json";
 import { type DeclaredOperation, readOperations } from "./operations";
 import { type Report, walk } from "./walk";
@@ -64,6 +65,7 @@ type ReadDocument = { readonly operations: readonly DeclaredOperation[]; readonl
 function readDocument(document: unknown, index: number, problems: StartupProblem[]): ReadDocument | undefined {
   const reported = new Set<string>();
   let readable = true;
+  let compiles = true;
   // Paths that share an object lead to it more than once.
   const report: Report = (kind, pointer, message) => {
     const key = JSON.stringify([kind, pointer, message]);
@@ -72,6 +74,7 @@ function readDocument(document: unknown, index: number, problems: StartupProblem
       problems.push({ kind, document: index, pointer, message });
     }
     readable &&= kind !== "invalid_document" && kind !== "external_ref";
+    compiles &&= kind !== "invalid_schema";
   };
 
   if (!isObject(document)) {
@@ -86,5 +89,10 @@ function readDocument(document: unknown, index: number, problems: StartupProblem
   }
   const found = walk(document, report);
   const operations = readOperations(document, index, report);
-  return readable ? { operations, schemas: compileSchemas(found, report) } : undefined;
+  if (!readable) {
+    return undefined;
+  }
+  const schemas = compileSchemas(found, report);
+  const planned = createPlanner(compiles ? schemas : undefined, report);
+  return { operations: operations.map((operation) => ({ ...operation, plans: planned(operation.parameters) })), schemas };
 }

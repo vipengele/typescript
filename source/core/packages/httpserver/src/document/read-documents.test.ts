@@ -484,7 +484,7 @@ describe("a declared operation", () => {
               operationId: "o",
               parameters: [
                 { name: "Accept", in: "header", schema: {} },
-                { name: "c", in: "cookie", content: { "a/b": {} } },
+                { name: "c", in: "cookie", schema: true },
                 { name: "X-H", in: "header", required: true, style: "simple", explode: true, schema: {} },
               ],
               requestBody: { $ref: "#/components/requestBodies/B" },
@@ -528,8 +528,15 @@ describe("a declared operation", () => {
           schema: { value: { $ref: "#/components/schemas/S" }, pointer: "/components/parameters/Q/schema" },
           pointer: "/components/parameters/Q",
         },
-        { ...unset, name: "c", in: "cookie", schema: undefined, pointer: `${at}/post/parameters/1` },
+        {
+          ...unset,
+          name: "c",
+          in: "cookie",
+          schema: { value: true, pointer: `${at}/post/parameters/1/schema` },
+          pointer: `${at}/post/parameters/1`,
+        },
       ],
+      plans: ["id", "X-H", "q", "c"].map((name) => expect.objectContaining({ name })),
       requestBody: {
         required: true,
         content: [
@@ -662,7 +669,7 @@ describe("hostile documents", () => {
             P: { parameters: [reference("parameters", "Q")], get: { security: [], parameters: [{ name: "h", in: "header", schema: {} }] } },
           },
           parameters: { Q: { name: "q", in: "query", schema: reference("schemas", "S") } },
-          schemas: { S: { type: "object", properties: { s: reference("schemas", "S") }, allOf: [{ items: {} }] } },
+          schemas: { S: { type: ["object", "array"], properties: { s: reference("schemas", "S") }, allOf: [{ items: {} }] } },
         },
       },
     ],

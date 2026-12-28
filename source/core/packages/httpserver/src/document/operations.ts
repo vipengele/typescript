@@ -1,3 +1,4 @@
+import type { ParameterPlan } from "../parameters";
 import { child, dereference, follow, isObject, type JsonObject, type Located, member, named, own, withoutExtensions } from "./json";
 import { type PathTemplate, parsePathTemplate } from "./path-template";
 import { isParameterLocation, METHODS, type ParameterLocation, type Report } from "./walk";
@@ -20,11 +21,16 @@ export type DeclaredOperation = {
   readonly security: readonly SecurityRequirement[];
   /** The parameters of the path item, each replaced by the operation's of its name and place, then the operation's others. */
   readonly parameters: readonly DeclaredParameter[];
+  /** How each of the parameters is converted. One that is not converted is missing, and a problem of the document. */
+  readonly plans: readonly ParameterPlan[];
   readonly requestBody: DeclaredRequestBody | undefined;
   readonly responses: readonly DeclaredResponse[];
   /** The examples of the response bodies, ordered by status, media type and name. */
   readonly examples: readonly DeclaredExample[];
 };
+
+/** An operation before its parameters are planned, which takes the compiled schemas. */
+export type ReadOperation = Omit<DeclaredOperation, "plans">;
 
 export type DeclaredParameter = {
   readonly name: string;
@@ -74,8 +80,8 @@ const ignoredHeaders = new Set(["accept", "content-type", "authorization"]);
  * Returns the operations of a document and reports the rules that take more than one object to judge.
  * It passes over what {@link walk} reports, so its result is complete only for a document without a problem.
  */
-export function readOperations(root: JsonObject, document: number, report: Report): DeclaredOperation[] {
-  const operations: DeclaredOperation[] = [];
+export function readOperations(root: JsonObject, document: number, report: Report): ReadOperation[] {
+  const operations: ReadOperation[] = [];
   const pointersById = new Map<string, string>();
   for (const [path, item] of withoutExtensions(own(root, "paths"))) {
     const template = parsePathTemplate(path);

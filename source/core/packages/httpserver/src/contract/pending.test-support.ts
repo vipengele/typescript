@@ -134,7 +134,4 @@ export const PENDING: Readonly<Record<string, Readonly<Record<string, readonly s
       "the key of a scheme the operation does not name is undeclared",
     ],
   },
-  startup: {
-    [SHAPES]: ["the label style fails", "the deepObject style fails", "every problem is listed at once"],
-  },
 };
