@@ -2920,17 +2920,498 @@
     }
   ],
   "created": "2026-12-28T06:41:12Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model-change",
+      "commit": "20e57fc8fdf8ef28c5e214f6808005434feb233d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:threat-model-change",
+        "failure_scenario": "A Worker's Host has `initialise: (root) => root.set(customerKey, ref)` and `logging: (b) => { b.redaction({ keys: ['customer_ref'] }); b.addSink(createOtlpLogSink({ url: configuration.otlp.url })); }`, and the sink factory throws on a bad option. `initialise` has already run, so the root holds the property. `handle` catches the error and logs under `ExecutionContext.root()` through `createConsoleLogger((builder) => builder.addSink(createConsoleSink()))` (host.ts:184), which has only `secretKeys`. The property, and any custom-keyed data on the thrown error, is printed unmasked. This repeats on every request until set-up succeeds.",
+        "fingerprint": "be218ef9f334",
+        "issue": "This edit loosens a logging rule and needs the owner's confirmation. The existing rule lets an application replace the redaction policy for its attributes and error data. The new text accepts that a Worker's failed set-up is logged with the default `secretKeys` policy whatever the application's `logging` callback asked for, Root Context properties included. Values the application chose to mask with its own policy therefore reach the console unmasked on that path. Whoever reads the Worker's logs sees them; no outside caller does.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "8de2e6f4eabf964a94abd3cb7f554d9d12442778",
+        "roots": [
+          5071059162
+        ],
+        "severity": "AMBER",
+        "start_line": 96
+      },
+      "fingerprint": "be218ef9f334",
+      "fix_files": [
+        "docs/THREAT_MODEL.md",
+        "docs/guides/host.md",
+        "source/core/packages/host/AGENTS.md",
+        "source/core/packages/host/README.md",
+        "source/core/packages/host/src/console-logger.ts",
+        "source/core/packages/host/src/host.ts",
+        "source/core/packages/host/src/options.ts",
+        "source/core/packages/host/src/run.test.ts",
+        "source/core/packages/host/src/set-up.ts",
+        "source/core/packages/host/src/worker-host.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 96,
+      "loses": "the people whose data sits under keys only the application masks: it is written in clear to the console logs",
+      "needs": [
+        {
+          "condition": "the Worker's set-up fails after initialise has run",
+          "line": "source/core/packages/host/src/host.ts:183"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": "docs/guides/host.md:110",
+      "reason": "The set-up report holds no Root Context property and no error property but code, so no application policy is needed; the threat model states that rule.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "worker-host.test.ts: reports a failure without the values under the application's keys, on every request",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:sensitive-data-in-logs",
+      "commit": "20e57fc8fdf8ef28c5e214f6808005434feb233d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:sensitive-data-in-logs",
+        "failure_scenario": "A Worker uses `Host.forWorker({ initialise: (root) => root.set(customerRef, \"c-123\"), logging: (b, { configuration }) => { b.redaction(composedPolicy); b.addSink(createOtlpLogSink({ url: configuration.otlp.url })); } })`, and the operator sets an invalid `otlp.url`. The first request calls `handle`; `ExecutionContext.start` runs `initialise`, which sets the property, then `createOtlpLogSink` throws a LoggingConfigError. The catch block builds a new provider that has only `createConsoleSink()` and logs under `ExecutionContext.root()`. contextAttributes puts `customerRef` in the attributes, `secretKeys` does not match it, and it is printed in the clear. This repeats on every request until set-up succeeds.",
+        "fingerprint": "24ab54693703",
+        "issue": "A Worker's failed set-up is logged with the Root Context's properties and the error's data under the default `secretKeys` policy only, even when the application's `logging` callback had already set a stricter `redaction` or a redaction processor. The change also adds this as a rule in docs/THREAT_MODEL.md ('a failed set-up with `secretKeys`, since no application setting is in force'). That loosens the existing rule that an application can replace the policy, so the owner should confirm it. Values under keys only the application knows to be sensitive reach the console in the clear. The application and operator write the values and already hold them; the exposure is to whoever reads the Worker's logs.",
+        "origin": "introduced",
+        "path": "source/core/packages/host/src/host.ts",
+        "reviewed_head": "8de2e6f4eabf964a94abd3cb7f554d9d12442778",
+        "roots": [
+          5071059170
+        ],
+        "severity": "AMBER",
+        "start_line": 184
+      },
+      "fingerprint": "24ab54693703",
+      "fix_files": [
+        "docs/THREAT_MODEL.md",
+        "docs/guides/host.md",
+        "source/core/packages/host/AGENTS.md",
+        "source/core/packages/host/README.md",
+        "source/core/packages/host/src/console-logger.ts",
+        "source/core/packages/host/src/host.ts",
+        "source/core/packages/host/src/options.ts",
+        "source/core/packages/host/src/run.test.ts",
+        "source/core/packages/host/src/set-up.ts",
+        "source/core/packages/host/src/worker-host.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 184,
+      "loses": "the people whose data sits under keys only the application masks: it is written in clear to the console logs",
+      "needs": [
+        {
+          "condition": "the Worker's set-up fails after initialise has run",
+          "line": "source/core/packages/host/src/host.ts:183"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/host/src/host.ts",
+      "reachable_by": "docs/guides/host.md:110",
+      "reason": "The report leaves out attributes, error data and the content of a thrown object.",
+      "redesign": true,
+      "redesigned_chain": "d839beff2162",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "worker-host.test.ts: reports a failure without the values under the application's keys, on every request",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:silent-failure",
+      "commit": "20e57fc8fdf8ef28c5e214f6808005434feb233d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:silent-failure",
+        "failure_scenario": "An application's sink has a `flush` that rejects with the collector's response body as a string (I found no such sink in the tree; the `Sink` plus `flush` contract allows it). The collector, or a proxy in front of it, is untrusted network input and answers with 4,000 `[` followed by 4,000 `]`. That is 8,000 characters, under the 8,192 string bound, so it is kept whole. flush-sinks.ts:34 logs it, `JSON.parse` succeeds, and `redact` recurses through several frames per level for 4,000 levels and can overflow the stack. The catch in emitRecord returns, nothing is printed, and `run()` resolves as if every record had been delivered.",
+        "fingerprint": "abadbaa6ac89",
+        "issue": "A flush or set-up failure whose thrown value is a string of deeply nested JSON can vanish with no report at all, and this test accepts both outcomes, so it cannot catch the loss. The Host's documentation says a failed flush is written to the console, and that a failed Worker set-up is. The root cause is `redactSyntheticMessage` in observability/src/redaction.ts, which redacts parsed text with an infinite depth; the resulting RangeError is swallowed by emitRecord without calling `onSinkError`. The change notes this in a memory candidate and leaves it. Whoever controls the response text gains the ability to hide the failure, though no data is exposed.",
+        "origin": "introduced",
+        "path": "source/core/packages/host/src/run.test.ts",
+        "reviewed_head": "8de2e6f4eabf964a94abd3cb7f554d9d12442778",
+        "roots": [
+          5071059178
+        ],
+        "severity": "AMBER",
+        "start_line": 869
+      },
+      "fingerprint": "abadbaa6ac89",
+      "fix_files": [
+        "docs/THREAT_MODEL.md",
+        "docs/guides/host.md",
+        "source/core/packages/host/AGENTS.md",
+        "source/core/packages/host/README.md",
+        "source/core/packages/host/src/console-logger.ts",
+        "source/core/packages/host/src/host.ts",
+        "source/core/packages/host/src/options.ts",
+        "source/core/packages/host/src/run.test.ts",
+        "source/core/packages/host/src/set-up.ts",
+        "source/core/packages/host/src/worker-host.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 869,
+      "loses": "the operator, who is not told that a flush failed",
+      "needs": [
+        {
+          "condition": "a sink's flush rejects with a string of deeply nested JSON",
+          "line": "source/core/packages/host/src/flush-sinks.ts:33"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/host/src/run.test.ts",
+      "reachable_by": "source/core/packages/host/src/flush-sinks.ts:33",
+      "reason": "The report logger does not redact, so thrown text is never parsed or walked and the record is always written. The triager judged it not worth fixing on its own; the redesign of the lines it lands on closes it.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "run.test.ts: is reported without the content of a rejection that is JSON text nested too deep to redact",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "986412877dff70265b8a5adc25b44f9d971fc990",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "Services `api` and `worker` share a connection pool, and each one's `done` rejects with the same Error instance when the pool dies (or each rejects with the string 'closed', or with no reason). `api` fails first and becomes `#failure`. `worker`'s `done` then calls `#fail(error, { service: 'worker' })`, the comparison `error !== this.#failure.error` is false, and nothing is written. `run()` rejects with a bare error that names no service, and no log record shows that `worker` failed too.",
+        "fingerprint": "4182fe6bac64",
+        "issue": "A later failure is dropped whenever its value is `===` to the first one, whichever service it came from. The stated reason covers only one service whose `stop` returns its own `done`. Two different services that reject with the same primitive, with `undefined`, or with one shared Error object are treated as one failure, so the second service's failure is never logged. This breaks the documented contract that later failures are logged, and it fails silently.",
+        "origin": "introduced",
+        "path": "source/core/packages/host/src/service-run.ts",
+        "reviewed_head": "8de2e6f4eabf964a94abd3cb7f554d9d12442778",
+        "roots": [
+          5071059182
+        ],
+        "severity": "AMBER",
+        "start_line": 171
+      },
+      "fingerprint": "4182fe6bac64",
+      "fix_files": [
+        "source/core/packages/host/src/service-run.ts",
+        "source/core/packages/host/src/run.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 171,
+      "loses": "the operator: nothing records that the second service failed",
+      "needs": [
+        {
+          "condition": "two services fail with the identical value",
+          "line": "source/core/packages/host/src/service-run.ts:171"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/host/src/service-run.ts",
+      "reachable_by": "docs/guides/host.md:158",
+      "reason": "The repeat check compares with the same service's last error, not with the run's first failure.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "run.test.ts: logs the error of a second service that fails with the error of the first",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/observability/src/logger/logging.ts:44-50",
+        "source/core/packages/observability/src/logger/provider.ts:475-482",
+        "source/core/packages/host/src/host.test.ts:161",
+        "source/core/packages/observability/README.md:46-48"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "An application installs a strict target, `setWarnTarget((issue) => { throw new Error(issue); })`, and the operator sets `VPG_LOG=db:loud`. `addSpec` records an issue. `configure` runs `commit(next)` and then `reportIssues(build.issues)`, which throws. `Host.create` throws although the process-wide logger is already replaced. With `Host.forWorker`, `done` stays undefined, so each request reconfigures the logger, throws again and is answered with 500, because of a log-level typo that should only be skipped.",
+        "fingerprint": "c2ef56fc5884",
+        "issue": "The set-up relies on `logger.configure` being the last step that can throw, so that a set-up that throws leaves logging as it was. `LoggerProvider.configure` commits the new configuration first and only then reports spec issues through the warn target, without a guard. If that report throws, the new sinks and levels are in force while `ExecutionContext.start` aborts, so the root is not frozen and the Host reports a failed set-up. That breaks the invariant documented on `setUp` and in the package's AGENTS.md. On a Worker it also makes every request answer 500. I found no throwing warn target in the tree; `setWarnTarget` is public API.",
+        "origin": "introduced",
+        "path": "source/core/packages/host/src/set-up.ts",
+        "reviewed_head": "8de2e6f4eabf964a94abd3cb7f554d9d12442778",
+        "roots": [
+          5071059191
+        ],
+        "severity": "AMBER",
+        "start_line": 114
+      },
+      "fingerprint": "c2ef56fc5884",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 114,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched every use of setWarnTarget and warnTarget: no shipped source calls setWarnTarget, the Host's tests install targets that only collect messages, and the README describes the target as a place to send spec issues, never one that throws.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/core/packages/host/src/set-up.ts",
+      "reachable_by": null,
+      "reason": "For the report after the commit to throw, somebody must install a warn target that throws. The default is console.warn, and nothing in the tree or the documentation supplies a throwing one to a Host.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:redaction-gap",
+      "commit": "20e57fc8fdf8ef28c5e214f6808005434feb233d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:redaction-gap",
+        "failure_scenario": "An application calls `Host.create({ logging: (b, { consoleSink }) => b.addSink(createBatchingSink(consoleSink), { processors: [redactionProcessor({ keys: ['customerRef'] })] }).addSink(remoteSink) })`. The wrapped form is the one this package's own `shutdown.node.test.ts` uses. At the end of `run()`, `remoteSink.flush()` rejects with an Error that carries `customerRef`. `flushSinks` calls `consoleLogger.error(...)`. `sinks.find(({ sink }) => sink === consoleSink)` is undefined because the registered sink is the batching wrapper, so `consoleProcessors` is `[]`. `customerRef` is printed in clear, although every ordinary record on its way to that console has it masked.",
+        "fingerprint": "2bc3951a3faf",
+        "issue": "The console logger that reports a failed flush takes the per-sink processors only from a registration whose sink is identical to `consoleSink`. When the application adds the console sink wrapped, as `createBatchingSink(consoleSink)`, with a redaction processor on that registration, the lookup finds nothing and the processors are silently dropped. Error data the application masks on that route is then written to the console unmasked, with only the builder's redaction policy applied. The operator who reads the console may already hold access to the data, so the question is whether this gap in the lookup is worth closing.",
+        "origin": "introduced",
+        "path": "source/core/packages/host/src/set-up.ts",
+        "reviewed_head": "8de2e6f4eabf964a94abd3cb7f554d9d12442778",
+        "roots": [
+          5071059194
+        ],
+        "severity": "AMBER",
+        "start_line": 120
+      },
+      "fingerprint": "2bc3951a3faf",
+      "fix_files": [
+        "docs/THREAT_MODEL.md",
+        "docs/guides/host.md",
+        "source/core/packages/host/AGENTS.md",
+        "source/core/packages/host/README.md",
+        "source/core/packages/host/src/console-logger.ts",
+        "source/core/packages/host/src/host.ts",
+        "source/core/packages/host/src/options.ts",
+        "source/core/packages/host/src/run.test.ts",
+        "source/core/packages/host/src/set-up.ts",
+        "source/core/packages/host/src/worker-host.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 120,
+      "loses": "the people whose data sits under keys only the application masks: it is written in clear to the console logs",
+      "needs": [
+        {
+          "condition": "a log sink fails to flush, or not in time, at the end of run()",
+          "line": "source/core/packages/host/src/flush-sinks.ts:30"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/host/src/set-up.ts",
+      "reachable_by": "source/core/packages/host/src/shutdown.node.test.ts:32",
+      "reason": "No registration is looked up any more: the report holds nothing a per-sink processor could mask by key.",
+      "redesign": true,
+      "redesigned_chain": "d839beff2162",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "run.test.ts: is reported without the values under the application's keys when it wraps the console sink",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:sensitive-data-in-logs",
+      "commit": "20e57fc8fdf8ef28c5e214f6808005434feb233d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:sensitive-data-in-logs",
+        "failure_scenario": "An application calls `Host.create({ initialise: (root) => root.set(customerRef, \"c-123\"), logging: (b, { consoleSink }) => b.addSink(createBatchingSink(consoleSink), { processors: [redactionProcessor({ keys: [\"customerRef\"] })] }) })`. The package's own shutdown.node.test.ts uses the same wrapped shape, `createBatchingSink(consoleSink, ...)`. Every ordinary record is masked. At shutdown a flush times out (flush-sinks.ts:31) or a custom sink rejects with an error carrying `customerRef` (flush-sinks.ts:34). `sinks.find(({ sink }) => sink === consoleSink)` returns undefined because the registered sink is the batching wrapper, so `consoleProcessors` is `[]`. createRecord merges the Root Context properties into the attributes, `secretKeys` does not match `customerRef`, and `c-123` is printed in the clear.",
+        "fingerprint": "a0658ba822c3",
+        "issue": "The console report of a failed flush takes per-sink processors only from a registration whose sink is the Host's `consoleSink` by identity. When the application wraps that sink, or adds its own console sink or only a remote one, a redaction processor attached to that registration is silently skipped. `consoleLogger` still writes to `consoleSink`, so Root Context properties and the error's structured data reach the console masked only by the global `redaction` and global processors. The harm is customer or secret data under application-specific keys in the clear in console logs, which the application had configured to be masked. The guide documents identity matching only as 'given to `addSink` with `consoleSink`' and does not warn that a wrapped sink loses its redaction. The application author holds the configuration; the data exposed belongs to others.",
+        "origin": "introduced",
+        "path": "source/core/packages/host/src/set-up.ts",
+        "reviewed_head": "8de2e6f4eabf964a94abd3cb7f554d9d12442778",
+        "roots": [
+          5071059197
+        ],
+        "severity": "AMBER",
+        "start_line": 120
+      },
+      "fingerprint": "a0658ba822c3",
+      "fix_files": [
+        "docs/THREAT_MODEL.md",
+        "docs/guides/host.md",
+        "source/core/packages/host/AGENTS.md",
+        "source/core/packages/host/README.md",
+        "source/core/packages/host/src/console-logger.ts",
+        "source/core/packages/host/src/host.ts",
+        "source/core/packages/host/src/options.ts",
+        "source/core/packages/host/src/run.test.ts",
+        "source/core/packages/host/src/set-up.ts",
+        "source/core/packages/host/src/worker-host.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 120,
+      "loses": "the people whose data sits under keys only the application masks: it is written in clear to the console logs",
+      "needs": [
+        {
+          "condition": "a log sink fails to flush, or not in time, at the end of run()",
+          "line": "source/core/packages/host/src/flush-sinks.ts:30"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/host/src/set-up.ts",
+      "reachable_by": "source/core/packages/host/src/shutdown.node.test.ts:32",
+      "reason": "Same change; the Root Context's properties are left out too, and the consoleSink comment is corrected.",
+      "redesign": true,
+      "redesigned_chain": "d839beff2162",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "run.test.ts: is reported without the values under the application's keys when it wraps the console sink",
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "cf23aa4f29ea",
+      "fix_files": [],
+      "line": 66,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/core/packages/host/src/host.ts",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "f5673146194d",
+      "fix_files": [],
+      "line": 103,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/core/packages/host/src/set-up.ts",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "8de2e6f4eabf964a94abd3cb7f554d9d12442778",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-28T06:41:12Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "a4b0abffee489b9b0f810a63185d03daf72b88ef",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "c005049dcf26e24e14b581f63745287d02af1c5a",
+        "20e57fc8fdf8ef28c5e214f6808005434feb233d",
+        "986412877dff70265b8a5adc25b44f9d971fc990"
+      ],
+      "fingerprints": [
+        "24ab54693703",
+        "2bc3951a3faf",
+        "4182fe6bac64",
+        "a0658ba822c3",
+        "abadbaa6ac89",
+        "be218ef9f334",
+        "c2ef56fc5884"
+      ],
+      "head_after": "986412877dff70265b8a5adc25b44f9d971fc990",
+      "head_before": "8de2e6f4eabf964a94abd3cb7f554d9d12442778",
+      "other_commits": [
+        {
+          "commit": "c005049dcf26e24e14b581f63745287d02af1c5a",
+          "reason": "CI: the httpserver workerd test races the connection's close on a large unread body"
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-28T06:52:15Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
