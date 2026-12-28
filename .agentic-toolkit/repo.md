@@ -263,7 +263,7 @@ runtime is named `*.node.test.ts` or `*.browser.test.ts`. Coverage is the union 
 Runtime-specific code is chosen by feature detection or conditional `exports`, never by assuming
 `window` or `process` exists. workerd is exercised for `ts-core-auth`, `ts-core-httpserver` and
 `ts-core-observability` alone, each by a `*.node.test.ts` test that runs the built package in the
-`workerd` binary.
+`workerd` binary. `ts-core-httpserver` also runs its schema engine there, bundled from the source.
 `@vipengele/ts-core-common/runtime` (`detectRuntime`,
 `detectCapability`) is where that detection lives.
 
