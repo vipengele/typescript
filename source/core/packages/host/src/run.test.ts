@@ -911,6 +911,9 @@ describe("the flush", () => {
   test.each<[string, unknown]>([
     ["an object", { status: 503, customerRef: "plain-ref" }],
     ["an array", ["plain-ref"]],
+    ["a string", "plain-ref"],
+    ["a URL", new URL("https://collector.example/v1/logs?token=abc")],
+    ["an object whose toJSON returns a string", { toJSON: () => "plain-ref" }],
     ["JSON text after a byte order mark", '\ufeff {"customerRef":"plain-ref"}'],
     ["JSON text nested too deep to redact", "[".repeat(4_000) + "]".repeat(4_000)],
     ["JSON text too long to be read whole", "[".repeat(100_000) + "]".repeat(100_000)],
@@ -920,10 +923,16 @@ describe("the flush", () => {
     expect(JSON.parse(line).error).toEqual({ type: "Error", message: "a thrown value whose content is not shown", synthetic: true });
   });
 
-  test("shows a rejection that is plain text", async () => {
-    const [line = ""] = await printedFor("collector refused");
+  test("is reported without the content of a URL that is the cause of an error", async () => {
+    const cause = new URL("https://collector.example/v1/logs?token=abc");
 
-    expect(JSON.parse(line).error.message).toBe("collector refused");
+    const [line = ""] = await printedFor(new Error("collector refused", { cause }));
+
+    expect(JSON.parse(line).error).toMatchObject({
+      message: "collector refused",
+      cause: { message: "a thrown value whose content is not shown" },
+    });
+    expect(line).not.toContain("collector.example");
   });
 
   test("shows a backslash before an n as it is", async () => {
