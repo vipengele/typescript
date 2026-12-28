@@ -1,19 +1,277 @@
 {
   "branch": "claude/eloquent-dijkstra-ipgcbj",
   "created": "2026-12-27T23:36:33Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model",
+      "commit": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
+      "decision": "escalate",
+      "dismissal_check": null,
+      "escalation": "local-fix",
+      "evidence": [
+        "docs/THREAT_MODEL.md:137"
+      ],
+      "finding": {
+        "category": "security:threat-model",
+        "end_line": 137,
+        "failure_scenario": "A later change wires judge to request bodies. A document pattern such as `.*x.*x.*y` passes start-up, and an unauthenticated caller sends a long run of `x` that keeps the event loop busy. A reviewer reads this row as already accepting slow patterns and does not raise it, although the acceptance held only while nothing was judged.",
+        "fingerprint": "b9b844a87954",
+        "issue": "The change adds a newly accepted risk to the threat model, which review-notes/threat-model.md says is a finding for the owner to confirm. It accepts that an application's `pattern` may take time growing faster than linearly with the text it is matched against, and that the ways to match multiply with the pattern's length outside repeated groups. The base ADR-0047 already said a pattern can be slower than linear, but the base threat model did not list this as accepted. The pattern's author is the application itself, which already controls the server. The row's stated condition is that the server judges no request or response by its schemas, so it stops covering the risk once request bodies are judged.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "a842988563dd86eb976ea9fc2a38cb130e6881dc",
+        "roots": [
+          5069109151
+        ],
+        "severity": "AMBER",
+        "start_line": 137,
+        "suggestion": "Have the owner confirm the accepted risk, and state in the row that it must be reconsidered, with a bound on text length, before any request or response is judged by a schema."
+      },
+      "fingerprint": "b9b844a87954",
+      "fix_files": [
+        "docs/THREAT_MODEL.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 137,
+      "loses": "A later reviewer, who could read the row as covering requests once they are judged.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": "docs/THREAT_MODEL.md:137",
+      "reason": "The owner confirmed the accepted risk in the session. The row says that judging a request needs a bound on the length of its text, and it stops holding when a request is judged.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: a statement of the threat model",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:accepted-risk",
+      "commit": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
+      "decision": "escalate",
+      "dismissal_check": null,
+      "escalation": "local-fix",
+      "evidence": [
+        "docs/THREAT_MODEL.md:137"
+      ],
+      "finding": {
+        "category": "security:accepted-risk",
+        "end_line": 137,
+        "failure_scenario": "The owner merges the row as settled. Its condition is that the server judges no request or response by its schemas. A later change wires `judge` into request handling, and a client sends a long string to a field with a pattern such as `.*x.*x.*y`, which stalls the process. The row never said that `maxLength` does not help or that `judge` can throw, so the owner accepted less than what actually happens. No shipped code calls `judge` today, so nothing reaches this now.",
+        "fingerprint": "fd2327b6d810",
+        "issue": "The change adds a new accepted risk to the threat model: a document's `pattern` may take super-linear time on the text it is matched against. The base threat model has no such row. The nearest rule there is that a string cannot make a built-in detector backtrack without limit. review-notes/threat-model.md says a newly accepted risk is a finding for the owner to confirm. The row also leaves out two limits the change itself records in its memory note: a `maxLength` beside the pattern does not bound the matching, and an accepted repeated group can throw a RangeError on very long text. The document author is trusted, but the matched text would come from any requester.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "a842988563dd86eb976ea9fc2a38cb130e6881dc",
+        "roots": [
+          5069109152
+        ],
+        "severity": "AMBER",
+        "start_line": 137,
+        "suggestion": "Have the owner confirm the new accepted risk explicitly. State in the row that `maxLength` does not bound matching unless evaluate.ts is reordered, and that matching very long text can throw."
+      },
+      "fingerprint": "fd2327b6d810",
+      "fix_files": [
+        "docs/THREAT_MODEL.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 137,
+      "loses": "The owner, asked to accept a row that left out two limits.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": "docs/THREAT_MODEL.md:137",
+      "reason": "The owner confirmed the accepted risk in the session and asked for the row to state its limits. It says what a maxLength bounds and what it does not, and that matching a very long text can throw.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: a statement of the threat model",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "performance",
+      "commit": "2aafede3e5fc5af2be221c84098835d0e40adf13",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "performance",
+        "end_line": 309,
+        "failure_scenario": "Schema {type:\"string\", maxLength:10, pattern:\".*x.*x.*y\"} passes start-up. Judging a string of tens of thousands of `x` runs the unanchored pattern first, at a cost that grows with a power of the length, although maxLength would refuse the string at once. With an accepted repeated group such as `(a|b)*` and a string of about 5 million characters, `pattern.test` throws RangeError out of judge, according to the change's memory note (I could not run it). No non-test caller of judge exists in the tree; the trigger would be the request-body check this engine is built for.",
+        "fingerprint": "6ebf12927ec8",
+        "issue": "brokenStringAssertion runs `pattern` and `format` before the length check, so a `maxLength` beside a pattern does not bound the backtracking of a pattern compilePattern accepts. `RegExp.test` can also throw a RangeError on a very long string, and judge does not catch it, so an exception replaces a verdict. The change's own memory note records both effects. The threat model's new row accepts super-linear time only while no request is judged, and does not mention the throw. The text would be written by an unauthenticated request sender, who would gain a stalled event loop or an internal error. I found no shipped caller of judge, only tests, so it is unreachable today.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/schema/evaluate.ts",
+        "reviewed_head": "a842988563dd86eb976ea9fc2a38cb130e6881dc",
+        "roots": [
+          5069109161
+        ],
+        "severity": "AMBER",
+        "start_line": 300,
+        "suggestion": "Evaluate brokenSize for minLength and maxLength first and return its message before running `pattern` and `format`. That bounds the text wherever the schema states a maxLength; request-size limits still have to cover schemas without one."
+      },
+      "fingerprint": "6ebf12927ec8",
+      "fix_files": [
+        "source/core/packages/httpserver/src/schema/evaluate.ts",
+        "source/core/packages/httpserver/src/schema/evaluate.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 300,
+      "loses": "An author who bounds a text with maxLength, once a caller judges text from outside: the length limit would not protect against a slow pattern.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/schema/evaluate.ts",
+      "reachable_by": "source/core/packages/httpserver/src/schema/evaluate.ts:47",
+      "reason": "The triager answered dismiss, since no shipped code calls judge. The owner chose in the session to have the order fixed in this change. The length is checked first, so a text over maxLength reaches neither the pattern nor the format.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/schema/evaluate.test.ts: gives a string over maxLength to neither the pattern nor the format",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:denial-of-service",
+      "commit": "2aafede3e5fc5af2be221c84098835d0e40adf13",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:denial-of-service",
+        "end_line": 310,
+        "failure_scenario": "The schema is `{type: string, maxLength: 10, pattern: \".*x.*x.*y\"}`. An unauthenticated client controls the string and sends 100,000 `x` characters. `judge` calls `pattern.test(value)` first, which backtracks with a power of the length and blocks the event loop for every other request. Only afterwards would `maxLength` have refused the value in linear time. With `^(a|b)*$` and several million characters, the call throws a RangeError instead of returning a refusal. Trigger: none found in the tree outside tests, since no shipped code calls `judge`.",
+        "fingerprint": "9a502a1c9708",
+        "issue": "`brokenStringAssertion` runs `pattern` and `format` on the whole string before it checks `maxLength`. A `maxLength` in the schema therefore does not limit backtracking. The accepted patterns include polynomial ones such as `.*x.*x.*y` (listed as accepted in pattern.test.ts). According to the change's own memory note, V8 throws a RangeError for an accepted `(a|b)*` on about 5 million characters, and `judge` does not catch it. An author who bounds a field with `maxLength` gets no protection from hostile text. I found no shipped caller of `judge`: builder.ts:158 only calls `readDocuments`, so this is a latent flaw in the engine and not reachable today. It overlaps with the performance axis.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/schema/evaluate.ts",
+        "reviewed_head": "a842988563dd86eb976ea9fc2a38cb130e6881dc",
+        "roots": [
+          5069109167
+        ],
+        "severity": "AMBER",
+        "start_line": 300,
+        "suggestion": "Run `brokenSize` first and return its refusal before `pattern` and `format` run, as `brokenArrayAssertion` already does before `uniqueItems`. The memory note on this ordering then becomes unnecessary, apart from the unbounded case where the schema has no `maxLength`."
+      },
+      "fingerprint": "9a502a1c9708",
+      "fix_files": [
+        "source/core/packages/httpserver/src/schema/evaluate.ts",
+        "source/core/packages/httpserver/src/schema/evaluate.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 300,
+      "loses": "An author who bounds a text with maxLength, once a caller judges text from outside: the length limit would not protect against a slow pattern.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/schema/evaluate.ts",
+      "reachable_by": "source/core/packages/httpserver/src/schema/evaluate.ts:47",
+      "reason": "The triager answered dismiss, since no shipped code calls judge. The owner chose in the session to have the order fixed in this change. The length is checked first, so a text over maxLength reaches neither the pattern nor the format.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/schema/evaluate.test.ts: gives a string over maxLength to neither the pattern nor the format",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/builder.ts:158-171",
+        "source/core/packages/httpserver/src/document/read-documents.ts:88-90",
+        "source/core/packages/httpserver/src/pipeline.ts:52",
+        "source/core/packages/httpserver/README.md:126-127"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 228,
+        "failure_scenario": "`HttpServer` build() calls readDocuments (source/core/packages/httpserver/src/builder.ts:158) with a document where components.schemas.T = {$id:\"t\", type:\"string\"}, webhooks.w.post.requestBody.content[\"a/b\"].schema = {$id:\"t\", type:\"integer\"}, and components.schemas.S = {$ref:\"#/webhooks/w/post/requestBody/content/a~1b/schema\"}. In the first traverse the webhook schema is visited with read=false, so SchemaResources.add finds the duplicate $id but `invalid` discards it. In the second traverse S's $ref leads to the webhook schema with read=true, so it is pushed to `schemas` and compiled. No problem is reported, although two compiled schemas share `$id` \"t\", and any `$ref: \"t\"` resolves to T alone. The same happens to a malformed `$anchor: \"!!\"` on the webhook schema.",
+        "fingerprint": "f8a30066e3a3",
+        "issue": "Name problems ($id, $anchor, $dynamicAnchor) are reported only by the first traversal, which follows no $ref and classes webhooks, callbacks and components.headers as unread. The second traversal follows $ref and compiles such a schema as read, but never re-checks its names. A duplicate or malformed $id or anchor on a schema the server does read is therefore silently dropped, contrary to the README's promise that two schemas sharing an $id or an anchor are an `invalid_schema`. A $ref by that shared name binds to whichever schema was registered first. The harm is a silently wrong binding in a document that starts without a problem. The document's author causes it and gains nothing by it. No shipped code judges a request by these schemas yet, but start-up reporting is live through builder.ts:158.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/document/walk.ts",
+        "reviewed_head": "a842988563dd86eb976ea9fc2a38cb130e6881dc",
+        "roots": [
+          5069109157
+        ],
+        "severity": "AMBER",
+        "start_line": 224,
+        "suggestion": "Collect the name problems of the first traversal by schema object instead of dropping them when unread, and report those of every schema that the second traversal visits with read=true."
+      },
+      "fingerprint": "f8a30066e3a3",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 224,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "The one non-test caller of readDocuments is builder.ts:158, which passes on the operations and never the schemas, and judge has no non-test caller. It also takes a duplicate or malformed name on a schema in a part the server does not read, and a $ref from a read schema into that part. The author loses a start-up message about schemas nothing judges by.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/document/walk.ts",
+      "reachable_by": null,
+      "reason": "The missed report is real, but its only effect is on compiled schemas that no shipped code uses, so a wrong binding changes nothing the server does.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "a842988563dd86eb976ea9fc2a38cb130e6881dc",
-    "pass": 1,
-    "resumed": "2026-12-27T23:41:11Z",
-    "review_base": null,
-    "reviewed": {
-      "already_reviewed": false,
-      "at": "2026-12-27T23:40:48Z",
-      "available": true,
-      "cost_usd": 5.508562599999999,
-      "docs_base": "4edbb96aff39e5b6b2bf49bf1ec07947fe6089de",
+  "open": null,
+  "origin_base": "4edbb96aff39e5b6b2bf49bf1ec07947fe6089de",
+  "phase": "pr",
+  "steps": [
+    {
+      "commits": [
+        "2aafede3e5fc5af2be221c84098835d0e40adf13",
+        "cb8c37c4f526a74904e16d969490e65b0ba2484c"
+      ],
       "fingerprints": [
         "6ebf12927ec8",
         "9a502a1c9708",
@@ -21,14 +279,31 @@
         "f8a30066e3a3",
         "fd2327b6d810"
       ],
-      "head": "a842988563dd86eb976ea9fc2a38cb130e6881dc",
-      "scope": "full change (no earlier review by this installation reached a verdict)"
-    },
-    "started": "2026-12-27T23:36:34Z",
-    "step": "pass"
-  },
-  "phase": "pr",
-  "steps": [],
+      "head_after": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
+      "head_before": "a842988563dd86eb976ea9fc2a38cb130e6881dc",
+      "pass": 1,
+      "recorded": "2026-12-28T05:29:08Z",
+      "reviewed": {
+        "already_reviewed": false,
+        "at": "2026-12-27T23:40:48Z",
+        "available": true,
+        "cost_usd": 5.508562599999999,
+        "docs_base": "4edbb96aff39e5b6b2bf49bf1ec07947fe6089de",
+        "fingerprints": [
+          "6ebf12927ec8",
+          "9a502a1c9708",
+          "b9b844a87954",
+          "f8a30066e3a3",
+          "fd2327b6d810"
+        ],
+        "head": "a842988563dd86eb976ea9fc2a38cb130e6881dc",
+        "scope": "full change (no earlier review by this installation reached a verdict)"
+      },
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
