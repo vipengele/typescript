@@ -110,7 +110,7 @@ export const host = Host.create({
 
 Before `run()` settles, the Host flushes the sinks given to `addSink` that have a `flush` function,
 for up to 2 seconds in all. It does not close them, so the application can still log. A failed flush
-is written with `console.error` and does not change the outcome. A sink wrapped inside another is not
+is written with `console.error`, its secret properties redacted, and does not change the outcome. A sink wrapped inside another is not
 flushed by the Host.
 
 ## Exiting and error reporting
@@ -173,8 +173,8 @@ command line. A number, a boolean or an array of these is read as [Workers](conf
 describes, and `VPG_LOG` counts only as a string. `configuration()` and `executionContext()` throw a
 `HostError` with code `host.not-ready` before that call. `logger()` works from the start.
 
-When set-up fails, the Host writes the error with `console.error`, answers 500 with a problem body
-that says nothing of it, and tries again on the next call. An error from your handler passes through.
+When set-up fails, the Host writes the error with `console.error`, its secret properties redacted,
+answers 500 with a problem body that says nothing of it, and tries again on the next call. An error from your handler passes through.
 
 A Worker's Host has no `run()` and flushes no sink. A sink that holds records back, such as the OTLP
 or batching sink, can lose them when the isolate stops, so log to the console on Workers.
