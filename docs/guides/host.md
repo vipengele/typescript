@@ -84,10 +84,11 @@ pass them.
 
 The Host declares `logging.level` (`info`) and `logging.format` (`auto`), also set by `--log-level`
 and `--log-format`. The level is a logger level or `off`, and the format is `text`, `json` or `auto`.
-`Host.create` therefore refuses a top-level `logLevel` or `logFormat` in the defaults, whose argument
-would have the same name.
 Another value is a `ConfigurationError` that names the key, the source and the allowed values,
 without quoting the value.
+
+`Host.create` refuses a top-level `logLevel` or `logFormat` in the defaults, since
+its argument would have the same name.
 
 For log levels, lowest first:
 
