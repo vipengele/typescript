@@ -98,7 +98,7 @@ const NOTHING: Part = { kind: "leaf", children: [], first: NO_CHARACTER, forked:
 export function compilePattern(source: string): RegExp | string {
   let expression: RegExp;
   try {
-    expression = new RegExp(source, "u");
+    expression = expressionOf(source);
   } catch {
     return NOT_COMPILED;
   }
@@ -114,6 +114,13 @@ export function compilePattern(source: string): RegExp | string {
     return NOT_COMPILED;
   }
   return expression;
+}
+
+function expressionOf(source: string): RegExp {
+  // `source` is a `pattern` the application author wrote, or a character class out of one, never untrusted
+  // input. `compilePattern` returns no expression that a crafted text can make run for an exponential time.
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
+  return new RegExp(source, "u");
 }
 
 /** Reads a pattern that compiles, or says what it holds that is refused. It does not use the stack for the nesting. */
@@ -299,7 +306,7 @@ function classSet(token: string): CharSet | undefined {
 }
 
 function propertySet(token: string): CharSet {
-  return { ranges: [], properties: [new RegExp(`^${token}$`, "u")] };
+  return { ranges: [], properties: [expressionOf(`^${token}$`)] };
 }
 
 function single(token: string): CharSet {
