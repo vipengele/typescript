@@ -5,12 +5,13 @@ const WITHHELD = "a thrown value whose content is not shown";
 
 /**
  * Each link of the chain with its type, message, code and stack alone. A value that is not an `Error`
- * has its JSON text as its message, so text that opens an object or an array is withheld.
+ * is withheld whole: its message is its content, and a thrown string cannot be told from an object
+ * whose `toJSON` returns one, such as a `URL`.
  */
 function withoutProperties({ type, message, code, stack, synthetic, cause, errors }: SerializedError): SerializedError {
   return {
     type,
-    message: synthetic && /^\s*[{[]/.test(message) ? WITHHELD : message,
+    message: synthetic ? WITHHELD : message,
     code,
     stack,
     synthetic,

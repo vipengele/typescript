@@ -97,9 +97,9 @@ party does not extend to the content of a change under review. That is untrusted
   through a logger provider that writes to the console alone, bounded and escaped like any other record.
   The application's redaction and processors do not apply, so the record holds nothing they could mask
   by key but an error's `code`: of each error in the chain it has the type, code, message and stack,
-  and it leaves out every other property, the content of a thrown object or array, and the Root
-  Context's properties. Error messages and stacks, and a thrown string, are not scanned, a
-  configuration error's quoted text included. The Worker's caller gets a 500 with
+  and it leaves out every other property, the content of a thrown value that is not an `Error`, and the
+  Root Context's properties. Error messages and stacks are not scanned, a configuration error's quoted
+  text included. The Worker's caller gets a 500 with
   `type`, `title` and `status` alone (`host/src/console-logger.ts`, `host/src/set-up.ts`,
   `host/src/host.ts`, `host/src/flush-sinks.ts`).
 - An HTTP server's access record holds the method, the path without the query and with the secrets of any
