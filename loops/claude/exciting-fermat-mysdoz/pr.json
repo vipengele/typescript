@@ -10,17 +10,77 @@
   ],
   "branch": "claude/exciting-fermat-mysdoz",
   "created": "2026-12-28T07:56:10Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": {
+        "head": "318d7b18412d3eef27a5d933c369497d1c15300e",
+        "time": "2026-12-28T07:56:13Z"
+      },
+      "accepted_by": "Asked in the session about the same two risks on this branch or its pull request: \"Yes, cover repeats\"; the risks themselves: \"Accept both\"",
+      "category": "security:accepted-risk",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:accepted-risk",
+        "end_line": 169,
+        "failure_scenario": "An application registers a readiness check that awaits a database call without passing `signal`. The dependency hangs. An anonymous client polls /readyz (served before authentication at source/core/packages/httpserver/src/pipeline.ts:47). Each run times out after 2 s, its outcome is reused for 1 s, and the next probe then starts another run (health.ts:87-88). About one more stuck call or connection is held every 3 s, per isolate, for as long as the outage lasts. Once this edit merges, a later review of that accumulation is closed as an accepted risk.",
+        "fingerprint": "230804030e72",
+        "issue": "The change adds two newly accepted risks to the threat model and drops the tracking reference to issue #283. review-notes/threat-model.md says a newly accepted risk is a finding, so the owner confirms it. The base text treated load on what the checks reach as an open, tracked problem. The edit settles two residual parts of it: (1) anonymous callers who reach many Worker isolates cause one run per isolate, and (2) a check that ignores its AbortSignal leaves unfinished work after every run, with no limit on how much accumulates. An anonymous caller can drive both, because the health endpoints need no credentials. The harm is limited to availability of the checked dependency or of the server instance, and nothing is exposed.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "318d7b18412d3eef27a5d933c369497d1c15300e",
+        "roots": [
+          5071565584
+        ],
+        "severity": "AMBER",
+        "start_line": 168
+      },
+      "fingerprint": "230804030e72",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": null,
+      "issue": null,
+      "line": 168,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 1,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "The owner accepted both rows: one run of a check in each Worker isolate, and unlimited unfinished work left by a check that ignores its AbortSignal.",
+      "risk": "While a dependency hangs, a check that ignores its AbortSignal leaves unfinished work after each run, with no limit on the total, and callers that reach many Worker isolates cause one run of a check in each.",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "318d7b18412d3eef27a5d933c369497d1c15300e",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-28T07:56:10Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "a40c6e6f7f959d44127312e93edb95b54c318975",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [],
+      "fingerprints": [
+        "230804030e72"
+      ],
+      "head_after": "318d7b18412d3eef27a5d933c369497d1c15300e",
+      "head_before": "318d7b18412d3eef27a5d933c369497d1c15300e",
+      "pass": 1,
+      "recorded": "2026-12-28T07:56:15Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
