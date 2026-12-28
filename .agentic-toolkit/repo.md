@@ -227,7 +227,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `OPTIONS`, both decorator dialects), `handler(method, path, fn)`, `catchAll`, `liveness` and
     `readiness` checks, `logger` and `tracing`; `build()` throws `HttpServerStartupError`
     (`httpserver.startup`) listing every problem of the documents and handlers, and builder misuse is
-    `HttpServerConfigError` (`httpserver.config`). `handle({ method, target, headers, body })` is what
+    `HttpServerConfigError` (`httpserver.config`). `handle({ method, target, headers, body, waitUntil })` is what
     a host adapter calls. A handler takes an `ExecutionContext` and the request, of which only the
     decoded path parameters and the matched operation are filled and the body is unread, and refuses by
     throwing `RequestRefusedError`, answered as problem details; `build()` compiles the

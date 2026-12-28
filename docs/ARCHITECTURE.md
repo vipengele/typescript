@@ -77,6 +77,9 @@ with security in effect.
   nothing else. (ADR 0044)
 - **Invariant:** every rule of the server is in the core of `httpserver`, and a host adapter only
   translates requests and responses. (ADRs 0044, 0047)
+- **Invariant:** an HTTP server instance starts another run of a health check only when the last one
+  settled at least the reuse time ago, or had not settled 3 seconds after it started, whatever the
+  number of probes; at most one run is inside its time limit. (ADR 0048)
 - **Invariant:** nothing at module scope of `httpserver`, or in building a server, draws a random value
   or starts a timer, which workerd refuses there. (`httpserver/src/cloudflare/workerd.node.test.ts`)
 - **Invariant:** `auth` depends only on `common`, and the umbrella does not re-export it. (ADR 0042)

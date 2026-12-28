@@ -4,7 +4,7 @@ import { redactPath, startAccessRecord } from "./access-log";
 import { type DeclaredOperation, operationKey } from "./document";
 import { isRequestRefusedError, RequestRefusedError } from "./errors";
 import type { HttpRequest, HttpResponse } from "./handler";
-import { HEALTH_PATHS, healthResponse } from "./health/health";
+import { createHealthStage, HEALTH_PATHS } from "./health/health";
 import { forbidsBody, isFinalStatus, problemResponse } from "./problem";
 import { createRequestContext, entryPointOf } from "./request-context";
 import { createMatcher, type Match } from "./routing/matcher";
@@ -19,6 +19,8 @@ export type ServerRequest = {
   readonly headers: Headers;
   /** The body as it arrives, when there is one. */
   readonly body?: ReadableStream<Uint8Array> | null;
+  /** Keeps `work` alive after the request ends, for a host that can end a request early. */
+  readonly waitUntil?: (work: Promise<unknown>) => void;
 };
 
 /**
@@ -28,16 +30,22 @@ export type ServerRequest = {
 export function createPipeline(definition: ServerDefinition): (request: ServerRequest) => Promise<Response> {
   const match = createMatcher(definition.operations);
   const logger = definition.logger ?? Logging.logger("vipengele.httpserver");
+  const health = createHealthStage({ liveness: definition.liveness, readiness: definition.readiness, logger });
   const secured = definition.operations.some(isSecured);
   // Said by the first request: building a server draws no ID, which a record needs.
   let unsaid = secured;
 
-  async function serve(context: ExecutionContext, method: string, path: string, found: Match | undefined): Promise<Response> {
+  async function serve(
+    context: ExecutionContext,
+    method: string,
+    path: string,
+    found: Match | undefined,
+    waitUntil: ServerRequest["waitUntil"],
+  ): Promise<Response> {
     harden(path);
     // The health stage, ahead of authentication: a probe needs no credentials.
     if (HEALTH_PATHS.has(path)) {
-      const { liveness, readiness } = definition;
-      return healthResponse({ context, method, path, liveness, readiness, logger });
+      return health({ context, method, path, waitUntil });
     }
     authenticate();
     const { operation, params } = declared(found, secured);
@@ -62,7 +70,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     return checkResponse(toResponse(await (handler as NonNullable<typeof handler>)(context, request)));
   }
 
-  return async ({ method, target, headers }) => {
+  return async ({ method, target, headers, waitUntil }) => {
     const record = startAccessRecord(logger);
     const path = pathOfTarget(target);
     const found = match(method, path);
@@ -78,7 +86,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
       logger.warn(context, "every request to a secured operation is answered 401: the server needs an authenticator and an authorizer");
     }
 
-    const answer = () => serve(context, method, path, found);
+    const answer = () => serve(context, method, path, found, waitUntil);
     let response: Response;
     let failure: unknown;
     try {
