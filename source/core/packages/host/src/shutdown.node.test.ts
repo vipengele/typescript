@@ -29,7 +29,7 @@ const host = Host.create({
   defaults: {},
   envPrefix: "APP",
   args: ["--log-format=json"],
-  logging: (builder, { consoleSink }) => builder.addSink(createBatchingSink(consoleSink, { limits: { flushIntervalMs: 60_000 } })),
+  logging: (builder, { consoleSink }) => builder.addSink(createBatchingSink(consoleSink, { limits: { scheduleDelayMs: 60_000 } })),
 });
 const logger = host.logger("app");
 let finish;
