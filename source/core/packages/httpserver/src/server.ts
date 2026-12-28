@@ -1,6 +1,6 @@
 import type { Logger } from "@vipengele/ts-core-observability/logger";
 import { HttpServerBuilder, type RegisteredHealthCheck, type Tracing } from "./builder";
-import type { DeclaredOperation } from "./document";
+import type { CompiledSchemas, DeclaredOperation } from "./document";
 import type { Handler } from "./handler";
 import { createPipeline, type ServerRequest } from "./pipeline";
 
@@ -16,6 +16,10 @@ export type ServerDefinition = {
   readonly readiness: ReadonlyMap<string, RegisteredHealthCheck>;
   readonly logger: Logger | undefined;
   readonly tracing: Tracing | undefined;
+  /** The compiled schemas of each document, by the index an operation has of its own. */
+  readonly schemas: readonly CompiledSchemas[];
+  /** The largest request body, in bytes. */
+  readonly maxBodyBytes: number;
 };
 
 /** Serves the operations of OpenAPI 3.1 documents. */

@@ -1,0 +1,268 @@
+import { describe, expect, it, vi } from "vitest";
+import { createBodyPlanner, readBody } from "./body";
+import { readDocuments } from "./document";
+import { isRequestRefusedError } from "./errors";
+
+type Json = { readonly [name: string]: unknown };
+
+const MAX = 1_048_576;
+
+/** The plan of the body of the one operation of a document, whose body is as given. */
+function planOf(requestBody: Json | undefined, schemas: Json = {}) {
+  const paths = { "/a": { post: { ...(requestBody && { requestBody }) } } };
+  const read = readDocuments([{ openapi: "3.1.0", info: { title: "t", version: "1" }, components: { schemas }, paths }]);
+  const [operation] = read.operations;
+  if (operation === undefined || read.problems.length > 0) {
+    throw new Error(`the document of a test is refused: ${read.problems.map(({ message }) => message).join()}`);
+  }
+  return createBodyPlanner(read.schemas)(operation);
+}
+
+const content = (types: Json, required = false) => ({ required, content: types });
+const json = (schema?: unknown, required = false) => content({ "application/json": schema === undefined ? {} : { schema } }, required);
+
+/** A stream of the chunks, which tells how many were asked for and whether it was cancelled. */
+function source(...chunks: (string | Uint8Array)[]) {
+  const state = { pulled: 0, cancelled: false };
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        const chunk = chunks[state.pulled];
+        if (chunk === undefined) {
+          controller.close();
+          return;
+        }
+        state.pulled++;
+        controller.enqueue(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk);
+      },
+      cancel() {
+        state.cancelled = true;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { stream, state };
+}
+
+type Sent = { readonly type?: string | undefined; readonly length?: string; readonly max?: number };
+
+function send(plan: ReturnType<typeof planOf>, body: ReadableStream<Uint8Array> | null | undefined, sent: Sent = {}) {
+  const { type = "application/json", length, max = MAX } = sent;
+  const headers = new Headers(type === "" ? {} : { "Content-Type": type });
+  if (length !== undefined) {
+    headers.set("Content-Length", length);
+  }
+  return readBody(plan, body === undefined ? { headers } : { headers, body }, max);
+}
+
+const sendText = (plan: ReturnType<typeof planOf>, text: string | Uint8Array, sent?: Sent) => send(plan, source(text).stream, sent);
+
+async function refusalOf(read: Promise<unknown>) {
+  const thrown = await read.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  return isRequestRefusedError(thrown) ? { status: thrown.status, code: thrown.code } : thrown;
+}
+
+const unsupported = { status: 415, code: "unsupported_media_type" };
+const tooLarge = { status: 413, code: "body_too_large" };
+
+const paths = async (read: ReturnType<typeof readBody>) => (await read).failures.map(({ path }) => path);
+
+describe("the body of a request", () => {
+  it.each([() => undefined, () => null, () => source().stream, () => source("").stream])(
+    "is absent without bytes, whether one is declared or not (%s)",
+    async (body) => {
+      await expect(send(planOf(json({})), body())).resolves.toEqual({ value: undefined, failures: [] });
+      await expect(send(planOf(undefined), body(), { length: "0" })).resolves.toEqual({ value: undefined, failures: [] });
+    },
+  );
+
+  it("fails a required body that is absent, whatever its content type", async () => {
+    await expect(send(planOf(json({}, true)), null, { type: "", length: "2000", max: 1 })).resolves.toEqual({
+      value: undefined,
+      failures: [{ in: "body", path: "", message: "is required" }],
+    });
+  });
+
+  it("is refused on an operation that declares none", async () => {
+    await expect(refusalOf(sendText(planOf(undefined), "{}"))).resolves.toEqual(unsupported);
+  });
+
+  it.each(["", "text/plain", "application", "application/", "/json", "application/json, text/plain", "a b/json"])(
+    "is refused under the content type '%s'",
+    async (type) => {
+      const { stream, state } = source("{}");
+
+      await expect(refusalOf(send(planOf(json({})), stream, { type }))).resolves.toEqual(unsupported);
+      expect(state.cancelled).toBe(true);
+    },
+  );
+
+  it("is matched without parameters and whatever its case", async () => {
+    const plan = planOf(content({ "Application/JSON; charset=utf-8": {} }));
+
+    await expect(sendText(plan, "[1]", { type: "APPLICATION/json ; charset=latin1" })).resolves.toEqual({ value: [1], failures: [] });
+  });
+
+  it("is taken by its own type before its range, and by its range before any", async () => {
+    const plan = planOf(
+      content({
+        "application/problem+json": { schema: { const: 1 } },
+        "application/*": { schema: { const: 2 } },
+        "*/*": { schema: { const: 3 } },
+      }),
+    );
+
+    await expect(paths(sendText(plan, "1", { type: "application/problem+json" }))).resolves.toEqual([]);
+    await expect(paths(sendText(plan, "2", { type: "application/json" }))).resolves.toEqual([]);
+    await expect(paths(sendText(plan, "3", { type: "text/x+json" }))).resolves.toEqual([]);
+    await expect(paths(sendText(plan, "3", { type: "application/json" }))).resolves.toEqual([""]);
+  });
+
+  it("reaches the handler as bytes when its declared type is no JSON, unchecked by the schema", async () => {
+    const plan = planOf(content({ "text/plain": { schema: { type: "integer" } } }));
+
+    await expect(send(plan, source("a", "", "bc").stream, { type: "text/plain" })).resolves.toEqual({
+      value: new TextEncoder().encode("abc"),
+      failures: [],
+    });
+  });
+
+  it.each([
+    undefined,
+    true,
+    {},
+    { type: "string", format: "binary", contentMediaType: "image/png", contentEncoding: "base64", "x-size": 1 },
+    { title: "t", description: "d", example: 1, examples: [1], default: 1, deprecated: true, readOnly: true, writeOnly: false },
+    { $comment: "c", externalDocs: { url: "u" }, xml: {} },
+    { $ref: "#/components/schemas/Free", title: "t" },
+    { $ref: "#/components/schemas/Any" },
+  ])("is taken as bytes under a range whose schema %j states no rule", async (schema) => {
+    const plan = planOf(content({ "image/*": schema === undefined ? {} : { schema } }), {
+      Free: { $ref: "#/components/schemas/Binary" },
+      Binary: { type: "string", format: "binary" },
+      Any: true,
+    });
+
+    await expect(sendText(plan, "x", { type: "image/png" })).resolves.toMatchObject({ failures: [] });
+  });
+
+  it.each([
+    false,
+    { type: "integer" },
+    { type: ["string"] },
+    { format: "byte" },
+    { maxLength: 1 },
+    { unknown: 1 },
+    { $ref: "#/components/schemas/Bounded" },
+    { $ref: "#/components/schemas/Never" },
+  ])("is refused under a range whose schema %j states a rule, unless it is JSON", async (schema) => {
+    const plan = planOf(content({ "*/*": { schema } }), {
+      Bounded: { $ref: "#/components/schemas/Short" },
+      Short: { maxLength: 1 },
+      Never: false,
+    });
+
+    await expect(refusalOf(sendText(plan, "x", { type: "image/png" }))).resolves.toEqual(unsupported);
+    await expect(sendText(plan, "1")).resolves.toBeDefined();
+  });
+
+  it("is refused by a Content-Length over the limit without being read", async () => {
+    const { stream, state } = source("{}");
+
+    await expect(refusalOf(send(planOf(json({})), stream, { length: "17", max: 16 }))).resolves.toEqual(tooLarge);
+    expect(state).toEqual({ pulled: 0, cancelled: true });
+  });
+
+  it("has its media type refused before its length", async () => {
+    await expect(refusalOf(send(planOf(json({})), source("{}").stream, { type: "text/plain", length: "17", max: 16 }))).resolves.toEqual(
+      unsupported,
+    );
+  });
+
+  it.each([undefined, "1", "many"])("is refused once over the limit with a Content-Length of %s, and read no further", async (length) => {
+    const { stream, state } = source('"aaaaaaa', "aaaaaaaaaa", "aaa", '"');
+
+    const sent = { max: 16, ...(length !== undefined && { length }) };
+    await expect(refusalOf(send(planOf(json({})), stream, sent))).resolves.toEqual(tooLarge);
+    expect(state).toEqual({ pulled: 2, cancelled: true });
+  });
+
+  it("is taken at exactly the limit", async () => {
+    await expect(sendText(planOf(json({})), '"ab"', { max: 4, length: "4" })).resolves.toEqual({ value: "ab", failures: [] });
+  });
+
+  it("is answered the same when its stream cannot be cancelled", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(new Uint8Array(2)),
+      cancel: () => Promise.reject(new Error("gone")),
+    });
+
+    await expect(refusalOf(send(planOf(json({})), stream, { max: 1 }))).resolves.toEqual(tooLarge);
+  });
+
+  it("fails with what its stream fails with", async () => {
+    const failure = new Error("connection lost");
+    const stream = new ReadableStream<Uint8Array>({ pull: vi.fn().mockRejectedValue(failure) });
+
+    await expect(send(planOf(json({})), stream)).rejects.toBe(failure);
+  });
+
+  it.each([
+    ['{"a": ', "is not JSON"],
+    ["\u{feff}{}", "is not JSON"],
+    ['{"a": 1, "a": 2}', "repeats a name"],
+    [`${"[".repeat(101)}${"]".repeat(101)}`, "is nested too deeply"],
+    [new Uint8Array([0x22, 0xff, 0x22]), "is not UTF-8"],
+  ])("fails as a whole for the text %s", async (text, message) => {
+    await expect(sendText(planOf(json({ type: "string" })), text)).resolves.toEqual({
+      value: undefined,
+      failures: [{ in: "body", path: "", message }],
+    });
+  });
+
+  it("is taken nested 100 levels", async () => {
+    await expect(paths(sendText(planOf(json()), `${"[".repeat(100)}${"]".repeat(100)}`))).resolves.toEqual([]);
+  });
+
+  it("gives the handler a member named __proto__ as its own", async () => {
+    const { value } = await sendText(planOf(json()), '{"__proto__": 1}');
+
+    expect(Object.entries(value as object)).toEqual([["__proto__", 1]]);
+  });
+
+  it("is judged by its schema, each failure at its pointer", async () => {
+    const plan = planOf(json({ $ref: "#/components/schemas/Pet" }), {
+      Pet: { type: "object", required: ["name"], properties: { "a/b": { type: "integer" } } },
+    });
+
+    const read = await sendText(plan, '{"a/b": "secret"}');
+
+    expect(read.value).toBeUndefined();
+    expect(read.failures.map(({ in: place, path }) => [place, path])).toEqual([
+      ["body", ""],
+      ["body", "/a~1b"],
+    ]);
+    expect(read.failures.map(({ message }) => message).join()).not.toContain("secret");
+  });
+
+  it.each([undefined, true, { type: "object" }, { properties: { id: { type: "integer" } } }])(
+    "fails a whole number that cannot be held exactly under the schema %j",
+    async (schema) => {
+      // 2^53 is held exactly and 2^53 + 1 is not. A number written with an exponent is no whole number of digits.
+      const [inexact, exact] = [String(2n ** 53n + 1n), String(2n ** 53n)];
+      const read = sendText(planOf(json(schema)), `{"id": ${inexact}, "list": [1e400, ${exact}, -${inexact}]}`);
+
+      await expect(paths(read)).resolves.toEqual(["/id", "/list/2"]);
+    },
+  );
+
+  it("lists at most 100 failures", async () => {
+    const text = `[${Array(150).fill("9007199254740993").join()}]`;
+
+    await expect(paths(sendText(planOf(json()), text))).resolves.toHaveLength(100);
+    await expect(paths(sendText(planOf(json({ items: { type: "string" } })), text))).resolves.toHaveLength(100);
+  });
+});

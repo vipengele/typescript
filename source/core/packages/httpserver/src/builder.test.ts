@@ -62,8 +62,26 @@ describe("HttpServer.builder", () => {
     expect([...definition.readiness]).toEqual([["database", { check: ready, reuseMs: 0.5 }]]);
     expect(definition.logger).toBe(logger);
     expect(definition.tracing).toBe(tracing);
+    expect(definition.schemas).toHaveLength(1);
+    expect(definition.maxBodyBytes).toBe(1_048_576);
     expect(Object.isFrozen(definition)).toBe(true);
   });
+
+  it("limits a request body to the bytes given", () => {
+    const { definition } = HttpServer.builder().maxBodyBytes(16).build();
+
+    expect(definition.maxBodyBytes).toBe(16);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53, "10", null])(
+    "refuses a body limit of %s and keeps the one it has",
+    (bytes) => {
+      const builder = HttpServer.builder().maxBodyBytes(16);
+
+      expect(() => builder.maxBodyBytes(bytes as number)).toThrow(configError);
+      expect(builder.build().definition.maxBodyBytes).toBe(16);
+    },
+  );
 
   it("leaves a built server as it is when the builder changes", () => {
     const builder = HttpServer.builder().documents(document).handler("GET", "/a", respond).handler("GET", "/b", respond);
