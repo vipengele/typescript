@@ -1,9 +1,16 @@
 import { createManualTime, type ManualTime } from "@vipengele/ts-core-common/testing";
-import { createBatchingSink, createTestSink, type Sink, type TestSink } from "@vipengele/ts-core-observability/logger";
+import {
+  createBatchingSink,
+  createTestSink,
+  redactionProcessor,
+  setWarnTarget,
+  type Sink,
+  type TestSink,
+} from "@vipengele/ts-core-observability/logger";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createHost } from "./host";
 import { Host, type HostOptions, isHostError, type NodeHost } from "./index";
-import { recordingSink, resetRealm, thrownBy } from "./realm.test-support";
+import { captureErrors, recordingSink, resetRealm, thrownBy } from "./realm.test-support";
 import { deferred, obedientService, settle, type TestSignals, testService, testSignals } from "./service.test-support";
 
 // Vitest fails the run on an unhandled rejection in either runtime, so each test here also checks
@@ -673,6 +680,7 @@ describe("the flush", () => {
     const service = obedientService("only");
     service.finishing.resolve();
     const host = hostWith({
+      args: ["--log-format=json"],
       logging: (builder) => {
         for (const flush of flushes) {
           builder.addSink(Object.assign(recordingSink(), { flush }));
@@ -721,17 +729,16 @@ describe("the flush", () => {
     expectNothingLeft();
   });
 
-  test("is written to the console when it fails, and changes nothing", async () => {
-    const written = vi.spyOn(console, "error").mockImplementation(() => {});
-    const cause = Object.assign(new Error("refused"), { headers: { authorization: "Bearer inner" } });
-    const broken = Object.assign(new Error("offline", { cause }), { headers: { authorization: "Bearer outer" } });
-    const thrown = new Error("threw");
+  test("is reported on the console as a log record when it fails, and changes nothing", async () => {
+    const calls = captureErrors();
+    const cause = Object.assign(new Error("refused"), { headers: { authorization: "Bearer inner" }, attempt: 3 });
+    const broken = Object.assign(new Error("offline", { cause }), { code: "ECONNRESET", token: "Bearer outer", host: "collector" });
     const other = vi.fn(async () => true);
     const run = running(
       finishedHost(
         () => Promise.reject(broken),
         () => {
-          throw thrown;
+          throw new Error("threw");
         },
         async () => false,
         other,
@@ -741,19 +748,135 @@ describe("the flush", () => {
 
     expect(run.outcome).toBe("resolved");
     expect(other).toHaveBeenCalledTimes(1);
-    expect(written.mock.calls).toHaveLength(3);
-    expect(written.mock.calls).toEqual(
-      expect.arrayContaining([
-        ["A log sink failed to flush.", expect.stringMatching(/offline[\s\S]*refused/)],
-        ["A log sink failed to flush.", expect.stringContaining("threw")],
-        ["A log sink did not flush every record within 2000 ms."],
-      ]),
-    );
-    expect(written.mock.calls.join("\n")).not.toContain("Bearer");
+    const records = calls.map((call) => JSON.parse(call[1] as string));
+    expect(records).toHaveLength(3);
+    for (const record of records) {
+      expect(record).toMatchObject({ level: "error", category: "vipengele.host" });
+    }
+    expect(records.find(({ error }) => error?.message === "offline")).toMatchObject({
+      message: "A log sink failed to flush.",
+      error: {
+        code: "ECONNRESET",
+        data: { token: "[REDACTED]", host: "collector" },
+        stack: expect.any(String),
+        cause: { message: "refused", data: { headers: { authorization: "[REDACTED]" }, attempt: 3 } },
+      },
+    });
+    expect(records.find(({ error }) => error?.message === "threw")).toMatchObject({ message: "A log sink failed to flush." });
+    expect(records.find(({ error }) => error === undefined)).toMatchObject({
+      message: "A log sink did not flush every record within 2000 ms.",
+    });
+    expect(JSON.stringify(calls)).not.toContain("Bearer");
+  });
+
+  /** Runs a host whose one flushable sink rejects with `thrown`, and gives what the console was sent. */
+  async function printedFor(thrown: unknown, { logging, ...options }: Partial<HostOptions<Settings>> = {}): Promise<string[]> {
+    const calls = captureErrors();
+    const failing = Object.assign(recordingSink(), { flush: () => Promise.reject(thrown) });
+    const service = obedientService("only");
+    service.finishing.resolve();
+    const host = hostWith({
+      args: ["--log-format=json"],
+      logging: (builder, input) => {
+        logging?.(builder, input);
+        builder.addSink(failing);
+      },
+      ...options,
+    });
+    host.add(service);
+    const run = running(host);
+    await settle();
+
+    expect(run).toEqual({ outcome: "resolved" });
+    expect(failing.messages).toEqual([]);
+    expectNothingLeft();
+    return calls.map((call) => call[1] as string);
+  }
+
+  test("is reported whatever level the application logs at", async () => {
+    expect(await printedFor(new Error("offline"), { env: { VPG_LOG: "*:off" } })).toHaveLength(1);
+  });
+
+  const customer = () =>
+    Object.assign(new Error("offline", { cause: Object.assign(new Error("refused"), { customerRef: "inner-ref" }) }), {
+      customerRef: "outer-ref",
+      token: "outer-token",
+      region: "eu",
+    });
+  const policy = { keys: ["customerRef"] };
+
+  test.each<[string, HostOptions<Settings>["logging"]]>([
+    ["builder's redaction", (builder) => builder.addLevels({}).redaction(policy)],
+    ["processors", (builder) => builder.addProcessor(redactionProcessor(policy))],
+    [
+      "console sink's own processors",
+      (builder, { consoleSink }) => builder.addSink(consoleSink, { processors: [redactionProcessor(policy)] }),
+    ],
+  ])("is reported redacted by the application's %s", async (_from, logging) => {
+    const [line] = await printedFor(customer(), { logging });
+
+    expect(JSON.parse(line as string).error).toMatchObject({
+      data: { customerRef: "[REDACTED]", region: "eu" },
+      cause: { data: { customerRef: "[REDACTED]" } },
+    });
+    expect(line).not.toContain("-ref");
+  });
+
+  test("is reported unredacted when the application switched redaction off", async () => {
+    const [line] = await printedFor(customer(), { logging: (builder) => builder.redaction(null) });
+
+    expect(JSON.parse(line as string).error.data).toEqual({ customerRef: "outer-ref", token: "outer-token", region: "eu" });
+  });
+
+  test("is not reported when a processor of the application throws", async () => {
+    const warnings: string[] = [];
+    setWarnTarget((message) => void warnings.push(message));
+    const logging: HostOptions<Settings>["logging"] = (builder) =>
+      builder.addProcessor(() => {
+        throw new Error("broken processor");
+      });
+
+    expect(await printedFor(customer(), { logging })).toEqual([]);
+    expect(warnings).toEqual([expect.stringContaining("broken processor")]);
+  });
+
+  test("shows a rejection that is not an Error, its secrets masked", async () => {
+    const [line] = await printedFor({ status: 503, authorization: "Bearer plain" });
+
+    expect(JSON.parse(JSON.parse(line as string).error.message)).toEqual({ status: 503, authorization: "[REDACTED]" });
+  });
+
+  test("shows control characters escaped and later lines indented as text", async () => {
+    const forged = "2026-01-01T00:00:00.000Z INFO  app all is well";
+    const error = Object.assign(new Error(`offline\u001b[2J\r\n${forged}`), { stack: `Error: offline\u001b[2J\r\n${forged}\n    at run` });
+
+    const [text = ""] = await printedFor(error, { args: ["--log-format=text"] });
+
+    expect(text).toContain("\\u001b[2J");
+    expect(text).toContain("\\u000d");
+    expect(text).not.toContain("\u001b[2J");
+    expect(text).not.toContain("\r");
+    expect(text).toContain(forged);
+    for (const line of text.split("\n").slice(1)) {
+      expect(line).toMatch(/^ {2}/);
+    }
+  });
+
+  test("changes nothing when it fails with JSON text nested too deep to redact, reported or not", async () => {
+    // How deep a record can be redacted depends on the runtime's stack; one that cannot be is dropped.
+    const printed = await printedFor("[".repeat(4_000) + "]".repeat(4_000));
+
+    expect(printed.length).toBeLessThanOrEqual(1);
+  });
+
+  test("is reported without the content of JSON text too long to be read whole", async () => {
+    const [line] = await printedFor("[".repeat(100_000) + "]".repeat(100_000));
+
+    expect(JSON.parse(line as string).error.message).toContain("REDACTED");
   });
 
   test("ends after 2 seconds for all sinks together, a rejection after that being handled", async () => {
-    const written = vi.spyOn(console, "error").mockImplementation(() => {});
+    const calls = captureErrors();
     const never = deferred();
     const run = running(
       finishedHost(
@@ -769,10 +892,10 @@ describe("the flush", () => {
     await settle();
 
     expect(run.outcome).toBe("resolved");
-    expect(written.mock.calls).toHaveLength(2);
+    expect(calls).toHaveLength(2);
     never.reject(new Error("late"));
     await settle();
-    expect(written.mock.calls).toHaveLength(2);
+    expect(calls).toHaveLength(2);
     expectNothingLeft();
   });
 

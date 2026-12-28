@@ -1,7 +1,7 @@
 import { Logging } from "@vipengele/ts-core-observability/logger";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Host, type ShutdownSignal } from "./index";
-import { resetRealm } from "./realm.test-support";
+import { captureErrors, resetRealm } from "./realm.test-support";
 import { obedientService, settle } from "./service.test-support";
 
 const { process } = globalThis as unknown as {
@@ -46,6 +46,17 @@ test("follows a VPG_LOG binding after the logger remembered the one of the proce
   await host.handle({ VPG_LOG: "db:error" }, () => new Response());
 
   expect(logger.enabled("warn")).toBe(false);
+});
+
+test("reports a failed set-up whatever the process's VPG_LOG", async () => {
+  vi.stubEnv("VPG_LOG", "*:off");
+  const calls = captureErrors();
+  const host = Host.forWorker({ defaults: { port: 80 }, envPrefix: "APP" });
+
+  const response = await host.handle({ APP_PORT: "many" }, () => new Response());
+
+  expect(response.status).toBe(500);
+  expect(calls).toHaveLength(1);
 });
 
 test("listens on the process for signals unless given a source", async () => {

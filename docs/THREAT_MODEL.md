@@ -93,12 +93,14 @@ party does not extend to the content of a change under review. That is untrusted
   Only a declared key, section or argument alias is named. What a layer of the application's own
   puts in a `source` or a problem is printed as it is (`config/src/keys.ts`,
   `config/src/load-configuration.ts`, ADR 0047).
-- A Worker's Host that cannot set up, and a Host whose log sink fails to flush, write the thrown error
-  with `console.error`. The type, message and stack of each error in its chain are written unscanned,
-  a configuration error's quoted text included. An error's `code` and other properties are not
-  written, nor is the content of a thrown value that is not an `Error`. The Worker's caller gets a 500
-  with `type`, `title` and `status` alone (`host/src/printable.ts`, `host/src/host.ts`,
-  `host/src/flush-sinks.ts`).
+- A Worker's Host that cannot set up, and a Host whose log sink fails to flush, log the thrown error
+  through a logger provider that writes to the console alone. The record is redacted, bounded and
+  escaped like any other, the Root Context's properties included. A failed flush is redacted with the
+  application's own `redaction` setting, global processors and those of the Host's console sink; a
+  failed set-up with `secretKeys`, since no application setting is in force. Error messages and stacks
+  are not scanned, a configuration error's quoted text included. The Worker's caller gets a 500 with
+  `type`, `title` and `status` alone (`host/src/console-logger.ts`, `host/src/set-up.ts`,
+  `host/src/host.ts`, `host/src/flush-sinks.ts`).
 - An HTTP server's access record holds the method, the path without the query and with the secrets of any
   URL inside it redacted, the status and the duration, beside the context's Request ID, correlation and
   upstream IDs, execution and principal fields and, redacted, its properties. The path is the

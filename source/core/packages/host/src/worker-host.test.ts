@@ -2,7 +2,7 @@ import { contextKey, ExecutionContext } from "@vipengele/ts-core-common/executio
 import { Logging } from "@vipengele/ts-core-observability/logger";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Host, isHostError } from "./index";
-import { captureInfo, hasRootContext, recordingSink, removeRootContext, resetRealm, thrownBy } from "./realm.test-support";
+import { captureErrors, captureInfo, hasRootContext, recordingSink, removeRootContext, resetRealm, thrownBy } from "./realm.test-support";
 
 const region = contextKey<string>("region");
 const options = { defaults: { greeting: "Hello", retries: 3 }, envPrefix: "APP" };
@@ -119,12 +119,16 @@ describe("the first request", () => {
 
 describe("handle", () => {
   test.each(["configuration", "logging", "initialise"])("answers 500 when %s fails, and sets up on the next call", async (step) => {
-    const written = vi.spyOn(console, "error").mockImplementation(() => {});
+    const calls = captureErrors();
     const before = recordingSink();
     const after = recordingSink();
     Logging.configure((builder) => builder.addLevels({ app: "debug" }).addSink(before));
     const cause = Object.assign(new Error("upstream refused"), { headers: { authorization: "Bearer inner" } });
-    const failure = Object.assign(new Error("secret detail", { cause }), { headers: { authorization: "Bearer outer" } });
+    const failure = Object.assign(new Error("secret detail", { cause }), {
+      code: "E_SETUP",
+      zone: "eu-west",
+      headers: { authorization: "Bearer outer" },
+    });
     let failing = step;
     const failAt = (current: string) => {
       if (failing === current) {
@@ -147,12 +151,16 @@ describe("handle", () => {
     expect(refused.headers.get("Content-Type")).toBe("application/problem+json");
     expect(await refused.json()).toEqual({ type: "about:blank", title: "Internal Server Error", status: 500 });
     expect(next).not.toHaveBeenCalled();
-    expect(written).toHaveBeenCalledOnce();
-    const text = written.mock.calls[0]?.[0] as string;
-    expect(text).not.toContain("Bearer");
-    for (const shown of step === "configuration" ? ["ConfigurationError", "retries"] : ["secret detail", "upstream refused"]) {
+    expect(calls).toHaveLength(1);
+    const text = JSON.stringify(calls);
+    for (const shown of [
+      "vipengele.host",
+      "The host failed to set up.",
+      ...(step === "configuration" ? ["ConfigurationError", "retries"] : ["secret detail", "upstream refused", "E_SETUP", "eu-west"]),
+    ]) {
       expect(text).toContain(shown);
     }
+    expect(text).not.toContain("Bearer");
     expect(isHostError(thrownBy(host.configuration))).toBe(true);
     host.logger("app").debug(ExecutionContext.root(), "kept");
     expect(before.messages).toEqual(["kept"]);
@@ -167,8 +175,35 @@ describe("handle", () => {
     expect(after.messages).toEqual(["followed"]);
   });
 
+  test.each([{ isDefault: true }, { isDefault: false }])(
+    "sets up after a failure that is not an Error, default: $isDefault",
+    async (kind) => {
+      const calls = captureErrors();
+      let failing = true;
+      const host = Host.forWorker({
+        ...options,
+        default: kind.isDefault,
+        logging: () => {
+          if (failing) {
+            throw { status: 503, authorization: "Bearer plain" };
+          }
+        },
+      });
+
+      expect((await host.handle({ VPG_LOG: "*:off" }, ok)).status).toBe(500);
+      expect(calls).toHaveLength(1);
+      expect(JSON.stringify(calls)).toContain("503");
+      expect(JSON.stringify(calls)).not.toContain("Bearer");
+
+      failing = false;
+      expect((await host.handle({}, ok)).status).toBe(200);
+      expect(host.executionContext()).toBe(ExecutionContext.root());
+      expect(calls).toHaveLength(1);
+    },
+  );
+
   test("passes an error of next through, thrown or rejected", async () => {
-    const written = vi.spyOn(console, "error").mockImplementation(() => {});
+    const calls = captureErrors();
     const host = Host.forWorker(options);
     const failure = new Error("handler");
 
@@ -178,6 +213,6 @@ describe("handle", () => {
       }),
     ).rejects.toBe(failure);
     await expect(host.handle({}, () => Promise.reject(failure))).rejects.toBe(failure);
-    expect(written).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
   });
 });

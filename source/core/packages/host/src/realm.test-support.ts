@@ -34,12 +34,15 @@ export function recordingSink(): RecordingSink {
   return { messages, write: (record: LogRecord) => void messages.push(record.message) };
 }
 
-/** Silences `console.info` and returns the arguments of each call to it. */
-export function captureInfo(): unknown[][] {
+/** Silences `console[method]` and returns the arguments of each call to it. */
+function capture(method: "info" | "error"): unknown[][] {
   const calls: unknown[][] = [];
-  vi.spyOn(console, "info").mockImplementation((...args) => void calls.push(args));
+  vi.spyOn(console, method).mockImplementation((...args) => void calls.push(args));
   return calls;
 }
+
+export const captureInfo = () => capture("info");
+export const captureErrors = () => capture("error");
 
 export function thrownBy(fn: () => unknown): unknown {
   try {

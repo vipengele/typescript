@@ -109,13 +109,14 @@ let directory: string;
 let workerd: Workerd | undefined;
 let urls: Sockets;
 let inputs: string[];
+/** What workerd wrote to its standard error, where a Worker's console goes. */
+let errors = "";
 
 /** Starts workerd and resolves to the URL of each socket, from the ports it reports on its control descriptor. */
 function serve(config: string): Promise<Sockets> {
   const child = spawn(workerdBinary, ["serve", config, "--control-fd=3"], { stdio: ["ignore", "ignore", "pipe", "pipe"] });
   workerd = child;
   return new Promise((resolve, reject) => {
-    let errors = "";
     let control = "";
     child.stderr.on("data", (chunk) => {
       errors += chunk;
@@ -175,6 +176,9 @@ test("a failed first set-up answers 500, and the next request sets up", async ()
   expect(failed.status).toBe(500);
   expect(failed.headers.get("content-type")).toBe("application/problem+json");
   expect(await failed.json()).toEqual({ type: "about:blank", title: "Internal Server Error", status: 500 });
+
+  expect(errors).toContain("The host failed to set up.");
+  expect(errors).toContain("the first set-up fails");
 
   const recovered = await fetch(urls.failing);
 

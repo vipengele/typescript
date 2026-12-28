@@ -1,11 +1,11 @@
 import { type Scheduler, systemScheduler } from "@vipengele/ts-core-common";
-import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { detectRuntime } from "@vipengele/ts-core-common/runtime";
 import { argumentsLayer, environmentLayer } from "@vipengele/ts-core-config";
-import { type Logger, type LoggerProvider, Logging } from "@vipengele/ts-core-observability/logger";
+import { createConsoleSink, type Logger, type LoggerProvider, Logging } from "@vipengele/ts-core-observability/logger";
+import { createConsoleLogger } from "./console-logger";
 import { HostError } from "./errors";
 import type { HostConfiguration, HostDefaults, HostOptions, Loaded, WorkerHostOptions } from "./options";
-import { printable } from "./printable";
 import type { Service, SignalSource } from "./service";
 import { type AddedService, ServiceRun } from "./service-run";
 import { type SetUp, setUp } from "./set-up";
@@ -36,7 +36,8 @@ export interface NodeHost<T> extends Host<T> {
    * Resolves when every service finished, or stopped without error after a signal. Rejects otherwise
    * with the first failure: a service's own error, or a {@link HostError} `host.grace-expired` or
    * `host.interrupted`; later failures are logged. The log sinks are flushed first, for up to 2
-   * seconds, and stay open. The process's exit code is never set and the process never ended.
+   * seconds, and stay open; one that fails to flush is reported on the console alone. The process's
+   * exit code is never set and the process never ended.
    *
    * Rejects with `host.no-service` when no service was added, after which one can be added and `run`
    * called again, and with `host.already-running` on any call after the one that ran.
@@ -50,8 +51,9 @@ export interface WorkerHost<T> extends Host<T> {
    * Sets the Host up on the first call, with `bindings` as the environment, then answers with
    * `next`, whose errors pass through. A number, a boolean or an array of these is read as
    * `environmentLayer` reads it, a binding of another kind sets nothing, and `VPG_LOG` counts only as
-   * a string. When set-up fails, the error is written to the console, the answer is a 500 that says
-   * nothing of it, and the next call tries again.
+   * a string. When set-up fails, the error is written to the console as a log record redacted with
+   * `secretKeys`, whose error messages and stacks are not scanned for secrets; the answer is a 500
+   * that says nothing of it, and the next call tries again.
    */
   handle(bindings: object, next: () => Response | Promise<Response>): Promise<Response>;
 }
@@ -109,7 +111,7 @@ export function createHost<T extends HostDefaults>(options: HostOptions<T>, sche
   const own = processSources();
   const env = options.env ?? own.env;
   const logger = loggerOf(options);
-  const { configuration, root, flushable } = setUp(options, logger, {
+  const { configuration, root, flushable, consoleLogger } = setUp(options, logger, {
     layers: [
       ...(options.file === undefined ? [] : [options.file]),
       environmentLayer(options.envPrefix, env),
@@ -146,6 +148,7 @@ export function createHost<T extends HostDefaults>(options: HostOptions<T>, sche
       await new ServiceRun(added, {
         context: root,
         logger: logger.logger("vipengele.host"),
+        consoleLogger,
         signals: options.signals ?? own.signals,
         gracePeriodMs,
         scheduler,
@@ -178,7 +181,11 @@ function forWorker<T extends HostDefaults>(options: WorkerHostOptions<T>): Worke
         try {
           done = setUp(options, logger, { layers: [environmentLayer(options.envPrefix, variables)], levelSpec });
         } catch (error) {
-          console.error(printable(error));
+          createConsoleLogger((builder) => builder.addSink(createConsoleSink())).error(
+            ExecutionContext.root(),
+            "The host failed to set up.",
+            error,
+          );
           const problem = { type: "about:blank", title: "Internal Server Error", status: 500 };
           return new Response(JSON.stringify(problem), { status: 500, headers: { "Content-Type": "application/problem+json" } });
         }

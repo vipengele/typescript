@@ -113,11 +113,15 @@ export const host = Host.create({
 ```
 
 Before `run()` settles, the Host flushes the sinks given to `addSink` that have a `flush` function,
-for up to 2 seconds in all. It does not close them, so the application can still log. A failed flush
-is written with `console.error` and does not change the outcome. The text holds the type, message and
-stack of the error and of those behind it, as they are, and none of their other properties. A thrown
-value that is not an `Error` is reported without its content. A sink wrapped inside another is not
-flushed by the Host.
+for up to 2 seconds in all. It does not close them, so the application can still log. A sink
+wrapped inside another is not flushed by the Host.
+
+A failed or incomplete flush does not change the outcome. The Host writes it to its console sink as an
+`error` record under `vipengele.host`, whatever the log level, and even when the callback did not add
+that sink. The record goes to no other sink. It is redacted as the callback's `redaction` says, and
+passes the processors given to `addProcessor` and to `addSink` with `consoleSink`: one that returns
+`null` or throws drops it. Error messages and stacks are not scanned for secrets, so keep secrets out
+of them.
 
 ## Exiting and error reporting
 
@@ -179,9 +183,12 @@ command line. A number, a boolean or an array of these is read as [Workers](conf
 describes, and `VPG_LOG` counts only as a string. `configuration()` and `executionContext()` throw a
 `HostError` with code `host.not-ready` before that call. `logger()` works from the start.
 
-When set-up fails, the Host writes the error with `console.error`, in the same form as a failed
-flush, answers 500 with a problem body that says nothing of it, and tries again on the next call. An
-error from your handler passes through.
+When set-up fails, the Host answers 500 with a problem body that says nothing of the error, and tries
+again on the next call. It writes the error to the console as an `error` record under
+`vipengele.host`, in the format that suits the runtime. No setting of yours is in force yet, so the
+record is redacted with the default `secretKeys` policy, whatever `redaction` the callback asks for,
+and it carries the properties `initialise` has set. Error messages and stacks are not scanned for
+secrets. An error from your handler passes through.
 
 A Worker's Host has no `run()` and flushes no sink. A sink that holds records back, such as the OTLP
 or batching sink, can lose them when the isolate stops, so log to the console on Workers.

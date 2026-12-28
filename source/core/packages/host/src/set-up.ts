@@ -7,10 +7,13 @@ import {
   createConsoleSink,
   type Formatter,
   jsonLinesFormatter,
+  type Logger,
   type LoggerProvider,
+  type LoggingSettings,
   plainFormatter,
   type Sink,
 } from "@vipengele/ts-core-observability/logger";
+import { createConsoleLogger } from "./console-logger";
 import type { HostConfiguration, HostDefaults, Loaded, WorkerHostOptions } from "./options";
 
 /** A sink that can hand on what it holds back. A flush that resolves to `false` did not hand on everything. */
@@ -22,6 +25,11 @@ export interface SetUp<T> {
   readonly root: ExecutionContext;
   /** The sinks the Host was given that have a `flush` function, in the order they were added. */
   readonly flushable: readonly FlushableSink[];
+  /**
+   * Writes to the Host's console sink alone, whether or not the application added that sink, with the
+   * redaction and the processors the application's records meet on their way to it.
+   */
+  readonly consoleLogger: Logger;
 }
 
 /** Where the configuration and the level spec of one set-up come from. */
@@ -82,17 +90,10 @@ export function setUp<T extends HostDefaults>(
   { layers, levelSpec }: SetUpSources,
 ): SetUp<Loaded<T>> {
   const { configuration, level, formatter } = load(options.defaults, layers);
-  const sinks: Sink[] = [];
+  const consoleSink = createConsoleSink({ formatter });
 
-  const configureLogger = (): void => {
-    const consoleSink = createConsoleSink({ formatter });
+  const configureLogger = (): LoggingSettings =>
     logger.configure((builder) => {
-      // The builder's methods return the builder itself, so replacing its own `addSink` notes the sinks of chained calls too.
-      const addSink = builder.addSink.bind(builder);
-      builder.addSink = (sink, sinkOptions) => {
-        sinks.push(sink);
-        return addSink(sink, sinkOptions);
-      };
       builder.ignoreEnvironment().addLevels({ "*": level });
       if (options.logging === undefined) {
         builder.addSink(consoleSink);
@@ -103,17 +104,26 @@ export function setUp<T extends HostDefaults>(
         builder.addSpec(levelSpec);
       }
     });
-  };
 
+  let settings!: LoggingSettings;
   let root: ExecutionContext;
   if (options.default === false) {
-    configureLogger();
+    settings = configureLogger();
     root = ExecutionContext.root();
   } else {
     root = ExecutionContext.start((starting) => {
       options.initialise?.(starting);
-      configureLogger();
+      settings = configureLogger();
     });
   }
-  return { configuration, root, flushable: sinks.filter(isFlushable) };
+  const { sinks, processors, redaction } = settings;
+  const consoleProcessors = sinks.find(({ sink }) => sink === consoleSink)?.processors ?? [];
+  return {
+    configuration,
+    root,
+    flushable: sinks.map(({ sink }) => sink).filter(isFlushable),
+    consoleLogger: createConsoleLogger((builder) =>
+      builder.redaction(redaction).addSink(consoleSink, { processors: [...processors, ...consoleProcessors] }),
+    ),
+  };
 }

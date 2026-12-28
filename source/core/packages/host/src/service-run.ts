@@ -15,6 +15,8 @@ export interface AddedService {
 export interface ServiceRunOptions {
   readonly context: ExecutionContext;
   readonly logger: Logger;
+  /** Reports a sink that fails to flush. */
+  readonly consoleLogger: Logger;
   /** `undefined` in a runtime without process signals. */
   readonly signals: SignalSource | undefined;
   readonly gracePeriodMs: number;
@@ -102,7 +104,7 @@ export class ServiceRun {
 
   /** Resolves or rejects as `NodeHost.run` does. */
   async execute(): Promise<void> {
-    const { signals, scheduler, flushable } = this.#options;
+    const { signals, flushable } = this.#options;
     const onSignal = (): void => this.#signal();
     for (const signal of SIGNALS) {
       signals?.on(signal, onSignal);
@@ -114,7 +116,7 @@ export class ServiceRun {
     await this.#stopAll();
     this.#phase = "stopped";
     this.#timers.abort();
-    await flushSinks(flushable, scheduler);
+    await flushSinks(flushable, this.#options);
     for (const signal of SIGNALS) {
       signals?.off(signal, onSignal);
     }

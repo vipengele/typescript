@@ -65,6 +65,14 @@ the first counts as the same one and is ignored: `npm run` forwards a Ctrl-C the
 with the first failure. Sinks that have a `flush` function are flushed first, for up to 2 seconds,
 and stay open. The Host never calls `process.exit`.
 
+## What the Host writes to the console
+
+A failed flush, and a Worker's failed set-up, are written to the console as log records under
+`vipengele.host`. Secrets in an error's properties are masked by key: with the application's own
+redaction for a failed flush, with the default `secretKeys` policy for a failed set-up. Error messages
+and stacks are not scanned for secrets, so keep secrets out of them. The Worker's caller gets a 500
+that says nothing of the error.
+
 ## Errors
 
 A `HostError`, tested with `isHostError`, has one of these codes:
