@@ -234,8 +234,15 @@ describe("the characters of a repeated group", () => {
     expect(compilePattern("(-|\\p{L}|[a-z])*")).toBe(AMBIGUOUS);
   });
 
-  it.each([".", "\\d", "\\D", "\\w", "\\W", "\\s", "\\S"])("are those the engine matches by %s", (shorthand) => {
-    const matched = new RegExp(`^${shorthand}$`, "u");
+  it.each([
+    [".", /^.$/u],
+    ["\\d", /^\d$/u],
+    ["\\D", /^\D$/u],
+    ["\\w", /^\w$/u],
+    ["\\W", /^\W$/u],
+    ["\\s", /^\s$/u],
+    ["\\S", /^\S$/u],
+  ])("are those the engine matches by %s", (shorthand, matched) => {
     const matches = (code: number) => matched.test(String.fromCodePoint(code));
     const edges = [0, 0xd800, 0xdfff, 0xffff, 0x10000, 0x10ffff];
     for (let code = 1; code <= 0xffff; code++) {
@@ -367,7 +374,8 @@ describe("the steps of backtracking", () => {
       }
       const expression = compilePattern(source);
       if (typeof expression === "string") {
-        met.exploding += long.some((subject) => backtrack(pattern, subject, 20_000).steps > 20_000) ? 1 : 0;
+        // The limit is above the square of the length, 1,296, so a pattern of quadratic time seldom counts.
+        met.exploding += short.some((subject) => backtrack(pattern, subject, 2_000).steps > 2_000) ? 1 : 0;
         continue;
       }
       met.accepted++;

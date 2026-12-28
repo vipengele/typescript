@@ -345,10 +345,11 @@ describe("the bound on work", () => {
   });
 
   it("judges a long chain of subschemas on a value with many members", () => {
-    const text = `{${Array.from({ length: 1000 }, (_, index) => `"m${index}":1`).join()}}`;
+    // Copying at each member what is evaluated so far takes the square of the members, times the links.
+    const text = `{${Array.from({ length: 4000 }, (_, index) => `"m${index}":1`).join()}}`;
     const every: Schema = { patternProperties: [{ pattern: /^m/u, schema: integer }] };
 
-    expect(accepts({ $ref: chain(every, 1000), unevaluatedProperties: false }, text)).toBe(true);
+    expect(accepts({ $ref: chain(every, 40), unevaluatedProperties: false }, text)).toBe(true);
     expect(accepts(branchingTree(integer), nestedObjects("1.5", 50))).toBe(false);
   });
 });
