@@ -1,5 +1,5 @@
 import { type AttributesInput, type Clock, systemClock } from "@vipengele/ts-core-common";
-import { isValidCorrelationId } from "@vipengele/ts-core-common/execution-context";
+import { isValidCorrelationId, REQUEST_ID_HEADER } from "@vipengele/ts-core-common/execution-context";
 import { type Logger, Logging } from "@vipengele/ts-core-observability/logger";
 import {
   composePolicies,
@@ -232,7 +232,7 @@ export function loggingFilter(options: LoggingFilterOptions = {}): Filter {
         }
         const attributes = (): AttributesInput => {
           const { host, pathname } = new URL(href);
-          const requestId = response?.headers.get("x-request-id");
+          const requestId = response?.headers.get(REQUEST_ID_HEADER);
           return {
             "http.method": request.method,
             "http.host": host,

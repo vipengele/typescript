@@ -1,0 +1,13 @@
+# A Host runs a service, and a Worker's Host sets up on its first request
+
+`@vipengele/ts-core-host` gives a service one Host that reads its configuration, sets up logging, starts the Root Context and runs its Hosted Services. It follows .NET's Generic Host and the Go `host` library, and is passed to whatever needs it: nothing looks up a Host or its configuration from ambient state.
+
+- **Two factories, two types.** `Host.create` sets up at once and has `run()`; `Host.forWorker` waits for the first request and has no `run()`. A Worker may not generate an ID or read its bindings at module scope. One factory that detected the runtime would leave a `run()` that throws on Workers, and would set up at the wrong moment when a Worker is tested under Node.
+- **Set-up is synchronous.** Two first requests can then never interleave in it, and no request waits on work another began, which workerd refuses. Logging is configured last, inside the start of the root, so a failed set-up leaves both as they were and the next request can try again.
+- **Hosted Services start in the order they were added and stop in reverse** within one grace period, as in Go. One that finishes without error is not a failure, unlike in Go; the Host ends when none is left. There are no tasks, companions or order numbers.
+- **A hosted service is `start`, `done` and `stop`,** Go's shape, so the Host knows when one is ready. A single `run` promise could not say so.
+- **The server adapters depend on the Host, never the reverse,** and the core server package depends on neither, so a server runs without a Host.
+- **Logging defaults to `info` and a format chosen by where it prints:** text on a terminal, JSON lines elsewhere. Go always starts with text. An application that gives a `logging` callback supplies every sink itself, the console included.
+- **The Host flushes the sinks it was given, on Node only.** `Sink` and the logger provider gain no `flush`, as ADR-0022 decided. On Workers a batch shared by requests would make one wait for another's I/O.
+- **`VPG_LOG` comes from the Host's environment and is applied as its last level source,** because the logger reads the process's own once and a Worker's bindings arrive later. A level set live therefore wins over it, unlike without a Host.
+- **Configuration is its own package, `@vipengele/ts-core-config`, and reading a file is its own sub-path,** so a Worker does not carry the YAML parser, the first third-party runtime dependency in `core`. A type error quotes the offending value, as in Go: a secret given to a key of another type therefore appears in the start-up error.

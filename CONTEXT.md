@@ -257,7 +257,17 @@ _Avoid_: undeclared answer (a call cannot tell what the document declares)
 
 **Schema Validator**:
 What decides whether a value satisfies a schema of an OpenAPI document. An HTTP server enforces the
-shape of requests and responses through one.
+shape of requests and responses through its own one, the same on every host.
+
+**Authenticator**:
+What says who the caller of an HTTP server is, from the request's credentials. Its principal becomes
+the Security Context of the request. It grants nothing.
+_Avoid_: ID Token Verifier (that judges one kind of token; an Authenticator may use one), auth
+
+**Authorizer**:
+What the application decides with whether an authenticated caller may run an Operation. It is given
+the Operation with the security the document declares; the server interprets none of it.
+_Avoid_: permissions, scopes (one thing an Authorizer may look at)
 
 **Carrier**:
 What actually threads a value across an async call chain on one runtime: `AsyncLocalStorage` on
@@ -509,3 +519,33 @@ An ID Token Verifier's answer that it does not accept a token, with the reason. 
 application to act on and log, never to show the caller. Keys that cannot be fetched are a reason of
 their own, distinct from anything wrong with the token.
 _Avoid_: error, rejection (that is a promise failing)
+
+**Host**:
+The one object a service creates to read its Configuration, set up logging, start the Root Context
+and run its Hosted Services. It is passed to what needs it and never looked up. A Worker's Host has
+nothing to run and sets itself up on the first request.
+_Avoid_: application, container, server; a runtime such as Fastify or Workers (see Server Adapter)
+
+**Hosted Service**:
+Something a Host starts, waits on and stops, such as an HTTP server. Finishing without an error is
+not a failure.
+_Avoid_: daemon, worker, job, service (alone, that is the whole program)
+
+**Grace Period**:
+The time all the Hosted Services of a Host share to stop once it has been told to end. Past it, what
+is left is closed by force and the run has failed.
+_Avoid_: timeout, drain delay
+
+**Server Adapter**:
+The package that puts the HTTP server on one platform, such as Fastify or Cloudflare Workers.
+_Avoid_: host (that is what runs the server), driver
+
+**Configuration**:
+The typed settings of a service, built from Configuration Layers once at start-up. Its defaults
+declare every key and the type of each.
+_Avoid_: options (arguments given in code), settings
+
+**Configuration Layer**:
+One place Configuration values come from: the defaults, a file, the environment or the command line.
+A later layer wins over an earlier one, key by key.
+_Avoid_: provider, Level Source (that is for logging alone)

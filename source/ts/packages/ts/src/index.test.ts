@@ -320,7 +320,14 @@ test("normalizeAttributes resolves from @vipengele/ts-core-common and produces a
 });
 
 test("every public value on @vipengele/ts-core-common/execution-context is re-exported unchanged", () => {
-  const internal = new Set(["contextBreadcrumbs", "contextProperties"]);
+  const internal = new Set([
+    "contextBreadcrumbs",
+    "contextProperties",
+    "CORRELATION_ID_HEADER",
+    "REQUEST_ID_HEADER",
+    "UPSTREAM_ID_HEADER",
+    "UPSTREAM_SERVICE_HEADER",
+  ]);
 
   for (const [name, value] of Object.entries(executionContext)) {
     if (internal.has(name)) {

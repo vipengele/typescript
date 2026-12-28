@@ -31,6 +31,7 @@ test("the entry point exports exactly the public runtime surface", () => {
     "isLoggingConfigError",
     "jsonLinesFormatter",
     "parseSpec",
+    "plainFormatter",
     "redactionProcessor",
     "setWarnTarget",
   ]);

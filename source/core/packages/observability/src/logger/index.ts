@@ -16,6 +16,7 @@ export type { ConsoleLike, Formatter } from "./formatter";
 export { ansiFormatter } from "./formatters/ansi";
 export { browserFormatter } from "./formatters/browser";
 export { jsonLinesFormatter } from "./formatters/json-lines";
+export { plainFormatter } from "./formatters/plain";
 export type { LevelEntry, LevelTable } from "./levels";
 export type { AttributesThunk, Logger } from "./logger";
 export { Logging, setWarnTarget, type WarnTarget } from "./logging";

@@ -101,7 +101,8 @@ package built first (`turbo.json` here, and the `setup` step in `.lydite/compone
   hands `fn` a context holding the new span. Its `redaction` option defaults to `secretKeys`; the
   logger's and reporter's policies are not picked up.
 - A thrown error is serialized with no string limit, redacted, and its `message` and `stack` passed
-  through `redactUrlsInText`, which truncates after redacting.
+  through `redactUrlsInText`, which truncates after redacting. `recordFailure` does this and is
+  framework-internal: exported from the sub-path for `serverTracing` in `@vipengele/ts-core-httpserver`.
 - `@opentelemetry/api` is imported at runtime only here; `isolation.node.test.ts` bundles the built
   `dist/` to prove `./logger` and `./errors` load without it.
 
@@ -110,7 +111,7 @@ package built first (`turbo.json` here, and the `setup` step in `.lydite/compone
 - A `Formatter` (`formatter.ts`) returns the argument list of one console call. The sink owns
   routing: `createConsoleSink` (`console-sink.ts`) calls `console[consoleMethodFor(level)](...args)`,
   so a formatter never picks a method.
-- The first argument is a console format string. JSON lines and ANSI return `["%s", text]`; the
+- The first argument is a console format string. JSON lines, ANSI and plain return `["%s", text]`; the
   browser formatter escapes `%` as `%%` in the `%c` format string it builds and passes message,
   attributes and error as later arguments. A formatter must not put user text in the first slot.
 - With no `formatter` option, `formatters/select.ts` reads `detectCapability`: `consoleStyling`
@@ -118,13 +119,15 @@ package built first (`turbo.json` here, and the `setup` step in `.lydite/compone
   resolved once at creation. Without an injected `source`, `detectCapability` memoises per module
   copy, so tests inject a `source` (or a `formatter`) to control the outcome; a bare call is only
   asserted to return one of the three formatters.
+- `plainFormatter` (`formatters/plain.ts`) is `ansiFormatter`'s `layout` (`formatters/ansi.ts`) with
+  no escape codes, so a change to the text line changes both. `select.ts` never picks it.
 - `createTestSink` (`test-sink.ts`) is the in-memory sink: live `records`/`resources` arrays plus
   `find` and `clear`; it stores the shared frozen records by reference.
 - `ConsoleLike` has no `log`. The routing table in `formatter.ts` is a private copy that mirrors
   the errors console transport; ADR-0007 "Levels" is the authority. `logger/` must not import
   `errors/`; shipped `errors/` source may import types only from `logger/`.
 - `write` has no try/catch: a throwing formatter or console reaches `onSinkError`. `time` is the
-  epoch-ms number in JSON lines and UTC ISO text in the ANSI and browser formatters (ADR-0018).
+  epoch-ms number in JSON lines and UTC ISO text in the ANSI, plain and browser formatters (ADR-0018).
 
 ## OTLP export (`src/logger/otlp-sink.ts`, `src/errors/transports/otlp-transport.ts`, `src/otlp/`, `src/delivery/`)
 

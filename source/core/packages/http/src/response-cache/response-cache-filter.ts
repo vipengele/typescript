@@ -1,4 +1,5 @@
 import { type Clock, systemClock } from "@vipengele/ts-core-common";
+import { REQUEST_ID_HEADER } from "@vipengele/ts-core-common/execution-context";
 import type { HttpContext } from "../context";
 import { type Filter, filter, Order } from "../filter";
 import type { ResponseGeneration, ResponseKey, ResponseStore, StoredResponse } from "./store";
@@ -72,9 +73,9 @@ function matching(stored: StoredResponse | undefined, ctx: HttpContext): StoredR
  */
 function serve(stored: StoredResponse, ctx: HttpContext, now: number, requestId: string | null): Response {
   const headers = headersOf(stored);
-  headers.delete("x-request-id");
+  headers.delete(REQUEST_ID_HEADER);
   if (requestId !== null) {
-    headers.set("x-request-id", requestId);
+    headers.set(REQUEST_ID_HEADER, requestId);
   }
   headers.set("age", String(Math.max(0, Math.floor((now - stored.validatedAt) / 1000))));
   const body = ctx.request.method === "HEAD" ? null : (stored.body as Uint8Array<ArrayBuffer>);
@@ -314,7 +315,7 @@ export function responseCacheFilter(options: ResponseCacheFilterOptions): Filter
         const validatedAt = clock();
         const headers = refreshedHeaders(stored, response);
         void quietly(() => store.touch(key, { validatedAt, headers }));
-        return serve({ ...stored, headers, validatedAt }, ctx, validatedAt, response.headers.get("x-request-id"));
+        return serve({ ...stored, headers, validatedAt }, ctx, validatedAt, response.headers.get(REQUEST_ID_HEADER));
       }
       if (response.status === 404) {
         erase(store, key, claimKey(key));

@@ -11,6 +11,7 @@ export {
   RootContextStartedError,
   SecurityContextError,
 } from "./errors";
+export { CORRELATION_ID_HEADER, REQUEST_ID_HEADER, UPSTREAM_ID_HEADER, UPSTREAM_SERVICE_HEADER } from "./headers";
 export { contextKey, requestIdKey, upstreamIdKey, upstreamServiceKey } from "./key";
 export type { ContextKey } from "./key";
 export { contextBreadcrumbs, contextProperties, isExecutionContext } from "./node";
