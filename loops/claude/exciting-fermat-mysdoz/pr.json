@@ -1,4 +1,13 @@
 {
+  "acceptances": [
+    {
+      "fingerprint": "230804030e72",
+      "head": "318d7b18412d3eef27a5d933c369497d1c15300e",
+      "pass": 1,
+      "step": "pass",
+      "time": "2026-12-28T07:56:13Z"
+    }
+  ],
   "branch": "claude/exciting-fermat-mysdoz",
   "created": "2026-12-28T07:56:10Z",
   "entries": [],
