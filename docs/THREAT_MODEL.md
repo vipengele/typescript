@@ -94,10 +94,11 @@ party does not extend to the content of a change under review. That is untrusted
   puts in a `source` or a problem is printed as it is (`config/src/keys.ts`,
   `config/src/load-configuration.ts`, ADR 0047).
 - A Worker's Host that cannot set up, and a Host whose log sink fails to flush, write the thrown error
-  with `console.error`. Its structured data is redacted by key with `secretKeys`, as in a log record.
-  Its message and stack, a configuration error's quoted text included, are not. The Worker's caller
-  gets a 500 with `type`, `title` and `status` alone (`host/src/host.ts`, `host/src/flush-sinks.ts`,
-  `redactThrown` in `observability/src/redaction.ts`).
+  with `console.error`. The type, message and stack of each error in its chain are written unscanned,
+  a configuration error's quoted text included. An error's `code` and other properties are not
+  written, nor is the content of a thrown value that is not an `Error`. The Worker's caller gets a 500
+  with `type`, `title` and `status` alone (`host/src/printable.ts`, `host/src/host.ts`,
+  `host/src/flush-sinks.ts`).
 - An HTTP server's access record holds the method, the path without the query and with the secrets of any
   URL inside it redacted, the status and the duration, beside the context's Request ID, correlation and
   upstream IDs, execution and principal fields and, redacted, its properties. The path is the

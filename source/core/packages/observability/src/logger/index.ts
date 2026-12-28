@@ -45,5 +45,4 @@ export type {
 export { type ParsedSpec, parseSpec } from "./spec";
 export { createTestSink, type FindCriteria, type TestSink } from "./test-sink";
 export type { ContextFields } from "../context-fields";
-export { redactThrown } from "../redaction";
 export type { LogTrace } from "../trace";
