@@ -1,6 +1,6 @@
 {
   "name": "@vipengele/ts-core-config",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Typed service configuration built once from declared defaults, a YAML file, the environment and the command line.",
   "keywords": [
     "vipengele",
