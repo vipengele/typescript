@@ -1,0 +1,62 @@
+version: 1
+releases:
+  - path: source/core/packages/common
+    module: '@vipengele/ts-core-common'
+    version: v0.3.0
+    level: 0
+    tree: 3358c7da9ab53df0a05aae0b1c591a7b749a676b
+    reason: changed
+  - path: source/core/packages/redaction
+    module: '@vipengele/ts-core-redaction'
+    version: v0.3.0
+    level: 0
+    tree: 9211a15e6b98204b855116af555ef35a94ad6210
+    reason: changed
+  - path: source/core/packages/auth
+    module: '@vipengele/ts-core-auth'
+    version: v0.3.0
+    level: 1
+    tree: 551c4070de1075d12c6c4131772a8ba618285383
+    reason: changed
+  - path: source/core/packages/config
+    module: '@vipengele/ts-core-config'
+    version: v0.3.0
+    level: 1
+    tree: b2eb004a06b49cb672c7d9c387e4e28c1590e5ce
+    reason: changed
+  - path: source/core/packages/resilience
+    module: '@vipengele/ts-core-resilience'
+    version: v0.3.0
+    level: 1
+    tree: 2111a1e4a96bebef1ebfa0775b2c838c193e4d2c
+    reason: changed
+  - path: source/core/packages/observability
+    module: '@vipengele/ts-core-observability'
+    version: v0.3.0
+    level: 2
+    tree: 319f264ea41e777c8a6eea9dfb6d01daa4100998
+    reason: changed
+  - path: source/core/packages/host
+    module: '@vipengele/ts-core-host'
+    version: v0.3.0
+    level: 3
+    tree: 9a913bf561c8500695aedc901dcae9f2d4ed9d0c
+    reason: changed
+  - path: source/core/packages/http
+    module: '@vipengele/ts-core-http'
+    version: v0.3.0
+    level: 3
+    tree: 2fcde1262eaeb5ae0df84858478d84933a2a5812
+    reason: changed
+  - path: source/core/packages/openapi-client
+    module: '@vipengele/ts-core-openapi-client'
+    version: v0.3.0
+    level: 4
+    tree: a91a384ab64ee7b556a47f6f63911fc213710246
+    reason: changed
+  - path: source/core/packages/ts
+    module: '@vipengele/ts'
+    version: v0.3.0
+    level: 5
+    tree: 73495cce198fd6dbb88de2898f0b01aed867bb40
+    reason: changed
