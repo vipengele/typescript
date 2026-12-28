@@ -537,40 +537,218 @@
       "path": ".agentic-toolkit/repo.md",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:accepted-risk",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/pipeline.ts:156-162",
+        "source/core/packages/httpserver/src/builder.ts:157-158",
+        "source/core/packages/httpserver/src/schema/pattern.ts:110-116",
+        "source/core/packages/httpserver/src/schema/evaluate.ts:47-50",
+        "source/core/packages/httpserver/src/schema/evaluate.ts:174",
+        "source/core/packages/httpserver/src/index.ts:2-8"
+      ],
+      "finding": {
+        "category": "security:accepted-risk",
+        "end_line": 137,
+        "failure_scenario": "A document with `pattern: \".*x.*x.*y\"` and no `maxLength` passes `build()`. Nothing calls `judge` in shipped code today, so no request reaches it. Once a request body is judged by this schema, a caller sending a long string of `x` holds the event loop for a time that grows with a power of its length. That would be an accepted risk only while the row's condition, \"the server judges no request or response by its schemas\", still holds.",
+        "fingerprint": "323ec0f70ab0",
+        "issue": "The change adds a new accepted risk to the threat model, which the owner has to confirm (`review-notes/threat-model.md`: \"a newly accepted risk is a finding that names what it loosens\"). It accepts that a `pattern` passing start-up may take super-linear time on the text it is matched against, may multiply its ways to match with its own length, and may throw on a very long text. The document's author already controls the application, so they gain nothing. The later exposure is to whoever sends the text once requests are judged.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "eaab5dcb0ede59ba1edb024b7f90b7663eea90f3",
+        "roots": [
+          5071326293
+        ],
+        "severity": "AMBER",
+        "start_line": 137,
+        "suggestion": "The owner should confirm the row, and that wiring `judge` into the request path must come with a bound on text and member-name length, since that step ends the stated condition."
+      },
+      "fingerprint": "323ec0f70ab0",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
+        "fingerprints": [
+          "b9b844a87954",
+          "fd2327b6d810"
+        ]
+      },
+      "line": 137,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "I searched every package for callers of judge, readJson and compilePattern: the first two are called only from tests and schema.test-support.ts, the last only at start-up on the application's own document. The package exports none of them. The scenario needs a later change that wires judge into the request path.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "Nothing in the code as it ships matches a request's or response's text against a document's pattern: only judge does, and no shipped code calls it. The owner also accepted this risk in pass 2.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/document/walk.ts:223-231",
+        "source/core/packages/httpserver/src/document/walk.ts:303-314",
+        "source/core/packages/httpserver/src/document/schema-resources.ts:77-81",
+        "source/core/packages/httpserver/src/builder.ts:163-171"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 231,
+        "failure_scenario": "An application passes a document to `build()` (`builder.ts:158`). It holds `components.schemas.S = {\"$ref\": \"#/components/headers/H/schema\"}`, `components.schemas.T = {\"$id\": \"s\", \"type\": \"string\"}`, `components.schemas.U = {\"$ref\": \"s\"}` and `components.headers.H.schema = {\"$id\": \"s\", \"type\": \"integer\", \"$anchor\": \"1bad\"}`. In the first traverse, H's schema is visited only as unread, so `invalid` does nothing for both the duplicate `$id` and the malformed anchor. In the second traverse, S's `$ref` leads to H's schema with `unread` false, so it is pushed to `schemas` and compiled. `build()` reports no problem, and U silently means T. The same happens for a path item that is `{\"$ref\": \"#/webhooks/w\"}`.",
+        "fingerprint": "f8a30066e3a3",
+        "issue": "The pass that registers `$id` and anchors follows no `$ref`, and drops name problems of anything under `webhooks`, `callbacks` or `components.headers`. The second pass does follow `$ref` and compiles the same schemas as read. A duplicate or malformed `$id` or anchor on such a schema therefore starts without a problem, although the README lists both as `invalid_schema`. A `$ref` to a duplicated URI then resolves silently to whichever schema was registered first, so the application gets a schema it did not mean. The change records this gap in a memory candidate but does not close it or state it in the README.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/document/walk.ts",
+        "reviewed_head": "eaab5dcb0ede59ba1edb024b7f90b7663eea90f3",
+        "roots": [
+          5071326299
+        ],
+        "severity": "AMBER",
+        "start_line": 223,
+        "suggestion": "Have `SchemaResources.add` record the name problems per schema object instead of dropping them, and report the recorded ones in the second traverse when that schema is visited with `read` true."
+      },
+      "fingerprint": "f8a30066e3a3",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 223,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "A part the server reads has a $ref into a part it never reads (components.headers, webhooks or callbacks), instead of into components.schemas or another read part",
+          "line": "source/core/packages/httpserver/src/document/walk.ts:94"
+        },
+        {
+          "condition": "The schema reached that way also has a malformed $id or anchor, or one that another schema of the document already has",
+          "line": "source/core/packages/httpserver/src/document/schema-resources.ts:77"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/core/packages/httpserver/src/document/walk.ts",
+      "reachable_by": null,
+      "reason": "The gap is real, but it takes two unlikely conditions in one document, and what is lost is a start-up message about schemas nothing judges by.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/schema/compile.ts:41-49",
+        "source/core/packages/httpserver/src/document/read-documents.ts:90",
+        "source/core/packages/httpserver/src/builder.ts:158-171"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 49,
+        "failure_scenario": "An application parses its document with a YAML parser that yields a `Date` or `Map` for a value and passes it to `build()` (`builder.ts:158`), for example `properties: 2024-01-01` read as a `Date`, or `dependentRequired: !!omap [...]` read as a `Map`. `isObject(held)` is true, `named(held)` returns `[]`, and `mapOf` returns `new Map()`. No problem is reported and the compiled schema accepts every object. The same `Date` one level down, as in `properties: {a: <Date>}`, is reported.",
+        "fingerprint": "e0604d4b9854",
+        "issue": "`mapOf` accepts any non-array object as a map of names, while schemas and enum values are checked with `isPlainObject`. A `Date`, `Map` or `Set` under `properties`, `patternProperties`, `dependentSchemas`, `$defs` or `dependentRequired` has no own enumerable entries. It compiles to an empty map with no `invalid_schema` problem, and the constraint is silently dropped. The file itself notes that YAML yields such objects, and the README promises a problem when a keyword holds a value it cannot have.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/schema/compile.ts",
+        "reviewed_head": "eaab5dcb0ede59ba1edb024b7f90b7663eea90f3",
+        "roots": [
+          5071326308
+        ],
+        "severity": "AMBER",
+        "start_line": 42,
+        "suggestion": "Use the existing `isPlainObject(held)` in `mapOf` in place of `isObject(held)`."
+      },
+      "fingerprint": "e0604d4b9854",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 42,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "compileSchemas has one shipped caller, readDocument, reached only from build() with the application's own documents. Nothing in the README or the tests shows such a value there. The only effect is a missing start-up message for the author who wrote it.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/core/packages/httpserver/src/schema/compile.ts",
+      "reachable_by": null,
+      "reason": "mapOf does take a Date, Map or Set as an empty map, but only the application's own document could hold one where a map of names belongs, a value no ordinary author writes, and nothing judges by the result.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "a92fa897a7e0",
+      "fix_files": [],
+      "line": 88,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 3,
+      "path": "source/core/packages/httpserver/src/document/schema-resources.ts",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "security:denial-of-service",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "40fd364a6f61",
+      "fix_files": [],
+      "line": 19,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 3,
+      "path": "source/core/packages/httpserver/src/json/reader.ts",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "eaab5dcb0ede59ba1edb024b7f90b7663eea90f3",
-    "opened_by": "run",
-    "pass": 3,
-    "review_base": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
-    "reviewed": {
-      "already_reviewed": false,
-      "at": "2026-12-28T07:19:35Z",
-      "available": true,
-      "cost_usd": 5.5361232000000005,
-      "docs_base": "15d72e2662d1a45c4beaacdcfa79bb7a33a4fc36",
-      "fingerprints": [
-        "323ec0f70ab0",
-        "e0604d4b9854",
-        "f8a30066e3a3"
-      ],
-      "head": "eaab5dcb0ede59ba1edb024b7f90b7663eea90f3",
-      "lands_on": {
-        "323ec0f70ab0": {
-          "commit": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
-          "fingerprints": [
-            "b9b844a87954",
-            "fd2327b6d810"
-          ]
-        }
-      },
-      "scope": "full change (no earlier review by this installation reached a verdict)"
-    },
-    "started": "2026-12-28T07:15:35Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "4edbb96aff39e5b6b2bf49bf1ec07947fe6089de",
   "phase": "pr",
   "steps": [
@@ -648,6 +826,44 @@
           "f8a30066e3a3"
         ],
         "head": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
+        "lands_on": {
+          "323ec0f70ab0": {
+            "commit": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
+            "fingerprints": [
+              "b9b844a87954",
+              "fd2327b6d810"
+            ]
+          }
+        },
+        "scope": "full change (no earlier review by this installation reached a verdict)"
+      },
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "323ec0f70ab0",
+        "e0604d4b9854",
+        "f8a30066e3a3"
+      ],
+      "head_after": "eaab5dcb0ede59ba1edb024b7f90b7663eea90f3",
+      "head_before": "eaab5dcb0ede59ba1edb024b7f90b7663eea90f3",
+      "pass": 3,
+      "recorded": "2026-12-28T07:22:52Z",
+      "reviewed": {
+        "already_reviewed": false,
+        "at": "2026-12-28T07:19:35Z",
+        "available": true,
+        "cost_usd": 5.5361232000000005,
+        "docs_base": "15d72e2662d1a45c4beaacdcfa79bb7a33a4fc36",
+        "fingerprints": [
+          "323ec0f70ab0",
+          "e0604d4b9854",
+          "f8a30066e3a3"
+        ],
+        "head": "eaab5dcb0ede59ba1edb024b7f90b7663eea90f3",
         "lands_on": {
           "323ec0f70ab0": {
             "commit": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
