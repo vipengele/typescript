@@ -72,10 +72,17 @@ const server = HttpServer.builder()
 // check takes about 500 ms, and /runs says how often the check ran. The outcome is reused for a minute,
 // so a slow machine does not cause a second run.
 let runs = 0;
+const pet = { type: "object", required: ["name"], properties: { name: { type: "string", pattern: "^[A-Z][a-z]+$" }, age: { type: "integer" } } };
+const adding = { ...json, requestBody: { required: true, content: { "application/json": { schema: pet } } } };
 const open = HttpServer.builder()
-  .documents({ openapi: "3.1.0", info: { title: "open", version: "1" }, paths: { "/stream": { get: ok }, "/runs": { get: json } } })
+  .documents({
+    openapi: "3.1.0",
+    info: { title: "open", version: "1" },
+    paths: { "/stream": { get: ok }, "/runs": { get: json }, "/pets": { post: adding } },
+  })
   .handler("GET", "/stream", async () => ({}))
   .handler("GET", "/runs", async () => ({ body: runs }))
+  .handler("POST", "/pets", async (_ctx, { body }) => ({ body: { greeting: "hello " + body.name, nextAge: body.age + 1 } }))
   .readiness("slow once", () => {
     runs += 1;
     return runs === 1 ? new Promise((resolve) => setTimeout(resolve, 500)) : undefined;
@@ -172,6 +179,24 @@ test("HEAD answers as GET does, without the body", async () => {
   expect(response.status).toBe(200);
   expect(response.headers.get("X-Request-Id")).not.toBeNull();
   expect(await response.text()).toBe("");
+});
+
+test("a JSON body reaches the handler when its schema accepts it, and is refused with its errors otherwise", async () => {
+  const add = (body: string) =>
+    fetch(`${worker.url}/pets`, { method: "POST", headers: { "X-Server": "unsecured", "Content-Type": "application/json" }, body });
+  const added = await add('{"name":"Rex","age":3}');
+  const refused = await add('{"name":"rex","age":"three"}');
+
+  expect(added.status).toBe(200);
+  expect(await added.json()).toEqual({ greeting: "hello Rex", nextAge: 4 });
+  expect(refused.status).toBe(400);
+  expect(await refused.json()).toMatchObject({
+    code: "bad_request",
+    errors: [
+      { in: "body", path: "/name", message: 'does not satisfy "pattern"' },
+      { in: "body", path: "/age", message: 'does not satisfy "type"' },
+    ],
+  });
 });
 
 test("a refused body left unread does not break the answer", async () => {

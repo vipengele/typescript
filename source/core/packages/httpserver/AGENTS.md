@@ -24,10 +24,15 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 
 - `src/document/` reads and checks the documents; `src/errors/` holds the errors. `walk.ts` finds where a
   document holds schemas, and `@vipengele/ts-core-jsonschema` resolves and compiles them at start-up (ADR-0050).
-  Its `invalid_ref` is an `invalid_document` here. Nothing judges a request or response by them.
+  Its `invalid_ref` is an `invalid_document` here.
+- `src/parameters/` plans at start-up how each parameter is converted, and converts and judges what a
+  request sends. `src/body.ts` reads a request body within `maxBodyBytes`. `src/content.ts` is what both
+  sides share of media types and JSON bodies.
+- `src/request-shape.ts` checks a request with those two, and lists every failure of a body (`allErrors`).
+  `src/response-shape.ts` checks a response, and stops at the first.
 - `src/builder.ts`, `src/decorators.ts`, `src/handler.ts` and `src/server.ts` are the public surface.
-- `src/pipeline.ts` runs a request through the stages in their order; the authentication, request shape
-  and response shape stages pass everything through. `src/routing/`, `src/health/`, `src/problem.ts`,
+- `src/pipeline.ts` runs a request through the stages in their order; the authentication stage passes
+  everything through, and authorization refuses every secured operation. `src/routing/`, `src/health/`, `src/problem.ts`,
   `src/request-context.ts` and `src/access-log.ts` are what it calls.
 - `tsup.config.ts` has one entry per export and `package-exports.test.ts` fails when an `exports` key
   and a tsup entry disagree.

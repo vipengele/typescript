@@ -235,14 +235,15 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     (ADR-0044, ADR-0047). It is `"private": true`, so the release workflow does not publish it.
     `HttpServer.builder()` takes already parsed `documents`, decorated `controllers` (`GET` through
     `OPTIONS`, both decorator dialects), `handler(method, path, fn)`, `catchAll`, `liveness` and
-    `readiness` checks, `logger` and `tracing`; `build()` throws `HttpServerStartupError`
+    `readiness` checks, `maxBodyBytes` (1 MiB by default), `logger` and `tracing`; `build()` throws `HttpServerStartupError`
     (`httpserver.startup`) listing every problem of the documents and handlers, and builder misuse is
     `HttpServerConfigError` (`httpserver.config`). `handle({ method, target, headers, body, waitUntil })` is what
-    a host adapter calls. A handler takes an `ExecutionContext` and the request, of which only the
-    decoded path parameters and the matched operation are filled and the body is unread, and refuses by
-    throwing `RequestRefusedError`, answered as problem details; `build()` compiles the
-    documents' schemas with `@vipengele/ts-core-jsonschema` and reports `invalid_schema` problems, but no request or response is
-    checked against them. An operation with declared `security` answers 401, as unknown paths and
+    a host adapter calls. A handler takes an `ExecutionContext` and the request, whose declared parameters
+    are converted to their schemas' types and whose body is the value of a JSON one or the bytes of any
+    other, and refuses by throwing `RequestRefusedError`, answered as problem details. A request that does
+    not match its operation is a 400 listing the errors, a 413 or a 415, and a response that does not is a
+    500 with one `http response refused` record. `@vipengele/ts-core-jsonschema`
+    compiles the documents' schemas in `build()`, which reports `invalid_schema` problems, and judges by them. An operation with declared `security` answers 401, as unknown paths and
     undeclared methods then do too, and no `Host` or `Origin` is checked. `/livez` and `/readyz` need no credentials. Each request has a Unit of Work continuing the
     three inbound correlation headers, a Request ID and one `info` access record. `./cloudflare`'s
     `toWorker(server)` returns `{ fetch }`; `./otel`'s `serverTracing()` opens one server span per

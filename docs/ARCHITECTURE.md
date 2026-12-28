@@ -54,8 +54,8 @@ goes from `http/src/request-builder.ts` through the sorted filters of `chain.ts`
 only place that sends it. A request to a server goes from a host adapter (`httpserver/src/cloudflare`)
 through the stages of `httpserver/src/pipeline.ts`: context and Request ID, hardening, health,
 authentication, routing, authorization, request shape, handler, response shape, then the access record.
-The authentication and shape stages pass everything through, and authorization refuses every Operation
-with security in effect.
+The authentication stage passes everything through, and authorization refuses every Operation with
+security in effect.
 
 ## Invariants
 

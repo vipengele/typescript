@@ -1,0 +1,353 @@
+# Using `@vipengele/ts-core-httpserver`
+
+A guide to serving an OpenAPI 3.1 document from a Worker. The server answers the operations the document
+declares and its two health paths, refuses every request the document does not allow, and turns every
+response the document does not allow into a 500. The
+[package README](../../source/core/packages/httpserver/README.md) is the reference for every option,
+start-up problem and record.
+
+**The package is private and not ready to be exposed.** It is not published to npm, and only packages of
+`source/core` can depend on it. It has no way to say who a caller is, so an operation with `security` in
+effect answers 401 to everybody. It checks neither the `Host` nor the `Origin` of a request.
+
+## The document
+
+`document.ts`. The server takes parsed objects and reads no JSON or YAML text:
+
+```ts
+export const document = {
+  openapi: "3.1.0",
+  info: { title: "Pets", version: "1" },
+  paths: {
+    "/pets": {
+      get: {
+        operationId: "listPets",
+        parameters: [
+          { name: "tag", in: "query", schema: { type: "array", items: { type: "string" } } },
+          { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100 } },
+        ],
+        responses: {
+          200: {
+            description: "The pets.",
+            content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/Pet" } } } },
+          },
+        },
+      },
+      post: {
+        operationId: "addPet",
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: { $ref: "#/components/schemas/NewPet" } } },
+        },
+        responses: {
+          201: { description: "Added.", content: { "application/json": { schema: { $ref: "#/components/schemas/Pet" } } } },
+        },
+      },
+    },
+    "/pets/{id}": {
+      parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+      get: {
+        operationId: "getPet",
+        responses: {
+          200: { description: "The pet.", content: { "application/json": { schema: { $ref: "#/components/schemas/Pet" } } } },
+        },
+      },
+    },
+    "/pets/{id}/photo": {
+      parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+      put: {
+        operationId: "storePhoto",
+        requestBody: { required: true, content: { "image/*": {} } },
+        responses: { 204: { description: "Stored." } },
+      },
+    },
+  },
+  components: {
+    schemas: {
+      NewPet: {
+        type: "object",
+        required: ["name"],
+        properties: {
+          name: { type: "string", minLength: 1, maxLength: 80 },
+          tags: { type: "array", items: { type: "string", maxLength: 40, pattern: "^[a-z]+(-[a-z]+)*$" } },
+        },
+        additionalProperties: false,
+      },
+      Pet: {
+        type: "object",
+        required: ["id", "name"],
+        properties: { id: { type: "integer" }, name: { type: "string" }, tags: { type: "array", items: { type: "string" } } },
+      },
+    },
+  },
+};
+```
+
+## The handlers
+
+A handler takes an `ExecutionContext` and the request. A decorated method serves the operation it names, by
+the method and the path as the document writes them. `pets.ts`:
+
+```ts
+import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { GET, type HttpRequest, POST, RequestRefusedError } from "@vipengele/ts-core-httpserver";
+
+type NewPet = { readonly name: string; readonly tags?: readonly string[] };
+type Pet = NewPet & { readonly id: number };
+
+export class Pets {
+  readonly #pets = new Map<number, Pet>([[1, { id: 1, name: "Rex", tags: ["good-dog"] }]]);
+
+  @GET("/pets")
+  async list(_ctx: ExecutionContext, { query }: HttpRequest<{ query: { tag?: string[]; limit?: number } }>) {
+    const { tag = [], limit = 20 } = query;
+    const found = [...this.#pets.values()].filter(({ tags = [] }) => tag.every((name) => tags.includes(name)));
+    return { body: found.slice(0, limit) };
+  }
+
+  @POST("/pets")
+  async add(_ctx: ExecutionContext, { body }: HttpRequest<{ body: NewPet }>) {
+    const pet = { ...body, id: this.#pets.size + 1 };
+    this.#pets.set(pet.id, pet);
+    return { status: 201, body: pet };
+  }
+
+  @GET("/pets/{id}")
+  async get(_ctx: ExecutionContext, { path }: HttpRequest<{ path: { id: number } }>) {
+    const pet = this.#pets.get(path.id);
+    if (pet === undefined) {
+      throw new RequestRefusedError({ status: 404, code: "pet_not_found", message: "no such pet" });
+    }
+    return { body: pet };
+  }
+}
+```
+
+The types in `HttpRequest<…>` are the author's claim. The server checks each request against the document,
+and nothing checks the claim against it.
+
+- The decorators `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` and `OPTIONS` work with and without
+  `experimentalDecorators`. Put them above any other decorator of the method: one that wraps the method from
+  outside hides them.
+- `handler(method, path, fn)` registers one function, as below.
+- `catchAll(fn)` serves every declared operation without a handler. It serves nothing the document does not
+  declare.
+
+`GET` also answers `HEAD` where the path declares no `HEAD`.
+
+## The Worker
+
+`worker.ts` is the entry point of the Worker:
+
+```ts
+import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
+import { type HttpRequest, HttpServer } from "@vipengele/ts-core-httpserver";
+import { toWorker } from "@vipengele/ts-core-httpserver/cloudflare";
+import { createConsoleSink, Logging } from "@vipengele/ts-core-observability/logger";
+import { document } from "./document";
+import { Pets } from "./pets";
+
+Logging.configure((logging) => logging.addSink(createConsoleSink()).addLevels({ "vipengele.httpserver": "info" }));
+
+const photos = new Map<number, Uint8Array>();
+
+async function storePhoto(_ctx: ExecutionContext, { path, body }: HttpRequest<{ path: { id: number }; body: Uint8Array }>) {
+  photos.set(path.id, body);
+  return { status: 204 };
+}
+
+const server = HttpServer.builder()
+  .documents(document)
+  .controllers(new Pets())
+  .handler("PUT", "/pets/{id}/photo", storePhoto)
+  .build();
+
+export default toWorker(server);
+```
+
+`build()` throws an `HttpServerStartupError` that lists every problem of the documents and handlers, such as
+an operation without a handler. With several documents, `documents(a, b)` serves the operations of all.
+
+## What a handler receives
+
+| Member | Holds |
+|---|---|
+| `path`, `query`, `header`, `cookie` | The declared parameters, converted to the types of their schemas, by the names the document gives them. One the request leaves out has no member; its `default` is not filled in. |
+| `body` | The value of a JSON body (`application/json` or `+json`), and a `Uint8Array` for any other media type. `undefined` without a body. |
+| `operation` | The id, method, path, security and response examples the document declares. |
+
+A JSON body is checked against its schema. For any other type only the media type is checked, so the handler
+checks the bytes. An undeclared header or cookie is ignored, and the handler is not given it.
+
+### Parameters
+
+A text becomes the number, boolean, string or array its schema names. `GET /pets?tag=small&tag=brown&limit=5`
+gives `{ tag: ["small", "brown"], limit: 5 }`.
+
+- Only the default styles are served: `simple` in the path and headers, `form` in the query and cookies.
+  Another style fails start-up, as does a parameter described by `content` or one whose schema allows only
+  objects.
+- An array in a cookie needs `explode: false`.
+- The `anyOf` and `oneOf` of one parameter can allow at most 16 arrays with different items.
+- A query parameter the operation does not declare is a 400.
+- Where commas separate the items of an array, write a comma inside an item as `%2C` in the path or the
+  query. In a header or a cookie an item cannot hold one.
+- A parameter that can be an array or a string is never a plain string when it has a comma: `a,b` is an
+  array.
+- Header parameters named `Accept`, `Content-Type` or `Authorization` are ignored, as OpenAPI says.
+
+### Large integers
+
+Send integers beyond 2^53 as strings, and declare them `type: string`. A whole number written with digits
+only that a JavaScript number cannot hold exactly, such as `9007199254740993`, is a 400 in a JSON body, even
+where the schema allows it. A parameter keeps it as a string if its schema allows a string, and is a 400
+otherwise.
+
+### Body size
+
+`maxBodyBytes(bytes)` sets the largest request body, 1 MiB by default. The body is held in memory whole
+before the handler runs, so a handler cannot stream it.
+
+```ts
+HttpServer.builder().maxBodyBytes(5 * 1024 * 1024);
+```
+
+## Refusing a request
+
+Throw `RequestRefusedError`, as `get` does above. The client gets problem details, whatever the operation
+declares for that status:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Not Found",
+  "status": 404,
+  "detail": "no such pet",
+  "instance": "/pets/9",
+  "code": "pet_not_found",
+  "request_id": "0db64c3ea667154a7fcdd20139fb669b"
+}
+```
+
+`message`, `errors` and `headers` reach the client, and `cause` only the log. Any other error a handler
+throws is logged and answered 500 `internal_error`, with nothing of it in the answer.
+
+The server refuses in the same shape, before the handler runs:
+
+| Status | `code` | When |
+|---|---|---|
+| 400 | `bad_request` | The parameters or the body do not match the operation. `errors` lists what is wrong. |
+| 413 | `body_too_large` | The body is larger than `maxBodyBytes`. |
+| 415 | `unsupported_media_type` | The operation declares no body of that media type, or no body at all. |
+
+The [README](../../source/core/packages/httpserver/README.md#refusals) lists the others, for an unknown path,
+an undeclared method and a secured operation.
+
+`POST /pets` with `{"name":"","tags":["Good Dog"]}` is a 400 with these `errors`:
+
+```json
+[
+  { "in": "body", "path": "/name", "message": "does not satisfy \"minLength\"" },
+  { "in": "body", "path": "/tags/0", "message": "does not satisfy \"pattern\"" }
+]
+```
+
+`in` is `path`, `query`, `header`, `cookie` or `body`. `path` is the name of the parameter, or the JSON Pointer
+of the value in the body, empty for the whole body. A refusal lists at most 100 errors, and no message
+quotes a value the client sent.
+
+## Answering
+
+A handler returns `{ status, headers, body }`, with `status` 200 unless given and `body` sent as JSON, or a
+`Response`. What it returns has to match the operation:
+
+- the status is declared, by itself, by a range such as `2XX` or by `default`;
+- the `Content-Type` is one the document declares for that status;
+- a JSON body is valid by its schema, repeats no name and nests at most 1000 levels;
+- a status that declares no `content` has no body.
+
+A returned `application/problem+json` answer with a status of 400 or above also passes where the operation
+does not declare that status, or declares no content for it.
+
+A response that does not match is not sent. The client gets a 500 `internal_error`, and the log one record,
+as [below](#logs-and-traces). These are easy to miss:
+
+- An answer of `{}`, or a `Response` without `Content-Type`, is a 500 for a status that declares JSON. Give
+  a `body`.
+- An operation without `responses` answers 500 to everything but problem details.
+- A redirect or a 304 needs its status in the document too.
+
+A JSON body is held in memory to be checked, a `Response` that streams one included. Other media types stream
+through unread.
+
+### What the server leaves to you
+
+- `default` values are not filled in.
+- `readOnly` and `writeOnly` change nothing: a request can hold a `readOnly` property, and a response a
+  `writeOnly` one.
+- `Accept` is not read. The handler chooses among the declared media types.
+- The headers a response declares are not checked, but for `Content-Type`.
+
+## Patterns
+
+A `pattern`, or a name in `patternProperties`, is an ECMAScript regular expression with the flag `u`. It is
+matched in time that grows with the length of the text times the size of the pattern, so `(a+)+` is safe to
+use. Start-up refuses:
+
+- lookaround, backreferences and inline modifiers;
+- counted repeats that ask for more than 1,000 copies of a part, nested counts multiplied: `a{1000}` is
+  accepted, `(a{11}){100}` is not.
+
+A counted repeat counts as if it were written out: `a{1000}` is a thousand times the size of `a`. For a
+string of 1 MiB, `a+b` takes about 45 ms, `[a-z]{1,64}@` about 1 s and `a{1000}b` about 13 s, in which the
+server answers nobody else. **Put a `maxLength` beside a pattern with a large counted repeat.** It is checked
+first, and a text over it is never matched. Nothing but `maxBodyBytes` bounds the member names that
+`patternProperties` matches, so keep large counted repeats out of those.
+
+## Health checks
+
+`/livez` and `/readyz` are always served, and a document cannot declare them:
+
+```ts
+HttpServer.builder().readiness("storage", async (_ctx, signal) => {
+  const response = await fetch("https://storage.internal/ping", { signal });
+  if (!response.ok) {
+    throw new Error(`storage answered ${response.status}`);
+  }
+});
+```
+
+A check fails by throwing or by taking more than 2 seconds. A `liveness` check decides both paths, and a
+`readiness` check `/readyz` alone. Pass `signal` on, or the work of a check that timed out goes on. The
+[README](../../source/core/packages/httpserver/README.md#health) describes how probes share a run.
+
+## Logs and traces
+
+Nothing is logged until logging has a sink. The records are in the category `vipengele.httpserver`, or go to
+the logger given to `logger(logger)`:
+
+| Message | Level | When |
+|---|---|---|
+| `http request` | `info` | Each request: its `method`, `path`, `status` and `duration` in nanoseconds. The default level is `warn`, so set `info` as above. |
+| `http handler error` | `error` | A handler threw something other than a refusal, or refused with a 5xx that has a `cause`. |
+| `http response refused` | `error` | A response did not match its operation. |
+
+The last one says what to fix:
+
+```json
+{ "method": "GET", "path": "/pets/1", "operation_id": "getPet", "keyword": "type", "location": "/name" }
+```
+
+`keyword` is the schema keyword that refused the body, or `status`, `content-type`, `content`, `json`,
+`utf-8`, `repeated-name` or `depth`. `location` is the JSON Pointer of the value in the body. The record holds
+no value, and a member name that no `properties`, `required` or `dependentRequired` of the document declares
+is `*` in the pointer: the key of a map keyed by e-mail address is logged as `/users/*/age`. The path is logged with the values of its parameters, so keep those out of paths too.
+
+To trace the requests with OpenTelemetry, add `serverTracing()`. It needs the optional peer
+`@opentelemetry/api` and a provider the application registers:
+
+```ts
+import { serverTracing } from "@vipengele/ts-core-httpserver/otel";
+
+HttpServer.builder().tracing(serverTracing());
+```
