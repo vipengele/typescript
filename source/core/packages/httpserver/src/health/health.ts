@@ -43,6 +43,9 @@ type Run = {
 /** A check and its latest run, which every request of the server shares. */
 type Entry = RegisteredHealthCheck & { readonly name: string; run: Run | undefined };
 
+/** Waits for the next poll of one request. */
+type Tick = () => Promise<void>;
+
 /**
  * Returns what answers the health paths of one server: `/livez` by the liveness checks, `/readyz` by
  * all of them. A request starts a run of a check only when there is neither a run to wait for nor an
@@ -54,12 +57,27 @@ export function createHealthStage(options: HealthOptions): (request: HealthReque
   const liveness = entriesOf(options.liveness);
   const readiness = entriesOf(options.readiness);
 
-  async function allPass(entries: readonly Entry[], request: HealthRequest): Promise<boolean> {
-    const passed = await Promise.all(entries.map((entry) => passes(entry, request)));
+  /**
+   * Returns the poll timer of one request, whose waits all end together, so its timer work does not grow
+   * with the number of checks it waits for.
+   */
+  function createTick(): Tick {
+    let pending: Promise<void> | undefined;
+    return () => {
+      // Cleared before any waiter resumes, so one that waits again gets a new sleep.
+      pending ??= scheduler.sleep(POLL_INTERVAL_MS).then(() => {
+        pending = undefined;
+      });
+      return pending;
+    };
+  }
+
+  async function allPass(entries: readonly Entry[], request: HealthRequest, tick: Tick): Promise<boolean> {
+    const passed = await Promise.all(entries.map((entry) => passes(entry, request, tick)));
     return passed.every(Boolean);
   }
 
-  async function passes(entry: Entry, request: HealthRequest): Promise<boolean> {
+  async function passes(entry: Entry, request: HealthRequest, tick: Tick): Promise<boolean> {
     for (;;) {
       const { run } = entry;
       // Nothing is awaited between this look and the store in `start`, or two requests could both start a run.
@@ -71,7 +89,7 @@ export function createHealthStage(options: HealthOptions): (request: HealthReque
       }
       // Reads memory on a timer of its own request: workerd can fail a request that awaits another's promise.
       while (run.settled === undefined && !isLost(run)) {
-        await scheduler.sleep(POLL_INTERVAL_MS);
+        await tick();
       }
       if (!isLost(run)) {
         return run.passed;
@@ -122,9 +140,10 @@ export function createHealthStage(options: HealthOptions): (request: HealthReque
     if (request.method !== "GET" && request.method !== "HEAD") {
       return textResponse(405, "Method Not Allowed", { Allow: "GET, HEAD" });
     }
+    const tick = createTick();
     const [live, ready] = await Promise.all([
-      allPass(liveness, request),
-      request.path === LIVENESS_PATH ? true : allPass(readiness, request),
+      allPass(liveness, request, tick),
+      request.path === LIVENESS_PATH ? true : allPass(readiness, request, tick),
     ]);
     const word = live ? (ready ? "ok" : "unready") : "down";
     // The length is that of the word and its newline, which are ASCII.

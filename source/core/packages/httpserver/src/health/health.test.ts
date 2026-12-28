@@ -276,6 +276,31 @@ describe("createHealthStage", () => {
     expect(check).toHaveBeenCalledTimes(1);
   });
 
+  it("polls every check a probe waits for on one timer, and shares it with no other probe", async () => {
+    const time = createManualTime();
+    const after = (ms: number, outcome: HealthCheck): HealthCheck => {
+      return async (ctx, signal) => {
+        await time.scheduler.sleep(ms);
+        await outcome(ctx, signal);
+      };
+    };
+    const probe = stageOf({ a: after(60, pass), b: after(120, pass) }, { c: after(180, fail), d: after(240, pass) }, time);
+
+    const answers = [probe()];
+    const running = time.pendingSleeps;
+    answers.push(probe());
+    expect(time.pendingSleeps).toBe(running + 1);
+    answers.push(probe({ path: "/livez" }));
+    expect(time.pendingSleeps).toBe(running + 2);
+    await time.advance(50);
+    expect(time.pendingSleeps).toBe(running + 2);
+    await time.advance(200);
+
+    const bodies = await Promise.all((await Promise.all(answers)).map((response) => response.text()));
+    expect(bodies).toEqual(["unready\n", "unready\n", "ok\n"]);
+    expect(time.pendingSleeps).toBe(0);
+  });
+
   it("replaces a run that never settles by one run after 3 seconds, and ignores its late outcome", async () => {
     const time = createManualTime();
     // Stands for a host that stopped the first run: neither its check nor its time limit ends.
