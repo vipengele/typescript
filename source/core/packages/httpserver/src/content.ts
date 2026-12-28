@@ -1,5 +1,5 @@
 /** What the request and the response side share: the media types of a `content`, and a JSON body. */
-import { readJson, type ReadRefusal, type ReadResult, type Schema } from "@vipengele/ts-core-jsonschema";
+import { type ReadRefusal, type ReadResult, readJson, type Schema } from "@vipengele/ts-core-jsonschema";
 import { isObject } from "./document/json";
 import type { DeclaredMediaType } from "./document/operations";
 import type { CompiledSchemas } from "./document/read-documents";

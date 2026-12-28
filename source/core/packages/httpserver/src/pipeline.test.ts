@@ -754,7 +754,7 @@ describe("HttpServer.handle with a response to check", () => {
       path: "/to/https://[REDACTED]:[REDACTED]@example.com",
       operation_id: "getPet",
       keyword: "type",
-      location: "/age",
+      location: "/*",
     });
     expect(errorRecords()[0]?.error).toBeUndefined();
     expect(JSON.stringify(sink.records)).not.toContain("of-the-response");

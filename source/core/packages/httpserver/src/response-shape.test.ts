@@ -106,6 +106,41 @@ describe("createResponseCheck", () => {
     expect(await refusal(answer(503, "application/problem+json"), put)).toBeUndefined();
   });
 
+  it.each<[string, unknown, string]>([
+    ["keeps a declared name", { age: "x" }, "/age"],
+    ["masks an undeclared name", { users: { "a@b.test": { age: "x" } } }, "/users/*/age"],
+    ["keeps an array index", { list: [0, "x"] }, "/list/1"],
+    ["masks an all-digit name of an object", { users: { "4111": { age: "x" } } }, "/users/*/age"],
+    ["masks a name with a slash and a tilde", { users: { "a/~b": { age: "x" } } }, "/users/*/age"],
+    ["keeps a declared name with a slash and a tilde", { "c/~d": "x" }, "/c~1~0d"],
+    ["keeps a name that is only required", { users: { u: { id: 1 } } }, "/users/*/id"],
+    ["keeps a name that is only a dependent requirement", { users: { u: { on: 1 } } }, "/users/*/on"],
+    ["keeps a name that only depends on another", { users: { u: { if: 1, on: "s" } } }, "/users/*/if"],
+  ])("%s in the location", async (_, body, location) => {
+    const integer = { type: "integer" };
+    const user = {
+      properties: { age: integer },
+      required: [],
+      dependentRequired: { if: ["on"] },
+      additionalProperties: { type: "string" },
+    };
+    const schema = {
+      properties: {
+        age: integer,
+        list: { items: integer },
+        "c/~d": integer,
+        users: { additionalProperties: user },
+      },
+      not: { required: ["id"] },
+    };
+    const read = readDocuments([{ ...document, paths: { "/a": { get: { responses: { "200": content("application/json", schema) } } } } }]);
+    const [operation] = read.operations as [DeclaredOperation];
+
+    await expect(createResponseCheck(read)(operation, answer(200, "application/json", JSON.stringify(body)))).rejects.toMatchObject({
+      location,
+    });
+  });
+
   it("gives a JSON body it has read as the same bytes, status and headers", async () => {
     const response = new Response(new TextEncoder().encode(' { "id" : 1 } '), {
       status: 200,

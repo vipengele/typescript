@@ -1,7 +1,8 @@
-import { judge } from "@vipengele/ts-core-jsonschema";
 import { VipengeleError } from "@vipengele/ts-core-common";
+import { type Failure, type JsonContainer, type JsonNode, judge, pointerTokens } from "@vipengele/ts-core-jsonschema";
 import { type ContentPlan, isJsonType, matchMedia, planContent, readJsonBytes } from "./content";
-import type { DeclaredOperation } from "./document";
+import type { CompiledSchemas, DeclaredOperation } from "./document";
+import { child } from "./document/json";
 import { mediaTypeOf } from "./document/walk";
 import { forbidsBody } from "./problem";
 import type { ServerDefinition } from "./server";
@@ -20,8 +21,10 @@ const RESPONSE_REFUSED_CODE = "httpserver.response";
  * - `utf-8`, `json`, `repeated-name`, `depth`: a JSON body that is not UTF-8, not JSON, repeats a name,
  *   or nests more than 1000 levels.
  *
- * `location` is the JSON Pointer in the body of what is refused, and empty for the whole of it. Neither
- * the message nor a member holds a value of the response, so all of them may reach a log.
+ * `location` is the JSON Pointer in the body of what is refused, and empty for the whole of it. A member
+ * name the schemas of the document do not declare is `*` in it, since a name of the response can be data, as
+ * in a map keyed by e-mail address. Neither the message nor a member holds a value or such a name, so all of
+ * them may reach a log.
  */
 export class ResponseRefusedError extends VipengeleError {
   readonly code = RESPONSE_REFUSED_CODE;
@@ -60,6 +63,7 @@ export function createResponseCheck({
       new Map(operation.responses.map(({ status, content }) => [status, planContent(schemas, operation.document, content)])),
     ]),
   );
+  const declared = schemas.map(declaredNames);
 
   return async (operation, response) => {
     const { status, headers } = response;
@@ -98,11 +102,40 @@ export function createResponseCheck({
     }
     const judgement = media.schema === undefined ? undefined : judge(media.schema, read.root);
     if (judgement?.valid === false) {
-      const [first] = judgement.failures;
-      return refuse(first?.keyword as string, first?.pointer);
+      const [first] = judgement.failures as [Failure];
+      return refuse(first.keyword, maskedPointer(read.root, first.pointer, declared[operation.document] as ReadonlySet<string>));
     }
     return new Response(bytes, response);
   };
+}
+
+/** The member names that `properties`, `required` and `dependentRequired` of the schemas of a document hold. */
+function declaredNames(schemas: CompiledSchemas): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const { properties, required = [], dependentRequired } of schemas.values()) {
+    for (const list of [properties?.keys() ?? [], required, dependentRequired?.keys() ?? [], ...(dependentRequired?.values() ?? [])]) {
+      for (const name of list) {
+        names.add(name);
+      }
+    }
+  }
+  return names;
+}
+
+/**
+ * `pointer`, which names a value under `root`, with `*` for each member name that is not in `declared`. The
+ * value a token is of tells an index from a name, which can be all digits.
+ */
+function maskedPointer(root: JsonNode, pointer: string, declared: ReadonlySet<string>): string {
+  let node = root;
+  let masked = "";
+  for (const token of pointerTokens(pointer)) {
+    const container = node as JsonContainer;
+    const isIndex = container.kind === "array";
+    masked = child(masked, isIndex || declared.has(token) ? token : "*");
+    node = (isIndex ? container.items[Number(token)] : container.members.get(token)) as JsonNode;
+  }
+  return masked;
 }
 
 /**
