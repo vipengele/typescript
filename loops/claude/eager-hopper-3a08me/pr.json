@@ -3169,9 +3169,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The report after the commit throws only if the warn target does. The default is console.warn, no shipped source calls setWarnTarget, and no document shows a throwing one.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/observability/src/logger/logging.ts:44-50",
@@ -3380,9 +3381,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:logging-rule-loosened",
+      "check_reason": "Harm needs a logging policy that matches code and an error whose code is a secret; only tests and the HTTP body logger's OAuth policy match it, and neither reaches a Host.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/redaction/src/secret-keys.ts:3-17",
@@ -3432,9 +3434,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model",
+      "check_reason": "The code half is c4c9bbda4f5b. The quoted text is the operator's own wrong-type binding, shown only on the operator's console, as docs/guides/config.md documents.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/redaction/src/secret-keys.ts:3-17",
@@ -3658,13 +3661,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "dbc27749795d0525e656b39b818d1fda6ba72cf8",
-    "pass": 2,
-    "review_base": null,
-    "started": "2026-12-28T06:58:46Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "a4b0abffee489b9b0f810a63185d03daf72b88ef",
   "phase": "pr",
   "steps": [
@@ -3710,6 +3707,21 @@
       "pass": 2,
       "recorded": "2026-12-28T06:58:35Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "c2ef56fc5884",
+        "c4c9bbda4f5b",
+        "c79afdea126c"
+      ],
+      "head_after": "dbc27749795d0525e656b39b818d1fda6ba72cf8",
+      "head_before": "dbc27749795d0525e656b39b818d1fda6ba72cf8",
+      "pass": 2,
+      "recorded": "2026-12-28T06:59:47Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
