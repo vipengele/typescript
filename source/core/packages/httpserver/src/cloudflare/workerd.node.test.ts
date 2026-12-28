@@ -253,8 +253,9 @@ test("HEAD answers as GET does, without the body", async () => {
 });
 
 test("a request body nobody reads does not break the answer", async () => {
-  // Past about 1 MiB workerd closes the connection on a body left unread, whatever the Worker does.
-  const upload = () => fetch(`${url}/upload`, { method: "POST", body: new Uint8Array(512 * 1024) });
+  // workerd may close the connection on an unread body while the client still writes it, which fails the
+  // fetch. A body the socket buffers take whole is written before that.
+  const upload = () => fetch(`${url}/upload`, { method: "POST", body: new Uint8Array(64 * 1024) });
 
   expect(await (await upload()).json()).toBe("unread");
   expect(await (await upload()).json()).toBe("unread");
