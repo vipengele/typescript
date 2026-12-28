@@ -253,6 +253,46 @@ describe("shutdown", () => {
     expect(sink.records).toEqual([]);
   });
 
+  test("logs the error of a second service that fails with the error of the first", async () => {
+    const host = hostWith();
+    const broken = new Error("pool closed");
+    const first = obedientService("first");
+    const second = obedientService("second");
+    host.add(first);
+    host.add(second);
+    const run = running(host);
+    await settle();
+
+    first.finishing.reject(broken);
+    second.finishing.reject(broken);
+    await settle();
+
+    expect(run).toEqual({ outcome: "rejected", error: broken });
+    expect(logged()).toEqual([later("pool closed", "second")]);
+  });
+
+  test("logs once the error of a later service whose stop returns its done", async () => {
+    const host = hostWith();
+    const broken = new Error("broken");
+    const first = obedientService("first");
+    const second = testService("second");
+    second.ready();
+    second.stop = () => {
+      second.finishing.reject(new Error("stuck"));
+      return second.done;
+    };
+    host.add(first);
+    host.add(second);
+    const run = running(host);
+    await settle();
+
+    first.finishing.reject(broken);
+    await settle();
+
+    expect(run).toEqual({ outcome: "rejected", error: broken });
+    expect(logged()).toEqual([later("stuck", "second")]);
+  });
+
   test("on a rejected start neither stops that service nor waits for it, and starts no other", async () => {
     const host = hostWith();
     const broken = new Error("port taken");

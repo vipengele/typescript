@@ -48,6 +48,8 @@ interface HostedService {
   state: "waiting" | "starting" | "started" | "refused" | "stopping";
   /** Whether `done` has resolved. */
   finished: boolean;
+  /** The error the service last failed with. */
+  failure: { readonly error: unknown } | undefined;
 }
 
 /** One Ctrl-C can arrive twice, from the terminal and from a parent such as `npm run` that forwards it. */
@@ -95,9 +97,9 @@ export class ServiceRun {
         () => {
           hosted.finished = true;
         },
-        (error: unknown) => this.#fail(error, { service: service.name }),
+        (error: unknown) => this.#fail(error, hosted),
       );
-      const hosted: HostedService = { service, settled, state: "waiting", finished: false };
+      const hosted: HostedService = { service, settled, state: "waiting", finished: false, failure: undefined };
       return hosted;
     });
   }
@@ -140,7 +142,7 @@ export class ServiceRun {
         (error: unknown) => {
           if (hosted.state === "starting") {
             hosted.state = "refused";
-            this.#fail(error, { service: hosted.service.name });
+            this.#fail(error, hosted);
           }
         },
       );
@@ -154,7 +156,7 @@ export class ServiceRun {
       if (needsStop(hosted)) {
         hosted.state = "stopping";
         const stopped = attempt(() => hosted.service.stop(this.#forced.signal))
-          .catch((error: unknown) => this.#fail(error, { service: hosted.service.name }))
+          .catch((error: unknown) => this.#fail(error, hosted))
           .then(() => hosted.settled);
         await Promise.race([stopped, this.#forcedBegan]);
       }
@@ -162,13 +164,21 @@ export class ServiceRun {
   }
 
   /**
-   * The first failure is what the run rejects with; any later one, however late, is logged. The same
-   * error again is not another failure: a `stop` that returns the service's `done` rejects with it too.
+   * The first failure is what the run rejects with; any later one, however late, is logged. A service
+   * that reports the same error again has not failed again: a `stop` that returns the service's `done`
+   * rejects with it too. Two services that report the same error are two failures.
    */
-  #fail(error: unknown, attributes?: { readonly service: string }): void {
+  #fail(error: unknown, hosted?: HostedService): void {
+    if (hosted !== undefined) {
+      if (hosted.failure !== undefined && hosted.failure.error === error) {
+        return;
+      }
+      hosted.failure = { error };
+    }
     if (this.#failure === undefined) {
       this.#failure = { error };
-    } else if (error !== this.#failure.error) {
+    } else {
+      const attributes = hosted && { service: hosted.service.name };
       this.#options.logger.error(this.#options.context, "host failure after the first", error, attributes);
     }
     this.#beginShutdown();
