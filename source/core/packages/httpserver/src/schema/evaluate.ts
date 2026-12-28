@@ -299,14 +299,20 @@ function brokenNumberAssertion(schema: SchemaObject, text: string): string | und
 
 function brokenStringAssertion(schema: SchemaObject, value: string): string | undefined {
   const { minLength, maxLength, pattern, format } = schema;
-  const bounded = minLength !== undefined || maxLength !== undefined;
+  // A text over `maxLength` never reaches the pattern, whose backtracking grows with the text.
+  if (minLength !== undefined || maxLength !== undefined) {
+    const broken = brokenSize(schema, codePointsIn(value), "minLength", "maxLength");
+    if (broken !== undefined) {
+      return broken;
+    }
+  }
   if (pattern?.test(value) === false) {
     return unsatisfied("pattern");
   }
   if (format?.(value) === false) {
     return unsatisfied("format");
   }
-  return bounded ? brokenSize(schema, codePointsIn(value), "minLength", "maxLength") : undefined;
+  return undefined;
 }
 
 function brokenArrayAssertion(schema: SchemaObject, items: readonly JsonNode[], identities: Identities): string | undefined {

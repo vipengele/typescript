@@ -292,6 +292,19 @@ describe("the bound on work", () => {
     expect([calls(10), calls(1000)]).toEqual([10, 1000]);
   });
 
+  it("gives a string over maxLength to neither the pattern nor the format", () => {
+    const pattern = /.*x.*x.*y/u;
+    const test = vi.spyOn(pattern, "test");
+    const format = vi.fn(() => true);
+
+    expect(judge({ maxLength: 64, pattern, format }, read(`"${"x".repeat(100)}"`))).toEqual({
+      valid: false,
+      failures: [{ pointer: "", message: 'does not satisfy "maxLength"' }],
+    });
+    expect(test).not.toHaveBeenCalled();
+    expect(format).not.toHaveBeenCalled();
+  });
+
   it("does not go through the properties of a schema for each small object", () => {
     let reads = 0;
     class Counted extends Map<string, Schema> {
