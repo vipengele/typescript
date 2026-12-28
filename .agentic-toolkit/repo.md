@@ -204,6 +204,22 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `process.env` or `process.argv`. It depends on `@vipengele/ts-core-common` and on `yaml`, which
     only `./file` imports and which is the first third-party runtime dependency in `source/core`.
     The umbrella does not re-export it.
+  - `packages/host` — `@vipengele/ts-core-host`: one Host per service that loads its configuration,
+    sets up logging, starts the Root Context and runs its Hosted Services (ADR-0047).
+    `Host.create` sets up at once: `defaults`, a `file` layer, the environment under `envPrefix` and
+    the arguments, a later one winning, with `logging.level` (`info`) and `logging.format` (`auto`,
+    `text`, `json`), also `--log-level` and `--log-format`; then `ExecutionContext.start` runs
+    `initialise` and configures the logger, so a failed set-up leaves logging untouched. `VPG_LOG`
+    from the Host's environment is applied last, and a `logging(builder, { configuration,
+    consoleSink })` callback adds every sink. `default: false` gives the Host a provider of its own
+    and leaves the root alone. `add(service)` and `run()` start each `Service` (`name`, `start`,
+    `done`, `stop(forced)`) in order and stop them in reverse within `gracePeriodMs` on a failure,
+    SIGINT or SIGTERM, then flush the sinks that have a `flush` for up to 2 seconds; the Host never
+    ends the process. `Host.forWorker` sets up on the first `handle(bindings, next)`, answers a
+    detail-free 500 when that fails, and flushes nothing. `HostError` (`host.not-ready`,
+    `host.no-service`, `host.already-running`, `host.grace-expired`, `host.interrupted`) has
+    `isHostError`. It depends on `@vipengele/ts-core-common`, `@vipengele/ts-core-config` and
+    `@vipengele/ts-core-observability`, and the umbrella does not re-export it.
   - `packages/httpserver` — `@vipengele/ts-core-httpserver`: an HTTP server that binds OpenAPI 3.1
     documents to handlers and serves their operations and its health endpoints, nothing else
     (ADR-0044, ADR-0047). It is `"private": true`, so the release workflow does not publish it.
@@ -272,9 +288,9 @@ Every package runs unchanged in the browser and in Node 24+. `vitest.shared.ts` 
 `*.test.ts` in both a `node` and a `chromium` Vitest project; a suite that only makes sense in one
 runtime is named `*.node.test.ts` or `*.browser.test.ts`. Coverage is the union of both runs.
 Runtime-specific code is chosen by feature detection or conditional `exports`, never by assuming
-`window` or `process` exists. workerd is exercised for `ts-core-auth`, `ts-core-httpserver` and
-`ts-core-observability` alone, each by a `*.node.test.ts` test that runs the built package in the
-`workerd` binary.
+`window` or `process` exists. workerd is exercised for `ts-core-auth`, `ts-core-host`,
+`ts-core-httpserver` and `ts-core-observability` alone, each by a `*.node.test.ts` test that runs the
+built package in the `workerd` binary.
 `@vipengele/ts-core-common/runtime` (`detectRuntime`,
 `detectCapability`) is where that detection lives.
 

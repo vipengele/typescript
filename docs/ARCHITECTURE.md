@@ -24,6 +24,7 @@ flowchart LR
   resilience --> common
   auth --> common
   config --> common
+  host --> config & observability & common
 ```
 
 | Where | Purpose | Depends on |
@@ -35,6 +36,7 @@ flowchart LR
 | `source/core/packages/http` | the client and its **Filter Chain**, OAuth2 in `src/auth`, `./response-cache`, `./logging` and `./otel` | `common`, `redaction`, `resilience`; `observability` as an optional peer |
 | `source/core/packages/auth` | verification of incoming identity tokens, one sub-path per provider | `common` |
 | `source/core/packages/config` | typed configuration from defaults, the environment and arguments; `./file` adds a YAML file | `common`; `yaml`, from `./file` only |
+| `source/core/packages/host` | the **Host**: configuration, logging, the Root Context and **Hosted Service**s, for a Node process or a Worker | `common`, `config`, `observability` |
 | `source/core/packages/openapi-client` | the **OpenAPI Client**: the **API Shape** types, their openapi-typescript adapter and the request builder over an application's `HttpClient` | `common`, `http` |
 | `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, routing, refusals, health, `./cloudflare` and `./otel`; private, so not published | `common`, `redaction`, `observability` |
 | `source/ts/packages/ts` | re-exports, and no code of its own | `common`, `redaction`, `resilience`, `http`, `openapi-client` |
@@ -80,6 +82,9 @@ with security in effect.
 - **Invariant:** `auth` depends only on `common`, and the umbrella does not re-export it. (ADR 0042)
 - **Invariant:** `config` never reads `process.env` or `process.argv`, and only its `./file` imports
   `yaml`. (ADR 0047, `config/src/file/isolation.node.test.ts` holds the second half)
+- **Invariant:** `host` depends on no server and no **Server Adapter**. An adapter that runs a server
+  under a Host depends on `host`, never the reverse, and the core of `httpserver` depends on neither.
+  (ADR 0047, `adr/0047-a-host-runs-a-service-and-a-worker-host-sets-up-on-its-first-request.md`)
 - **Invariant:** the umbrella lists each name it re-exports, never `export *`. (ADR 0036)
 - **Invariant:** state every copy of a package must share is behind a `Symbol.for` slot on
   `globalThis`, and an object another copy may touch keeps its state under `Symbol.for` keys.
@@ -101,7 +106,9 @@ at IndexedDB (the **Offline Queue** and the **Response Store**), at `localStorag
 automatic breadcrumbs wrap. Requests come in at `HttpServer.handle` (`httpserver/src/pipeline.ts`).
 `config` meets the outside at the YAML file its `./file` reads through
 `process.getBuiltinModule("node:fs")`, and at the environment and command-line arguments, which the
-application reads and hands to a layer. What crosses each is in the [threat model](THREAT_MODEL.md).
+application reads and hands to a layer. `host` reads the environment and arguments of a Node process,
+listens for its SIGINT and SIGTERM, and takes a Worker's bindings from `handle`. What crosses each is
+in the [threat model](THREAT_MODEL.md).
 
 ## Cross-cutting concerns
 
