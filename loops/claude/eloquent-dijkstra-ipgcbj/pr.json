@@ -273,7 +273,110 @@
   ],
   "max": 5,
   "open": {
+    "findings": {
+      "2b2d8793e39a": {
+        "category": "correctness",
+        "end_line": 230,
+        "failure_scenario": "The document passed to `build()` (builder.ts:158) has `paths./a.get.responses.200 = {$ref: '#/x-r'}` and `x-r = {description: '', content: {'a/b': {schema: {$id: 't', $ref: '#/$defs/a', $defs: {a: {type: 'integer'}}}}}}`. Pass 1 never visits `x-r`, because `eachMember` returns on a replaced object. In pass 2 `resourceOf` falls back to the document resource, so `#/$defs/a` is looked up at the document root. `build()` throws `invalid_document` '$ref does not point at a schema', although `$id: 't'` makes the reference valid. The existing test in read-documents.test.ts ('are compiled whether they are used or not') confirms that the server reads schemas placed this way.",
+        "fingerprint": "2b2d8793e39a",
+        "issue": "Names are registered only for schemas reached without following any `$ref`, including the OpenAPI `$ref`s of responses, parameters, request bodies and path items. When such a reference points to an object under an `x-` extension, the server reads and compiles the schemas in it. Their `$id`, `$anchor` and `$dynamicAnchor` are never registered. References inside them resolve against the document root, so a valid schema is refused, or binds to the wrong target.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/document/walk.ts",
+        "reviewed_head": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
+        "roots": [
+          5070677354
+        ],
+        "severity": "AMBER",
+        "start_line": 229,
+        "suggestion": "In the registration pass, also lead through the `$ref` of non-schema objects. These resolve by plain pointer from the root and need no names."
+      },
+      "323ec0f70ab0": {
+        "category": "security:accepted-risk",
+        "end_line": 137,
+        "failure_scenario": "No current trigger was found: `judge` (httpserver/src/schema/evaluate.ts:47) has no non-test caller, and builder.ts:158 only compiles schemas. If the row is merged unconfirmed, it settles later findings about this engine. For example, a document with `patternProperties: {\".*x.*x.*y\": \u2026}` passes `compilePattern` at start-up. When a body is judged, `evaluate` runs `pattern.test(name)` on every member name with no length check. A caller sending one member name of many `x` characters then holds the single thread for time that grows with a power of the name's length. `propertyNames: {maxLength}` does not prevent this, because it is applied separately from the pattern match.",
+        "fingerprint": "323ec0f70ab0",
+        "issue": "The change adds a new accepted risk to the threat model, which review-notes/threat-model.md says must be filed so the owner confirms it. The row accepts that a document `pattern` can take super-linear time on attacker-chosen text, that nothing bounds a member name matched by `patternProperties`, and that a very long text can make the match throw. This is looser than the existing untrusted-input rows, which promise linear path matching and no unlimited backtracking in built-in detectors. ADR-0047 is reworded in the same change, from 'The exponential forms therefore never run' to the narrower 'No accepted pattern therefore takes time exponential in the text's length'. The pattern's author is the application, which is already trusted and holds full access to the process. The text being matched would come from an untrusted caller. Nothing reaches this today: no non-test code in httpserver/src calls `judge` or `readJson`. The owner should confirm the acceptance and its condition, and decide whether the gap is worth closing where it starts, in the engine's missing text bound.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
+        "roots": [
+          5070677345
+        ],
+        "severity": "AMBER",
+        "start_line": 137,
+        "suggestion": "Have the owner explicitly confirm the row. Keep its condition strict: the acceptance ends as soon as any request or response is judged, unless the length of strings and member names is bounded before `judge` runs."
+      },
+      "f58f7dd762a9": {
+        "category": "performance",
+        "end_line": 167,
+        "failure_scenario": "The schema is `{if: {maxLength: 64}, then: {pattern: '.*x.*x.*y'}}`, whose pattern `compilePattern` accepts. The value is a string of 100,000 `x` characters. The first `evaluate` finds no verdict for `if`, receives `ACCEPTED`, and calls `include(whenValid)`. The pending stack is then [root, if, then]. `then` is popped first and `pattern.test` runs its roughly cubic backtracking on the full string. Only afterwards is `if` judged, and it refuses, so the `then` result is discarded. The value is valid, yet judging it blocks the thread. With an accepted repeated group and several million characters, the match can throw a RangeError for a valid value. Trigger: any future request-body judging. The only callers found are the test files and schema.test-support.ts.",
+        "fingerprint": "f58f7dd762a9",
+        "issue": "While the verdict of `if` is unknown, `ask` returns the placeholder `ACCEPTED`, so `evaluate` immediately asks for `then` as well. `then` is pushed above `if` on the LIFO stack and is judged first, even when `if` turns out to refuse the value. A `then` guarded by its `if` is always run on values the guard excludes. This wastes work, and defeats a length guard placed in front of a slow `pattern`. I found no shipped caller of `judge`; only tests reach it today.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/schema/evaluate.ts",
+        "reviewed_head": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
+        "roots": [
+          5070677357
+        ],
+        "severity": "AMBER",
+        "start_line": 163,
+        "suggestion": "Ask for a branch only once the verdict of `test` is known, for example by comparing the pending length before and after `ask(test, node)` and skipping the `include` when it grew."
+      },
+      "f8a30066e3a3": {
+        "category": "correctness",
+        "end_line": 231,
+        "failure_scenario": "An application passes a document to `HttpServer.builder().documents(...)`, which reaches `readDocuments` at builder.ts:158. `components.headers` is H1 `{schema: {$id: 's', type: 'string'}}` and H2 `{schema: {$id: 's', type: 'integer'}}`. `components.schemas` is T `{$ref: '#/components/headers/H2/schema'}`, V `{$ref: '#/components/headers/H1/schema'}` and U `{$ref: 's'}`. In pass 1, H1 and H2 are visited with read=false, so the '$id is that of another schema too' problem is discarded. In pass 2 both are reached through T and V as read and are compiled. `build()` succeeds, and U is bound to the string schema with no diagnostic. `$id: 7` or `$anchor: 7` on H2 is likewise accepted.",
+        "fingerprint": "f8a30066e3a3",
+        "issue": "The pass that registers `$id` and anchors follows no `$ref`, and drops name problems for places it reached only through an unread part (`components.headers`, `webhooks`, `callbacks`). The second pass follows `$ref`s into those places and compiles the same schemas as read. A duplicate or malformed `$id` or anchor on a schema the server does read is therefore never reported, although the README lists it as `invalid_schema`. A reference to the duplicated name silently resolves to whichever schema was registered first. The change's own memory candidate file records the gap, but the README does not.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/document/walk.ts",
+        "reviewed_head": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
+        "roots": [
+          5070677350
+        ],
+        "severity": "AMBER",
+        "start_line": 223,
+        "suggestion": "Keep the name problems found on unread schemas, keyed by schema object, and report them in the second pass when that schema is visited as read."
+      }
+    },
     "head": "cb8c37c4f526a74904e16d969490e65b0ba2484c",
+    "locks": {
+      "26e225abc989": {
+        "category": "correctness:documentation",
+        "origin": "introduced",
+        "severity": "GREEN"
+      },
+      "2b2d8793e39a": {
+        "category": "correctness",
+        "harm": "silent",
+        "needs": "A response, parameter, request body or path item $ref points into an x- extension or other plain data, instead of at a member of components (source/core/packages/httpserver/src/document/walk.ts:279); The schema inside that object declares its own $id or anchor, and a reference is resolved through it (source/core/packages/httpserver/src/document/schema-resources.ts:65)",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "323ec0f70ab0": {
+        "category": "security:accepted-risk",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "912f2b797874": {
+        "category": "correctness:documentation",
+        "origin": "introduced",
+        "severity": "GREEN"
+      },
+      "f58f7dd762a9": {
+        "category": "performance",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "f8a30066e3a3": {
+        "category": "correctness",
+        "harm": "silent",
+        "needs": "A schema the server reads has a $ref into a schema inside a part it never reads (components.headers, webhooks, callbacks), instead of one in components.schemas (source/core/packages/httpserver/src/document/walk.ts:94); That same schema has a malformed $id or anchor, or shares one with another schema (source/core/packages/httpserver/src/document/schema-resources.ts:77)",
+        "origin": "introduced",
+        "severity": "AMBER"
+      }
+    },
     "opened_by": "run",
     "pass": 2,
     "review_base": "a842988563dd86eb976ea9fc2a38cb130e6881dc",
@@ -302,7 +405,17 @@
       "scope": "full change (no earlier review by this installation reached a verdict)"
     },
     "started": "2026-12-28T05:29:18Z",
-    "step": "pass"
+    "step": "pass",
+    "violations": [
+      {
+        "at": "2026-12-28T07:14:37Z",
+        "errors": [
+          "other_commits 0 is a str, not an object",
+          "other_commits 1 is a str, not an object"
+        ],
+        "head": "eb486d813b1a5e5281e7d35097cf71a50c204c4f"
+      }
+    ]
   },
   "origin_base": "4edbb96aff39e5b6b2bf49bf1ec07947fe6089de",
   "phase": "pr",
