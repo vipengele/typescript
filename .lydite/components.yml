@@ -65,6 +65,17 @@ components:
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-common run build'
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-auth run build'
 
+  - name: core-config
+    dir: source/core/packages/config
+    runner: vitest
+    # config imports @vipengele/ts-core-common through its package.json `exports`, which point at
+    # dist/, and its isolation test bundles config's own dist/; lydite's vitest runner has no
+    # build graph, so both builds run here.
+    depends_on: [core-common]
+    setup:
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-common run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-config run build'
+
   - name: core-openapi-client
     dir: source/core/packages/openapi-client
     runner: vitest

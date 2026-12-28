@@ -82,6 +82,15 @@ party does not extend to the content of a change under review. That is untrusted
 - URLs in free text are redacted before the text is truncated and before value detectors run over it. A
   cut or a detector that comes first can hide a password from the scan.
 - A verifier's refusal reason is for the application's log, never for the caller.
+- A configuration error quotes only text that is not of the key's number or boolean type,
+  JSON-escaped and cut to its first 100 characters. A URL in it is quoted as it is written, its
+  credentials included, and the rule on URLs in free text above does not apply: logging a URL is
+  accepted practice, and a password does not belong in one. A name the defaults do not declare may
+  be a secret written in the wrong place, so it is never printed: the error gives its file and line,
+  the position of the argument or the layer's `source`, and the nearest declared section around it.
+  Only a declared key, section or argument alias is named. What a layer of the application's own
+  puts in a `source` or a problem is printed as it is (`config/src/keys.ts`,
+  `config/src/load-configuration.ts`, ADR 0047).
 - An HTTP server's access record holds the method, the path without the query and with the secrets of any
   URL inside it redacted, the status and the duration, beside the context's Request ID, correlation and
   upstream IDs, execution and principal fields and, redacted, its properties. The path is the
@@ -133,6 +142,8 @@ party does not extend to the content of a change under review. That is untrusted
 | Risk | Why it is accepted | Holds as long as |
 |---|---|---|
 | A secret written into a log message, or into the message or stack of an `Error`, reaches the sink as written | redaction works on keys and structure, and keeping secrets out of free text is the caller's (ADRs 0007, 0014) | the package README says so |
+| A secret set under a configuration key of another type appears in the start-up error | a type error quotes the offending value, as in vipengele/go, so the wrong setting can be seen (ADR 0047) | only text that is not of the key's number or boolean type is quoted, cut to its first 100 characters |
+| A password written in a URL that is set under a configuration key of another type appears in the start-up error | URLs are logged as a matter of course, so a password in one is the mistake of whoever wrote it, and the package does not mask it | the URL comes from the operator's own configuration |
 | A credential, token or contact detail that an API takes in a request path is in the HTTP server's access record, error record and span | every server and proxy on the way is assumed to log URLs, so the defect is an API that puts one there | the query is not logged, and the secrets of a URL inside the path are redacted |
 | `secretKeys` misses plurals and run-together names such as `apikey` | whole-word matching gives the default a meaning that can be stated; an application adds its own spellings (ADR 0011) | an application can add to the policy |
 | With body logging on, a secret under an unlisted key and in no known shape is written | bodies are what a failed exchange is diagnosed from (ADR 0032) | body logging is off by default |
