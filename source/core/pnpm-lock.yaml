@@ -312,6 +312,24 @@ importers:
         specifier: workspace:*
         version: link:../common
 
+  packages/ts:
+    dependencies:
+      '@vipengele/ts-core-common':
+        specifier: workspace:*
+        version: link:../common
+      '@vipengele/ts-core-http':
+        specifier: workspace:*
+        version: link:../http
+      '@vipengele/ts-core-openapi-client':
+        specifier: workspace:*
+        version: link:../openapi-client
+      '@vipengele/ts-core-redaction':
+        specifier: workspace:*
+        version: link:../redaction
+      '@vipengele/ts-core-resilience':
+        specifier: workspace:*
+        version: link:../resilience
+
 packages:
 
   '@babel/helper-string-parser@7.29.7':

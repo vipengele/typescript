@@ -19,9 +19,9 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/vipengele/typescript.git",
-    "directory": "source/ts/packages/ts"
+    "directory": "source/core/packages/ts"
   },
-  "homepage": "https://github.com/vipengele/typescript/tree/main/source/ts/packages/ts#readme",
+  "homepage": "https://github.com/vipengele/typescript/tree/main/source/core/packages/ts#readme",
   "bugs": "https://github.com/vipengele/typescript/issues",
   "exports": {
     ".": {
@@ -40,10 +40,10 @@
     "test": "vitest run --coverage"
   },
   "dependencies": {
-    "@vipengele/ts-core-common": "0.2.1",
-    "@vipengele/ts-core-http": "0.2.1",
-    "@vipengele/ts-core-openapi-client": "0.2.1",
-    "@vipengele/ts-core-redaction": "0.2.1",
-    "@vipengele/ts-core-resilience": "0.2.1"
+    "@vipengele/ts-core-common": "workspace:*",
+    "@vipengele/ts-core-http": "workspace:*",
+    "@vipengele/ts-core-openapi-client": "workspace:*",
+    "@vipengele/ts-core-redaction": "workspace:*",
+    "@vipengele/ts-core-resilience": "workspace:*"
   }
 }

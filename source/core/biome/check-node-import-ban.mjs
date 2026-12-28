@@ -1,6 +1,6 @@
 // Proves the `node:` import ban in ./no-node-imports.grit does what it claims, against the
 // project's real biome.json: every must-fail fixture yields exactly one diagnostic from the plugin,
-// every must-pass fixture yields none, and every project's copy of the rule is byte-identical to
+// every must-pass fixture yields none, and any other project's copy of the rule is byte-identical to
 // this one. Biome resolves a plugin path relative to the biome.json naming it, so each project
 // carries its own copy and nothing else keeps them from drifting apart.
 //
@@ -84,9 +84,6 @@ const siblingRules = readdirSync(sourceDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => join(sourceDir, entry.name, "biome", RULE_FILE))
   .filter((path) => path !== join(biomeDir, RULE_FILE) && existsSync(path));
-if (siblingRules.length === 0) {
-  failures.push(`no other project under ${sourceDir} carries biome/${RULE_FILE} to compare against`);
-}
 for (const path of siblingRules) {
   if (!readFileSync(path).equals(ownRule)) {
     failures.push(

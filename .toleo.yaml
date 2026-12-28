@@ -1,0 +1,45 @@
+# Each package is released on its own version, by toleo (ADR-0049). A package that is published
+# must be listed here: toleo-validate refuses a release while one is missing.
+version: 1
+defaults:
+  # A release of a package is a patch release of every package that depends on it: `workspace:*`
+  # is packed as an exact pin, so a dependent left behind would keep the old version.
+  bump_on: all
+  initial_version: v0.3.0
+pipeline:
+  stages:
+    ship:
+      permissions:
+        # npm trusted publishing exchanges this token for a publish credential.
+        id-token: write
+modules:
+  - path: source/core/packages/common
+    language: typescript
+    bootstrap_sha: 9484f4dd397fbd3b3cff9fb5ce8591f384601f94
+  - path: source/core/packages/redaction
+    language: typescript
+    bootstrap_sha: 9484f4dd397fbd3b3cff9fb5ce8591f384601f94
+  - path: source/core/packages/resilience
+    language: typescript
+    bootstrap_sha: 9484f4dd397fbd3b3cff9fb5ce8591f384601f94
+  - path: source/core/packages/observability
+    language: typescript
+    bootstrap_sha: 9484f4dd397fbd3b3cff9fb5ce8591f384601f94
+  - path: source/core/packages/http
+    language: typescript
+    bootstrap_sha: 9484f4dd397fbd3b3cff9fb5ce8591f384601f94
+  - path: source/core/packages/openapi-client
+    language: typescript
+    bootstrap_sha: 9484f4dd397fbd3b3cff9fb5ce8591f384601f94
+  - path: source/core/packages/auth
+    language: typescript
+    bootstrap_sha: 9484f4dd397fbd3b3cff9fb5ce8591f384601f94
+  - path: source/core/packages/config
+    language: typescript
+    bootstrap_sha: 9484f4dd397fbd3b3cff9fb5ce8591f384601f94
+  - path: source/core/packages/host
+    language: typescript
+    bootstrap_sha: 9484f4dd397fbd3b3cff9fb5ce8591f384601f94
+  - path: source/core/packages/ts
+    language: typescript
+    bootstrap_sha: 9484f4dd397fbd3b3cff9fb5ce8591f384601f94
