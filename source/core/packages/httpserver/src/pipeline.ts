@@ -7,8 +7,9 @@ import type { HttpRequest, HttpResponse } from "./handler";
 import { createHealthStage, HEALTH_PATHS } from "./health/health";
 import { forbidsBody, isFinalStatus, problemResponse } from "./problem";
 import { createRequestContext, entryPointOf } from "./request-context";
+import { createRequestCheck } from "./request-shape";
 import { createMatcher, type Match } from "./routing/matcher";
-import { decodePath, isEscapedWell, pathOfTarget } from "./routing/target";
+import { decodePath, isEscapedWell, pathOfTarget, queryOfTarget } from "./routing/target";
 import type { ServerDefinition } from "./server";
 
 /** A request as a host received it. */
@@ -29,6 +30,7 @@ export type ServerRequest = {
  */
 export function createPipeline(definition: ServerDefinition): (request: ServerRequest) => Promise<Response> {
   const match = createMatcher(definition.operations);
+  const checkRequest = createRequestCheck(definition);
   const logger = definition.logger ?? Logging.logger("vipengele.httpserver");
   const health = createHealthStage({ liveness: definition.liveness, readiness: definition.readiness, logger });
   const secured = definition.operations.some(isSecured);
@@ -40,7 +42,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     method: string,
     path: string,
     found: Match | undefined,
-    waitUntil: ServerRequest["waitUntil"],
+    { target, headers, body, waitUntil }: ServerRequest,
   ): Promise<Response> {
     harden(path);
     // The health stage, ahead of authentication: a probe needs no credentials.
@@ -50,14 +52,11 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     authenticate();
     const { operation, params } = declared(found, secured);
     authorize(operation);
-    checkRequest();
+    // After authorization, so that the body of a refused caller is not read.
+    const values = await checkRequest(operation, { path: params, query: queryOfTarget(target), headers, body });
     const handler = definition.handlers.get(operationKey(operation.method, operation.template.path)) ?? definition.catchAll;
     const request: HttpRequest = {
-      path: params,
-      query: undefined,
-      header: undefined,
-      cookie: undefined,
-      body: undefined,
+      ...values,
       operation: {
         id: operation.id,
         method: operation.method,
@@ -70,7 +69,8 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     return checkResponse(toResponse(await (handler as NonNullable<typeof handler>)(context, request)));
   }
 
-  return async ({ method, target, headers, waitUntil }) => {
+  return async (sent) => {
+    const { method, target, headers } = sent;
     const record = startAccessRecord(logger);
     const path = pathOfTarget(target);
     const found = match(method, path);
@@ -86,7 +86,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
       logger.warn(context, "every request to a secured operation is answered 401: the server needs an authenticator and an authorizer");
     }
 
-    const answer = () => serve(context, method, path, found, waitUntil);
+    const answer = () => serve(context, method, path, found, sent);
     let response: Response;
     let failure: unknown;
     try {
@@ -160,9 +160,6 @@ function authorize(operation: DeclaredOperation): void {
 function unauthorized(): RequestRefusedError {
   return new RequestRefusedError({ status: 401, code: "unauthorized", message: "authentication required" });
 }
-
-/** The request shape stage: nothing of the request but its path parameters is read. */
-function checkRequest(): void {}
 
 /** The response shape stage: every response goes out as it is. */
 function checkResponse(response: Response): Response {

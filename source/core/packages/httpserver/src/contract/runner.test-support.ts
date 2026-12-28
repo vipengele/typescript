@@ -19,7 +19,7 @@ export const sendToHandle: Send = (server, { method, target, headers, body }) =>
 };
 
 /** The members of a case's `server` that the builder is configured with. A case with another cannot run. */
-const SUPPORTED_SERVER_MEMBERS: ReadonlySet<string> = new Set();
+const SUPPORTED_SERVER_MEMBERS: ReadonlySet<string> = new Set(["maxBodyBytes"]);
 
 export function unsupportedServerMembers({ server = {} }: ContractCase): string[] {
   return Object.keys(server).filter((name) => !SUPPORTED_SERVER_MEMBERS.has(name));
@@ -48,6 +48,9 @@ export async function runCase({ documents }: CaseFile, testCase: ContractCase, s
     for (const behaviour of testCase.handlers ?? []) {
       const [method, path] = behaviour.operation.split(" ") as [string, string];
       builder.handler(method, path, handlerOf(behaviour, false));
+    }
+    if (testCase.server?.maxBodyBytes !== undefined) {
+      builder.maxBodyBytes(testCase.server.maxBodyBytes as number);
     }
     if (testCase.catchAll !== undefined) {
       builder.catchAll(handlerOf(testCase.catchAll, true));

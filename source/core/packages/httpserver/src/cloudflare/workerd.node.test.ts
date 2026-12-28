@@ -59,7 +59,7 @@ const server = HttpServer.builder()
     });
     return new Response(body);
   })
-  .handler("POST", "/upload", async () => ({ body: "unread" }))
+  .handler("POST", "/upload", async () => ({}))
   .handler("GET", "/secured", async () => ({}))
   .handler("GET", "/records", async () => ({ body: sink.records }))
   .liveness("alive", () => {})
@@ -172,13 +172,13 @@ test("HEAD answers as GET does, without the body", async () => {
   expect(await response.text()).toBe("");
 });
 
-test("a request body nobody reads does not break the answer", async () => {
+test("a refused body left unread does not break the answer", async () => {
   // workerd may close the connection on an unread body while the client still writes it, which fails the
   // fetch. A body the socket buffers take whole is written before that.
   const upload = () => fetch(`${worker.url}/upload`, { method: "POST", body: new Uint8Array(64 * 1024) });
 
-  expect(await (await upload()).json()).toBe("unread");
-  expect(await (await upload()).json()).toBe("unread");
+  expect((await upload()).status).toBe(415);
+  expect((await upload()).status).toBe(415);
 });
 
 test("liveness answers ok, and a readiness check over its time limit makes readyz unready", async () => {

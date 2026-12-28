@@ -1,11 +1,11 @@
 import type { DeclaredOperation } from "../document";
-import { decodePath, escapePath, isEscapedWell } from "./target";
+import { escapePath, isEscapedWell } from "./target";
 
 /** What a declared path holds for a request. */
 export type Match = {
   /** `undefined` when the path does not declare the method. */
   readonly operation: DeclaredOperation | undefined;
-  /** The decoded path parameters of `operation` by name. */
+  /** The texts of the path parameters of `operation` by name, percent-encoded. */
   readonly params: Readonly<Record<string, string>>;
   /** The methods of the path, sorted. */
   readonly allow: readonly string[];
@@ -57,7 +57,7 @@ export function createMatcher(operations: readonly DeclaredOperation[]): Matcher
       }
       const operation = methods.get(method);
       // `fromEntries` defines own properties, so a parameter may be named `__proto__`.
-      const params = Object.fromEntries(operation?.template.names.map((name, i) => [name, decodePath(values[i] as string)]) ?? []);
+      const params = Object.fromEntries(operation?.template.names.map((name, i) => [name, values[i] as string]) ?? []);
       return { operation, params, allow };
     }
     return undefined;

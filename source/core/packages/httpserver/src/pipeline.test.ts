@@ -65,20 +65,20 @@ describe("HttpServer.handle", () => {
     expect(await response.json()).toEqual(["cat"]);
   });
 
-  it("gives the handler the decoded path, the operation and a context with a Request ID", async () => {
+  it("gives the handler the converted request, the operation and a context with a Request ID", async () => {
     const seen: unknown[] = [];
     const server = serverOf(async (ctx, got) => {
       seen.push(got, ctx.get(requestIdKey), ctx.entryPoint);
       return {};
     });
-    await server.handle(request("HEAD", "http://example.com/pets/a%2Fb?x=%zz"));
+    await server.handle(request("HEAD", "http://example.com/pets/a%2Fb"));
 
     const [got, requestId, entryPoint] = seen as [{ path: object }, string, string];
     expect(Object.entries(got.path)).toEqual([["__proto__", "a/b"]]);
     expect(got).toMatchObject({
-      query: undefined,
-      header: undefined,
-      cookie: undefined,
+      query: {},
+      header: {},
+      cookie: {},
       body: undefined,
       operation: { id: undefined, method: "GET", path: "/pets/{__proto__}", security: [] },
     });
@@ -460,7 +460,7 @@ describe("HttpServer.handle", () => {
   );
 
   it.each([
-    ["GET", "/pets?token=abc", 200, "/pets", 0],
+    ["GET", "/open?token=abc", 400, "/open", 0],
     ["HEAD", "/nowhere", 401, "/nowhere", 0],
     ["GET", "/pets", 500, "/pets", 1],
   ])("writes one access record for %s %s answered %i", async (method, target, status, path, errors) => {
@@ -579,7 +579,7 @@ describe("HttpServer.handle", () => {
       })
       .build();
 
-    await server.handle(request("GET", "/pets?token=abc"));
+    await server.handle(request("GET", "/pets"));
 
     expect(calls).toEqual([{ method: "GET", path: "/pets", route: "/pets" }, "run", [500, thrown]]);
   });
@@ -595,5 +595,112 @@ describe("HttpServer.handle", () => {
 
     expect(seen[0]?.correlationId).not.toBe(seen[1]?.correlationId);
     expect(ExecutionContext.root().get(requestIdKey)).toBeUndefined();
+  });
+});
+
+describe("HttpServer.handle with a request to check", () => {
+  const text = { type: "string" };
+  const integer = { type: "integer" };
+  const parameter = (place: string, name: string, schema: object) => ({ name, in: place, required: place === "path", schema });
+  const operation = {
+    parameters: [
+      parameter("path", "tags", { type: "array", items: text }),
+      parameter("query", "limit", integer),
+      parameter("header", "X-Trace", integer),
+      parameter("cookie", "seen", { type: "boolean" }),
+    ],
+    requestBody: { content: { "application/json": { schema: { type: "array", items: integer } } } },
+    responses,
+  };
+  const checked = {
+    openapi: "3.1.0",
+    info,
+    components: { securitySchemes: { key: { type: "apiKey", in: "header", name: "K" } } },
+    paths: {
+      "/things/{tags}": { post: operation },
+      "/secret/{tags}": { post: { ...operation, security: [{ key: [] }] } },
+    },
+  };
+
+  function serving(handler: Handler) {
+    sink.clear();
+    return HttpServer.builder().documents(checked).catchAll(handler).logger(logger).build();
+  }
+
+  const post = (target: string, body: BodyInit | ReadableStream<Uint8Array>, headers?: Record<string, string>): ServerRequest => ({
+    ...request("POST", target, { "Content-Type": "application/json", ...headers }),
+    body: body instanceof ReadableStream ? body : (new Response(body).body as ReadableStream<Uint8Array>),
+  });
+
+  it("gives the handler the converted values, an escaped comma staying inside its item", async () => {
+    let got: unknown;
+    const server = serving(async (_, received) => {
+      got = received;
+      return { status: 204 };
+    });
+
+    const response = await server.handle(post("/things/a%2Cb,c?limit=5", "[1]", { "X-Trace": "7", Cookie: "seen=true" }));
+
+    expect(response.status).toBe(204);
+    expect(got).toMatchObject({
+      path: { tags: ["a,b", "c"] },
+      query: { limit: 5 },
+      header: { "X-Trace": 7 },
+      cookie: { seen: true },
+      body: [1],
+    });
+  });
+
+  it("answers one 400 that lists every failure in order, and writes no value of the request to a record", async () => {
+    const server = serving(async () => {
+      throw new Error("no handler runs");
+    });
+
+    const response = await server.handle(
+      post("/things/a?limit=hunter2&extra=hunter2", '["hunter2"]', { "X-Trace": "hunter2", Cookie: "seen=hunter2" }),
+    );
+
+    const answer = await response.text();
+    expect([response.status, answer.includes("hunter2")]).toEqual([400, false]);
+    const { code, errors } = JSON.parse(answer) as { code: string; errors: { in: string; path: string }[] };
+    expect([code, errors.map(({ in: place, path }) => [place, path])]).toEqual([
+      "bad_request",
+      [
+        ["query", "limit"],
+        ["query", "extra"],
+        ["header", "X-Trace"],
+        ["cookie", "seen"],
+        ["body", "/0"],
+      ],
+    ]);
+    expect(accessRecords()).toMatchObject([{ attributes: { status: 400 } }]);
+    expect(errorRecords()).toEqual([]);
+    expect(JSON.stringify(sink.records)).not.toContain("hunter2");
+  });
+
+  it("lists at most 100 failures", async () => {
+    const server = serving(async () => ({}));
+
+    const response = await server.handle(post("/things/a?limit=x", JSON.stringify(Array(200).fill("x"))));
+
+    const { errors } = (await response.json()) as { errors: unknown[] };
+    expect([response.status, errors.length]).toEqual([400, 100]);
+  });
+
+  it("does not read the body of a refused caller", async () => {
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls += 1;
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+
+    const response = await serving(async () => ({})).handle(post("/secret/a", body));
+
+    expect([response.status, pulls, body.locked]).toEqual([401, 0, false]);
   });
 });

@@ -271,7 +271,7 @@ describe("a server with serverTracing", () => {
   });
 
   it.each([
-    ["HEAD", "/pets?token=abc", undefined, 204, "HEAD /pets", 0],
+    ["HEAD", "/pets?token=abc", undefined, 400, "HEAD /pets", 0],
     ["GET", "/secret", undefined, 401, "GET /secret", 0],
     ["POST", "/pets", undefined, 401, "POST", 0],
     ["GET", "/pets", new RequestRefusedError({ status: 409, code: "c", message: "m" }, { cause: new Error("why") }), 409, "GET /pets", 0],
