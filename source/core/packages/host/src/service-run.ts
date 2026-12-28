@@ -30,6 +30,14 @@ export interface ServiceRunOptions {
  */
 type Phase = "running" | "stopping" | "forced" | "stopped";
 
+/**
+ * What the next signal does:
+ * - `first`: it begins the shutdown, unless a failure has, and opens the repeat window.
+ * - `repeat`: the window is open, so it counts as the first one again and is ignored.
+ * - `second`: it forces the stop.
+ */
+type NextSignal = "first" | "repeat" | "second";
+
 interface HostedService {
   readonly service: Service;
   /** Resolves once `done` has settled, either way. */
@@ -39,6 +47,9 @@ interface HostedService {
   /** Whether `done` has resolved. */
   finished: boolean;
 }
+
+/** One Ctrl-C can arrive twice, from the terminal and from a parent such as `npm run` that forwards it. */
+const REPEAT_WINDOW_MS = 500;
 
 const SIGNALS: readonly ShutdownSignal[] = ["SIGINT", "SIGTERM"];
 
@@ -67,11 +78,12 @@ export class ServiceRun {
   readonly #services: readonly HostedService[];
   readonly #shutdown = new AbortController();
   readonly #forced = new AbortController();
-  readonly #graceTimer = new AbortController();
+  /** Ends the grace period and the repeat window once no service is waited for. */
+  readonly #timers = new AbortController();
   readonly #shutdownBegan = aborted(this.#shutdown);
   readonly #forcedBegan = aborted(this.#forced);
   #phase: Phase = "running";
-  #signalled = false;
+  #nextSignal: NextSignal = "first";
   #failure: { readonly error: unknown } | undefined;
 
   constructor(added: readonly AddedService[], options: ServiceRunOptions) {
@@ -101,7 +113,7 @@ export class ServiceRun {
     await Promise.race([Promise.all(this.#services.map(({ settled }) => settled)), this.#shutdownBegan]);
     await this.#stopAll();
     this.#phase = "stopped";
-    this.#graceTimer.abort();
+    this.#timers.abort();
     await flushSinks(flushable, scheduler);
     for (const signal of SIGNALS) {
       signals?.off(signal, onSignal);
@@ -161,11 +173,18 @@ export class ServiceRun {
   }
 
   #signal(): void {
-    if (this.#signalled) {
+    if (this.#nextSignal === "second") {
       this.#force(new HostError("host.interrupted", "A second signal arrived before every service had stopped."));
+    } else if (this.#nextSignal === "first") {
+      this.#nextSignal = "repeat";
+      this.#options.scheduler.sleep(REPEAT_WINDOW_MS, this.#timers.signal).then(
+        () => {
+          this.#nextSignal = "second";
+        },
+        () => {},
+      );
+      this.#beginShutdown();
     }
-    this.#signalled = true;
-    this.#beginShutdown();
   }
 
   #beginShutdown(): void {
@@ -175,7 +194,7 @@ export class ServiceRun {
     this.#phase = "stopping";
     this.#shutdown.abort();
     const { gracePeriodMs, scheduler } = this.#options;
-    scheduler.sleep(gracePeriodMs, this.#graceTimer.signal).then(
+    scheduler.sleep(gracePeriodMs, this.#timers.signal).then(
       () => this.#force(new HostError("host.grace-expired", `Not every service had stopped within ${gracePeriodMs} ms.`)),
       () => {},
     );

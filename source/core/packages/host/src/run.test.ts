@@ -9,6 +9,9 @@ import { deferred, obedientService, settle, type TestSignals, testService, testS
 // Vitest fails the run on an unhandled rejection in either runtime, so each test here also checks
 // that its order of events leaves none.
 
+/** For how long after the first signal another one counts as its repeat. */
+const REPEAT_WINDOW_MS = 500;
+
 let time: ManualTime;
 let signals: TestSignals;
 let sink: TestSink;
@@ -508,6 +511,7 @@ describe("a forced stop", () => {
     const run = running(host);
     await settle();
     signals.send("SIGINT");
+    signals.send("SIGINT");
     await settle();
     stuck.stopping.resolve();
     await time.advance(49);
@@ -517,6 +521,56 @@ describe("a forced stop", () => {
     await settle();
 
     expect(codeOf(run.error)).toBe("host.grace-expired");
+    expectNothingLeft();
+  });
+
+  test.each([
+    ["SIGINT", "SIGINT"],
+    ["SIGINT", "SIGTERM"],
+    ["SIGTERM", "SIGINT"],
+  ] as const)("does not follow a %s repeated as %s within half a second", async (first, repeat) => {
+    const host = hostWith();
+    const draining = testService("draining", calls);
+    draining.ready();
+    host.add(draining);
+    const run = running(host);
+    await settle();
+
+    signals.send(first);
+    signals.send(repeat);
+    await time.advance(REPEAT_WINDOW_MS - 1);
+    signals.send(repeat);
+    await settle();
+    expect(calls).toEqual(["start draining", "stop draining"]);
+    expect(draining.forced?.aborted).toBe(false);
+
+    draining.drain();
+    await settle();
+    expect(run.outcome).toBe("resolved");
+    expect(draining.forced?.aborted).toBe(false);
+    expect(sink.records).toEqual([]);
+    expectNothingLeft();
+  });
+
+  test("follows a signal half a second after the first, whatever was repeated in between", async () => {
+    const host = hostWith();
+    const stuck = testService("stuck");
+    stuck.ready();
+    host.add(stuck);
+    const run = running(host);
+    await settle();
+
+    signals.send("SIGINT");
+    await time.advance(REPEAT_WINDOW_MS - 1);
+    signals.send("SIGINT");
+    await time.advance(1);
+    expect(stuck.forced?.aborted).toBe(false);
+    signals.send("SIGINT");
+    await settle();
+
+    expect(stuck.forced?.aborted).toBe(true);
+    expect(codeOf(run.error)).toBe("host.interrupted");
+    expectNothingLeft();
   });
 
   test("follows a second signal of either kind, and logs what the services reject with afterwards", async () => {
@@ -532,6 +586,7 @@ describe("a forced stop", () => {
     signals.send("SIGTERM");
     await settle();
     pending.forced?.addEventListener("abort", () => pending.stopping.reject(new Error("cut off")));
+    await time.advance(REPEAT_WINDOW_MS);
     signals.send("SIGINT");
     await settle();
 
@@ -574,13 +629,15 @@ describe("a forced stop", () => {
     const run = running(host);
     await settle();
     stuck.finishing.reject(broken);
-    await settle();
+    await time.advance(REPEAT_WINDOW_MS);
 
+    signals.send("SIGTERM");
     signals.send("SIGTERM");
     await settle();
     expect(run.outcome).toBe("pending");
     expect(stuck.forced?.aborted).toBe(false);
 
+    await time.advance(REPEAT_WINDOW_MS);
     signals.send("SIGTERM");
     await settle();
     expect(stuck.forced?.aborted).toBe(true);
@@ -596,7 +653,9 @@ describe("a forced stop", () => {
     const run = running(host);
     await settle();
 
-    for (let sent = 0; sent < 4; sent += 1) {
+    signals.send("SIGINT");
+    await time.advance(REPEAT_WINDOW_MS);
+    for (let sent = 0; sent < 3; sent += 1) {
       signals.send("SIGINT");
       await settle();
     }
@@ -760,7 +819,7 @@ describe("in any order of events", () => {
     return events.flatMap((event) => ordersOf(events.filter((other) => other !== event)).map((rest) => [event, ...rest]));
   }
 
-  // The first signal sent is the first one, whatever its name.
+  // The first signal sent is the first one, whatever its name. It arrives twice, as under `npm run`.
   const orders = ordersOf(["start", "done", "signal", "second signal", "grace"]).filter(
     (order) => order.indexOf("signal") < order.indexOf("second signal"),
   );
@@ -797,8 +856,14 @@ describe("in any order of events", () => {
         const send: Record<Event, () => unknown> = {
           start: () => subject.starting[start](startError),
           done: () => subject.finishing[done](doneError),
-          signal: () => signals.send("SIGTERM"),
-          "second signal": () => signals.send("SIGTERM"),
+          signal() {
+            signals.send("SIGINT");
+            signals.send("SIGTERM");
+          },
+          async "second signal"() {
+            await time.advance(REPEAT_WINDOW_MS);
+            signals.send("SIGTERM");
+          },
           grace: () => time.advance(10_000),
         };
         for (const event of order) {

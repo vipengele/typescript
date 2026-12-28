@@ -58,7 +58,8 @@ as it was.
 
 A `Service` has a `name`, `start(ctx)`, a `done` promise and `stop(forced)`. Services start in the
 order added and stop in reverse, within one grace period. A second signal, or the end of that period,
-aborts `forced`, and `run()` rejects without waiting for the services left.
+aborts `forced`, and `run()` rejects without waiting for the services left. A signal within 500 ms of
+the first counts as the same one and is ignored: `npm run` forwards a Ctrl-C the process already got.
 
 `run()` resolves when every service finished, or stopped without error after a signal. It rejects
 with the first failure. Sinks that have a `flush` function are flushed first, for up to 2 seconds,
@@ -74,4 +75,4 @@ A `HostError`, tested with `isHostError`, has one of these codes:
 | `host.no-service` | `run` with no service; call `add` and `run` again |
 | `host.already-running` | `add` or a second `run` after `run` |
 | `host.grace-expired` | the services did not all stop within the grace period |
-| `host.interrupted` | a second signal arrived before the services had stopped |
+| `host.interrupted` | a second signal, more than 500 ms after the first, arrived before the services had stopped |

@@ -30,7 +30,8 @@ export interface NodeHost<T> extends Host<T> {
   /**
    * Starts the services one by one and waits until all have finished. A failure, a SIGINT or a SIGTERM
    * stops them in reverse order within the grace period, whose end, like a second signal, forces those
-   * left to close and waits for none of them.
+   * left to close and waits for none of them. A signal of either kind within 500 ms of the first
+   * counts as the same one and is ignored.
    *
    * Resolves when every service finished, or stopped without error after a signal. Rejects otherwise
    * with the first failure: a service's own error, or a {@link HostError} `host.grace-expired` or

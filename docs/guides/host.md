@@ -65,6 +65,10 @@ A rejected `start`, a rejected `done` or a signal begins shutdown. All services 
 period, `gracePeriodMs`, 10 000 by default. A second signal ends it early. A first signal that
 arrives while a failure is shutting the Host down forces nothing; the next one does.
 
+A SIGINT or SIGTERM within 500 ms of the first signal counts as the same signal and is ignored. Under
+`npm run`, one Ctrl-C reaches the process twice: from the terminal, and forwarded by npm. The window
+does not extend the grace period: a `gracePeriodMs` below 500 still ends on time.
+
 ## Configuration
 
 A later source wins, key by key:
@@ -110,8 +114,8 @@ export const host = Host.create({
 
 Before `run()` settles, the Host flushes the sinks given to `addSink` that have a `flush` function,
 for up to 2 seconds in all. It does not close them, so the application can still log. A failed flush
-is written with `console.error`, its secret properties redacted, and does not change the outcome. A sink wrapped inside another is not
-flushed by the Host.
+is written with `console.error`, its secret properties redacted, and does not change the outcome. A
+sink wrapped inside another is not flushed by the Host.
 
 ## Exiting and error reporting
 
@@ -174,7 +178,8 @@ describes, and `VPG_LOG` counts only as a string. `configuration()` and `executi
 `HostError` with code `host.not-ready` before that call. `logger()` works from the start.
 
 When set-up fails, the Host writes the error with `console.error`, its secret properties redacted,
-answers 500 with a problem body that says nothing of it, and tries again on the next call. An error from your handler passes through.
+answers 500 with a problem body that says nothing of it, and tries again on the next call. An error
+from your handler passes through.
 
 A Worker's Host has no `run()` and flushes no sink. A sink that holds records back, such as the OTLP
 or batching sink, can lose them when the isolate stops, so log to the console on Workers.
