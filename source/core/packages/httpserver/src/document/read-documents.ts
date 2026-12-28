@@ -1,5 +1,7 @@
 import type { StartupProblem } from "../errors";
-import { isObject, own } from "./json";
+import { compileSchemas } from "../schema/compile";
+import type { SchemaObject } from "../schema/schema";
+import { isObject, type JsonObject, own } from "./json";
 import { type DeclaredOperation, readOperations } from "./operations";
 import { type Report, walk } from "./walk";
 
@@ -15,8 +17,15 @@ export type ReadDocuments = {
    * document could not be read, since what that one declares is unknown.
    */
   readonly declared: ReadonlySet<string> | undefined;
+  /**
+   * The compiled schemas of each document by the object it writes them as, and none of one that cannot be
+   * read. A boolean schema is its own compiled form. They may be judged by only when no problem is found.
+   */
+  readonly schemas: readonly CompiledSchemas[];
   readonly problems: readonly StartupProblem[];
 };
+
+export type CompiledSchemas = ReadonlyMap<JsonObject, SchemaObject>;
 
 /** Tells operations apart by method, in upper case, and by path as the document writes it. */
 export function operationKey(method: string, path: string): string {
@@ -28,11 +37,13 @@ export function readDocuments(documents: readonly unknown[]): ReadDocuments {
   const problems: StartupProblem[] = [];
   const declared = new Set<string>();
   const operations = new Map<string, DeclaredOperation>();
+  const schemas: CompiledSchemas[] = [];
   let complete = true;
   for (const [index, document] of documents.entries()) {
     const read = readDocument(document, index, problems);
     complete &&= read !== undefined;
-    for (const operation of read ?? []) {
+    schemas.push(read?.schemas ?? new Map());
+    for (const operation of read?.operations ?? []) {
       const { method, template, pointer } = operation;
       declared.add(operationKey(method, template.path));
       const key = operationKey(method, template.shape);
@@ -45,11 +56,13 @@ export function readDocuments(documents: readonly unknown[]): ReadDocuments {
       }
     }
   }
-  return { operations: [...operations.values()], declared: complete ? declared : undefined, problems };
+  return { operations: [...operations.values()], declared: complete ? declared : undefined, schemas, problems };
 }
 
+type ReadDocument = { readonly operations: readonly DeclaredOperation[]; readonly schemas: CompiledSchemas };
+
 /** Returns `undefined` for a document that cannot be read: one that is invalid or that a `$ref` leaves. */
-function readDocument(document: unknown, index: number, problems: StartupProblem[]): DeclaredOperation[] | undefined {
+function readDocument(document: unknown, index: number, problems: StartupProblem[]): ReadDocument | undefined {
   const reported = new Set<string>();
   let readable = true;
   // Paths that share an object lead to it more than once.
@@ -72,7 +85,7 @@ function readDocument(document: unknown, index: number, problems: StartupProblem
     report("invalid_document", "/openapi", "the version must be 3.1, written such as 3.1.0");
     return undefined;
   }
-  walk(document, report);
+  const found = walk(document, report);
   const operations = readOperations(document, index, report);
-  return readable ? operations : undefined;
+  return readable ? { operations, schemas: compileSchemas(found, report) } : undefined;
 }

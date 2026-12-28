@@ -35,21 +35,37 @@ export function member(of: Located, name: string): Located {
 
 /** The value a `$ref` names within `root`, or `undefined` when it names none there. An anchor is not looked up. */
 export function resolveReference(root: unknown, ref: string): Located | undefined {
-  if (!ref.startsWith("#/")) {
-    return undefined;
-  }
-  let path: string;
+  const pointer = ref.startsWith("#/") ? decodeFragment(ref.slice(1)) : undefined;
+  return pointer === undefined ? undefined : resolveTokens({ value: root, pointer: "" }, pointerTokens(pointer));
+}
+
+/** The text of a percent-encoded fragment, or `undefined` when its escapes are broken. */
+export function decodeFragment(fragment: string): string | undefined {
   try {
-    path = decodeURIComponent(ref.slice(2));
+    return decodeURIComponent(fragment);
   } catch {
     return undefined;
   }
-  let value = root;
-  let pointer = "";
-  for (const token of path.split("/")) {
-    const name = token.replaceAll("~1", "/").replaceAll("~0", "~");
-    value = Array.isArray(value) ? elementOf(value, name) : own(value, name);
-    pointer = child(pointer, name);
+}
+
+/** The names and indices of a JSON Pointer, which is empty or starts with a slash. */
+export function pointerTokens(pointer: string): string[] {
+  return pointer
+    .split("/")
+    .slice(1)
+    .map((token) => token.replaceAll("~1", "/").replaceAll("~0", "~"));
+}
+
+/**
+ * The value `tokens` lead to from `start`, or `undefined` when they lead to none. `pass` is given every value
+ * on the way, the last one included.
+ */
+export function resolveTokens(start: Located, tokens: readonly string[], pass?: (value: unknown) => void): Located | undefined {
+  let { value, pointer } = start;
+  for (const token of tokens) {
+    value = Array.isArray(value) ? elementOf(value, token) : own(value, token);
+    pointer = child(pointer, token);
+    pass?.(value);
   }
   return value === undefined || value === null ? undefined : { value, pointer };
 }

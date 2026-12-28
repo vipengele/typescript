@@ -1,5 +1,9 @@
 # Projects release together, at one version, dependencies first
 
+Status: superseded in part by `0049-packages-are-released-by-toleo-each-on-its-own-version.md`:
+packages are versioned one by one and released by toleo. The project as a workspace, and the package
+names, stand.
+
 The repo is `vipengele/typescript`: the TypeScript framework of the vipengele platform. Inside it,
 each **project** lives in `source/<project>/` as its own pnpm workspace — its own
 `pnpm-workspace.yaml`, lockfile, `turbo.json`, `tsconfig.base.json`, `vitest.shared.ts` and Biome

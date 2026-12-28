@@ -29,7 +29,7 @@
   },
   "overrides": [
     {
-      "includes": ["**/httpserver/src/contract/*.json"],
+      "includes": ["**/httpserver/src/contract/*.json", "**/httpserver/src/schema/fixtures/**/*.json"],
       "formatter": {
         "enabled": false
       }

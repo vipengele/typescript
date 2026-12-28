@@ -1,5 +1,9 @@
 # The `@vipengele/ts` umbrella package is a naming exception with a deferred dependency
 
+Status: the name stands. The location is superseded by
+`0049-packages-are-released-by-toleo-each-on-its-own-version.md`: the package is
+`source/core/packages/ts`.
+
 `source/ts/packages/ts/` holds `@vipengele/ts`, the framework's batteries-included package. Most
 consumers install this one package and import everything they need through it; a consumer using a
 bundler who wants to tree-shake can instead reach into a specific package directly, or a sub-path

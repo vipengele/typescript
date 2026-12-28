@@ -56,7 +56,7 @@ party does not extend to the content of a change under review. That is untrusted
 | A problem body a server answers the OpenAPI client with | `openapi-client/src/answer.ts` | kept only when it parses to a JSON object, in a non-enumerable `problem` of the error, so it is in neither the message nor what logging or serializing the error writes (`openapi-client/src/errors.ts`); the HTTP client's body logging, when the application turns it on, redacts it like any body (ADR 0032) |
 | Log text on its way to a console | `observability/src/logger/formatters/` | never placed in the console's format string (ADR 0018) |
 | A token endpoint's answer | `http/src/auth/token-support.ts` | shape and lifetime checked, and the token checked against the bearer charset before it is stored or sent (ADR 0031) |
-| Artifacts of the release build, which runs third-party install scripts | `.github/workflows/release.yml` | only files under a package's `dist/` are taken, unpacked apart from the checkout |
+| Artifacts of the release build, which runs third-party install scripts | `.github/workflows/toleo-ship.yml` | unpacked apart from the checkout, refused when they hold anything but files and directories, and copied only to the package's `dist/` |
 
 ## Logs, errors and telemetry
 
@@ -114,9 +114,12 @@ party does not extend to the content of a change under review. That is untrusted
   (`httpserver/src/otel/server-tracing.ts`).
 - The text of an unexpected error of a handler is logged and never answered. A `RequestRefusedError`'s
   `message` and `errors` are answered, its `cause` is not (`httpserver/src/pipeline.ts`).
-- The health endpoints are open to anyone, and each request runs the checks, so a flood loads what they
-  reach; [issue #283](https://github.com/vipengele/typescript/issues/283) tracks it. A failed check's
-  name and error are logged, and the answer is one word (`httpserver/src/health/health.ts`).
+- The health endpoints are open to anyone, and probes share the runs of the checks. After the first run, a
+  server instance starts another run of a check only when the last one settled at least the reuse time
+  ago, or had not settled 3 seconds after it started, however many callers there are. A check which
+  ignores its `AbortSignal` can leave unfinished work behind after any run, and the server does not limit
+  how much of it accumulates (ADR 0048). A failed check's name and error are logged, and the answer is one
+  word (`httpserver/src/health/health.ts`).
 
 ## Mechanisms to reuse
 
@@ -133,7 +136,8 @@ party does not extend to the content of a change under review. That is untrusted
   without a prototype, so a key named `__proto__` stays data (`redaction/src/redact.ts`,
   `observability/src/logger/settings.ts`).
 - **Publishing** holds no npm secret. The job that installs and builds has no publishing credential, and
-  the job that has one runs no install script (`.github/workflows/release.yml`).
+  the job that has one runs no install script (`.github/workflows/toleo-build.yml`,
+  `.github/workflows/toleo-ship.yml`).
 - **Dependencies** wait seven days after publication, may not lose provenance, and run an install script
   only when it is listed (`pnpm-workspace.yaml` of each project).
 
@@ -143,10 +147,8 @@ party does not extend to the content of a change under review. That is untrusted
   protected to the `main` branch.** A tag is no exception. The per-job `GITHUB_TOKEN` is not a stored
   secret.
 - **Every repository releases through toleo**: merging the release pull request on `main` is the release,
-  and no workflow releases from a pushed tag. This repository does not meet the rule yet, since
-  `.github/workflows/release.yml` starts from a tag.
-  [Issue #273](https://github.com/vipengele/typescript/issues/273) tracks it, and a
-  finding about it defers to that issue.
+  and no workflow releases from a pushed tag. (ADR 0049,
+  `.github/workflows/toleo.yml`)
 
 ## Accepted risks
 
@@ -156,12 +158,15 @@ party does not extend to the content of a change under review. That is untrusted
 | A secret set under a configuration key of another type appears in the start-up error | a type error quotes the offending value, as in vipengele/go, so the wrong setting can be seen (ADR 0047) | only text that is not of the key's number or boolean type is quoted, cut to its first 100 characters |
 | A password written in a URL that is set under a configuration key of another type appears in the start-up error | URLs are logged as a matter of course, so a password in one is the mistake of whoever wrote it, and the package does not mask it | the URL comes from the operator's own configuration |
 | A credential, token or contact detail that an API takes in a request path is in the HTTP server's access record, error record and span | every server and proxy on the way is assumed to log URLs, so the defect is an API that puts one there | the query is not logged, and the secrets of a URL inside the path are redacted |
+| A `pattern` of a document that an HTTP server accepts can take time that grows faster than linearly with the length of the text it is matched against. Outside repeated groups, the ways to match also multiply with the pattern's own length, as in `(a\|a)(a\|a)`. Only a `maxLength` in the same schema as the `pattern` bounds the text, nothing bounds a member name matched by `patternProperties`, and a text of several million characters can make the match throw | the document is the application's, and refusing every such pattern would refuse ordinary ones | the server judges no request or response by its schemas, since judging one needs a bound on the length of its text, and start-up refuses lookaround, backreferences, inline modifiers, syntax it does not know, and a repeated group that can match nothing or match a next character in more than one way (`httpserver/src/schema/pattern.ts`) |
 | `secretKeys` misses plurals and run-together names such as `apikey` | whole-word matching gives the default a meaning that can be stated; an application adds its own spellings (ADR 0011) | an application can add to the policy |
 | With body logging on, a secret under an unlisted key and in no known shape is written | bodies are what a failed exchange is diagnosed from (ADR 0032) | body logging is off by default |
 | A console breadcrumb holds the logged text unredacted in memory, where a `beforeBreadcrumb` hook sees it | the text is redacted when an event attaches it (ADR 0028) | redaction runs before any transport |
 | On a server, correlation IDs and the service name go to every host the client calls, third parties included | one ID follows an operation across services (ADR 0043) | the values grant no access, and a client can switch them off |
 | `..` in a request path can climb above the path of `baseUrl` | the path comes from the caller's own code, and the client cannot tell which part of the base is a boundary (ADR 0029) | the behaviour is documented |
 | Concurrent token verifications without a usable key each fetch Google's keys, and a long outage there refuses everybody | workerd cannot share a fetch between requests, and an expired key may have been withdrawn (ADR 0042) | verification fails closed |
+| Callers that reach many Worker isolates cause one run of a health check in each | the bound is per server instance, and isolates share no memory (ADR 0048) | each instance starts another run of a check only when the last one settled at least the reuse time ago, or had not settled 3 seconds after it started, whatever the number of callers |
+| A health check that ignores its `AbortSignal` can leave unfinished work behind after every run, and the server does not limit how much accumulates | waiting for a run that timed out would keep a recovered server down (ADR 0048) | the README tells authors to pass the signal on, and each instance starts another run of a check only when the row above allows it, whatever the number of callers |
 | `@vipengele/*` packages skip the seven-day wait | they are published from this organisation's repositories, with provenance, by trusted publishing (`pnpm-workspace.yaml`) | they are published that way |
 | The owner's own tools, such as the `gt` workflows, run in CI at a moving version | their owner is this repository's owner | the owner is the same, and every third-party action or download is pinned |
 | Dependabot's minor and patch updates merge without a person reading them | the waiting period gives a bad release time to be found | the waiting period and passing checks stay, and a major update needs a person |

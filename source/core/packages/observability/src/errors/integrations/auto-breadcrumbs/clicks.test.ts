@@ -1,4 +1,5 @@
 // biome-ignore-all lint/security/noSecrets: every fixture is a CSS selector, flagged only for its entropy
+import { systemClock } from "@vipengele/ts-core-common";
 import { contextBreadcrumbs, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime, resetRootContext } from "@vipengele/ts-core-common/testing";
 import { afterEach, describe, expect, test } from "vitest";
@@ -139,7 +140,7 @@ describe("installClicks", () => {
   test("defaults a missing clock and selector attributes from another copy's entry", () => {
     const { document, target } = fakeDocument();
     installed({} as ClickInstrumentationOptions, target);
-    const before = Date.now();
+    const before = systemClock();
 
     const [crumb] = trailOf(() => document.click(element("DIV", { role: "tab", title: "t" })));
 

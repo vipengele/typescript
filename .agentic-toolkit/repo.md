@@ -1,8 +1,8 @@
 # Vipengele TypeScript
 
 The `vipengele/typescript` repo: the TypeScript framework of the vipengele platform, holding
-**projects** — each a self-contained pnpm workspace under `source/<project>/`. Every project is
-released on one tag `vX.Y.Z`, at one version, dependencies first (ADR-0001). See `CONTEXT.md` for
+**projects** — each a self-contained pnpm workspace under `source/<project>/`. Every package is
+released by toleo on its own version (ADR-0049). See `CONTEXT.md` for
 the glossary (Project, Package, Runtime, Redaction, Logger, Category, Log Record, Sink, Reporter,
 Error Event, Scope, Breadcrumb, Transport) before naming things.
 
@@ -13,9 +13,8 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
 
 - `source/<project>/` — one pnpm workspace per project, with its own `pnpm-workspace.yaml`,
   lockfile, `turbo.json`, `tsconfig.base.json`, `vitest.shared.ts` and `biome.json`. A
-  cross-project dependency is an exact pin in `dependencies`, overridden by a `link:` in
-  `pnpm-workspace.yaml` to the sibling's package directory — never a `workspace:*` link or a
-  published range (ADR-0009).
+  package depends on a sibling by `workspace:*`, and no package depends on another project's
+  (ADR-0049).
 - `source/core/` — the framework's foundation:
   - `packages/common` — `@vipengele/ts-core-common`: shared types and primitives (context
     propagation, error normalization, runtime detection, locales) the other packages agree on. A
@@ -227,11 +226,12 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `OPTIONS`, both decorator dialects), `handler(method, path, fn)`, `catchAll`, `liveness` and
     `readiness` checks, `logger` and `tracing`; `build()` throws `HttpServerStartupError`
     (`httpserver.startup`) listing every problem of the documents and handlers, and builder misuse is
-    `HttpServerConfigError` (`httpserver.config`). `handle({ method, target, headers, body })` is what
+    `HttpServerConfigError` (`httpserver.config`). `handle({ method, target, headers, body, waitUntil })` is what
     a host adapter calls. A handler takes an `ExecutionContext` and the request, of which only the
     decoded path parameters and the matched operation are filled and the body is unread, and refuses by
-    throwing `RequestRefusedError`, answered as problem details; nothing is checked against the
-    document's schemas. An operation with declared `security` answers 401, as unknown paths and
+    throwing `RequestRefusedError`, answered as problem details; `build()` compiles the
+    documents' schemas and reports `invalid_schema` problems, dangerous `pattern`s included, but no request or response is
+    checked against them. An operation with declared `security` answers 401, as unknown paths and
     undeclared methods then do too, and no `Host` or `Origin` is checked. `/livez` and `/readyz` need no credentials. Each request has a Unit of Work continuing the
     three inbound correlation headers, a Request ID and one `info` access record. `./cloudflare`'s
     `toWorker(server)` returns `{ fetch }`; `./otel`'s `serverTracing()` opens one server span per
@@ -240,26 +240,24 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     copied from the Go server and changed in both repositories together. It depends on
     `@vipengele/ts-core-common`, `@vipengele/ts-core-observability` and `@vipengele/ts-core-redaction`,
     and the umbrella does not re-export it.
-- `source/ts/` — `@vipengele/ts`, the framework's batteries-included umbrella package
-  (`packages/ts/`, nested so `release.yml`'s publish-order globbing sees it). Its name is a
-  deliberate exception to the `@vipengele/ts-<project>-<package>` convention (ADR-0003). It
-  depends on `@vipengele/ts-core-common`, `@vipengele/ts-core-redaction`, `@vipengele/ts-core-http`,
-  `@vipengele/ts-core-resilience` and `@vipengele/ts-core-openapi-client` — a pin plus a
-  `link:` override in its `pnpm-workspace.yaml` for each (ADR-0009) — and re-exports `Numeric`
-  from `@vipengele/ts-core-common`'s `./types/numeric` sub-path, `Locale` (with `HourCycle`,
-  `IsoWeekday`, `NameStyle`) from its `./locale` sub-path, `LocalDate`, `LocalTime`,
-  `LocalDateTime`, `Instant`, `ZoneId` and `ZonedDateTime` (with their errors, guards,
-  `ZoneResolutionError` and `DateSegment`, `DateSegmentType`, `DateTimeSegment`, `DateTimeSegmentType`, `TimeSegment`, `TimeSegmentType`, `DateTimeTryParseResult`,
-  `Disambiguation`, `IsoDayOfWeek`, `ZonedDateTimeOptions`) from its `./types/date-time` sub-path, the types `Breadcrumb` and
-  `BreadcrumbInput`, `Scope` from its `./scope` sub-path, and every public name of its `./execution-context`
-  sub-path (all but the framework-internal `contextProperties`, `contextBreadcrumbs` and header names), and `redact`,
-  `secretKeys`, `composePolicies`, `redactUrl`, `redactQueryString`, `redactHeaders`, `maskKeepLast` and `pseudonymize`, the value
-  detectors `valueDetectors`, `jwt`, `bearerToken`, `creditCard`, `email`, `awsAccessKey`,
-  `githubToken` and `stripeKey` (with `RedactionPolicy`, `KeyMatcher`, `Detector`, `RedactOptions`,
-  `RedactStringOptions`, `MaskOptions`, `PseudonymizeOptions`, `Replacement`) from
-  `@vipengele/ts-core-redaction`, and every name on the root of `@vipengele/ts-core-http`, of
-  `@vipengele/ts-core-resilience` and of `@vipengele/ts-core-openapi-client`, named individually and not aliased (ADR-0036); their `./logging`,
-  `./otel` and `./response-cache` sub-paths are not re-exported.
+  - `packages/ts` — `@vipengele/ts`, the framework's batteries-included umbrella package. Its name is a
+    deliberate exception to the `@vipengele/ts-<project>-<package>` convention (ADR-0003). It
+    depends on `@vipengele/ts-core-common`, `@vipengele/ts-core-redaction`, `@vipengele/ts-core-http`,
+    `@vipengele/ts-core-resilience` and `@vipengele/ts-core-openapi-client`, and re-exports `Numeric`
+    from `@vipengele/ts-core-common`'s `./types/numeric` sub-path, `Locale` (with `HourCycle`,
+    `IsoWeekday`, `NameStyle`) from its `./locale` sub-path, `LocalDate`, `LocalTime`,
+    `LocalDateTime`, `Instant`, `ZoneId` and `ZonedDateTime` (with their errors, guards,
+    `ZoneResolutionError` and `DateSegment`, `DateSegmentType`, `DateTimeSegment`, `DateTimeSegmentType`, `TimeSegment`, `TimeSegmentType`, `DateTimeTryParseResult`,
+    `Disambiguation`, `IsoDayOfWeek`, `ZonedDateTimeOptions`) from its `./types/date-time` sub-path, the types `Breadcrumb` and
+    `BreadcrumbInput`, `Scope` from its `./scope` sub-path, and every public name of its `./execution-context`
+    sub-path (all but the framework-internal `contextProperties`, `contextBreadcrumbs` and header names), and `redact`,
+    `secretKeys`, `composePolicies`, `redactUrl`, `redactQueryString`, `redactHeaders`, `maskKeepLast` and `pseudonymize`, the value
+    detectors `valueDetectors`, `jwt`, `bearerToken`, `creditCard`, `email`, `awsAccessKey`,
+    `githubToken` and `stripeKey` (with `RedactionPolicy`, `KeyMatcher`, `Detector`, `RedactOptions`,
+    `RedactStringOptions`, `MaskOptions`, `PseudonymizeOptions`, `Replacement`) from
+    `@vipengele/ts-core-redaction`, and every name on the root of `@vipengele/ts-core-http`, of
+    `@vipengele/ts-core-resilience` and of `@vipengele/ts-core-openapi-client`, named individually and not aliased (ADR-0036); their `./logging`,
+    `./otel` and `./response-cache` sub-paths are not re-exported.
 - A sub-path of `@vipengele/ts-core-common` needs both a `tsup.config.ts` entry and a
   `package.json` `exports` key; `src/package-exports.test.ts` fails when either is missing.
 - `.github/actions/changed-projects` — the projects a change affects; CI builds only those.
@@ -267,8 +265,8 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
 - `docs/ARCHITECTURE.md` and `docs/THREAT_MODEL.md` — module boundaries and invariants, and the trust
   and logging rules. Read before work that touches either.
 - `docs/guides/` — usage guides, per package or per subject.
-- `docs/release-notes/` — one file per release, named after its tag (`vX.Y.Z.md`). The release
-  workflow refuses to publish without it.
+- `docs/release-notes/` — the notes of the versions released together, up to 0.3.0 (ADR-0049). A
+  later release is in the package's `CHANGELOG.md`, which toleo writes.
 
 ## Commands (run from `source/<project>`)
 
@@ -290,7 +288,8 @@ runtime is named `*.node.test.ts` or `*.browser.test.ts`. Coverage is the union 
 Runtime-specific code is chosen by feature detection or conditional `exports`, never by assuming
 `window` or `process` exists. workerd is exercised for `ts-core-auth`, `ts-core-host`,
 `ts-core-httpserver` and `ts-core-observability` alone, each by a `*.node.test.ts` test that runs the
-built package in the `workerd` binary.
+built package in the `workerd` binary. `ts-core-httpserver` also runs its schema engine there, bundled
+from the source.
 `@vipengele/ts-core-common/runtime` (`detectRuntime`,
 `detectCapability`) is where that detection lives.
 
@@ -318,17 +317,9 @@ correlation needs it — a consumer without OpenTelemetry pays nothing. A custom
 
 ## CI
 
-- `.github/actions/changed-projects` lists the `source/` projects a diff touches, then adds every
-  project that depends on one of them, directly or transitively, through a cross-project
-  dependency (ADR-0009). A change to a shared CI file (`ci-*.yml`, that action, `.lydite/`)
+- `.github/actions/changed-projects` lists the `source/` projects a diff touches. A change to a shared CI file (`ci-*.yml`, that action, `.lydite/`)
   selects every project; a change that touches no project (docs, agentic instructions) selects
   none and the stages skip.
-- `verify-cross-project-deps` runs once per workflow, before project selection, and fails unless
-  every cross-project pin has a matching `link:` override and vice versa (ADR-0009).
-- `build-cross-project-deps` runs per affected project, right after its own `pnpm install
-  --frozen-lockfile` and before its build, and builds the sibling projects it links to,
-  dependencies first — install only records the `link:` override, so the linked `dist/` is only
-  needed once the project builds. A project with no cross-project dependency is a no-op.
 - `ci-build.yml` runs, per affected project, `pnpm lint`, `pnpm format:check`, `pnpm build`,
   `pnpm type-check`.
 - `ci-test.yml` installs Chromium and runs `pnpm test` per affected project. The `lydite` stage
@@ -336,17 +327,16 @@ correlation needs it — a consumer without OpenTelemetry pays nothing. A custom
 
 ## Release
 
-A release is one tag, `vX.Y.Z`, pushed by a human (ADR-0001). The `release` skill walks the whole
-sequence.
+Every published package is released by toleo on its own version (ADR-0049), and merging the release
+pull request `toleo release` opens is the release. Nobody pushes a tag. The `release` skill walks the
+whole sequence.
 
-- `release.yml`: `tag` validates the tag, requires `docs/release-notes/<tag>.md`, runs
-  `verify-cross-project-deps` with `expect-version` set so every cross-project pin matches the
-  tag, and computes the publish order; `build` is a credential-free matrix over every project that
-  builds each project's cross-project dependencies first; `publish` holds the OIDC token, verifies
-  the artefacts carry nothing but `dist/`, and publishes each project in dependency order with
-  provenance; `announce` creates the GitHub Release. Publishing is idempotent.
-- The `release` skill rewrites every cross-project pin to the new version and refreshes the
-  depending project's lockfile before the release PR, so `verify-cross-project-deps` and
-  `--frozen-lockfile` both pass in the release change (ADR-0009).
+- `.toleo.yaml` lists the packages. `toleo repo sync` renders `.github/workflows/toleo.yml` and
+  `.github/actions/toleo` from it, so run it after changing the list or a dependency between packages.
+- `toleo-build.yml` holds no credentials and hands `dist/` on as an artifact; `toleo-ship.yml` holds
+  the OIDC token and publishes with provenance through npm trusted publishing. Publishing is
+  idempotent, so a re-run finishes a partial release rather than failing on what already landed.
+- A pull request title is a Conventional Commit, and it is the changelog line and the version bump of
+  every package the change touches.
 - A brand-new package name must be created by a one-time manual publish before a trusted publisher
   can be enrolled on it.

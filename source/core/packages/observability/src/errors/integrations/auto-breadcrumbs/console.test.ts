@@ -1,3 +1,4 @@
+import { systemClock } from "@vipengele/ts-core-common";
 import { contextBreadcrumbs, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime, resetRootContext } from "@vipengele/ts-core-common/testing";
 import { afterEach, describe, expect, test } from "vitest";
@@ -286,7 +287,7 @@ describe("installConsole", () => {
   test("reads a missing clock, as another copy's entry may have, as the system clock", () => {
     const { target } = fakeConsole();
     installed({} as ConsoleInstrumentationOptions, target);
-    const before = Date.now();
+    const before = systemClock();
 
     const [crumb] = trailOf(() => {
       target.log("m");

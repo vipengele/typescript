@@ -1,0 +1,84 @@
+# toleo-validate — this file is yours.
+# toleo created it once and will never modify or delete it again.
+#
+# toleo-scaffold-contract: 2
+#
+# The validate stage of the toleo pipeline: this repository's own checks of a release. toleo.yml
+# calls it once for each release pull request, after the pull request passed `toleo check
+# --release`, so it runs against the tree the release would tag.
+#
+# The contract with toleo.yml:
+#
+# - It keeps `on: workflow_call`. toleo.yml calls it with no inputs and no secrets, and its token
+#   holds `contents: read`. This file declares no `permissions:` of its own.
+# - It runs with the pull request's head checked out, which carries .toleo/release.yaml, so
+#   `toleo exec --planned -- <command>` runs a command in the directory of each planned module, in
+#   dependency order.
+#
+# The steps of a validation, for a repository that builds and tests its modules with make:
+#
+#   - uses: actions/checkout@<sha>
+#     with:
+#       persist-credentials: false
+#   - uses: ./.github/actions/toleo
+#   - run: toleo exec --planned -- make test
+#
+# ci-build and ci-test build and test the release pull request like any other. What is checked here is
+# what only a release can get wrong: a published package toleo does not know, and what npm would get.
+name: toleo-validate
+
+on:
+  workflow_call:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A package toleo does not list is never published, while a sibling that depends on it would
+      # be, pinned to a version npm does not hold.
+      - name: Every published package is in .toleo.yaml
+        run: |
+          set -euo pipefail
+          listed="$(yq -r '.modules[].path' .toleo.yaml | sort)"
+          published="$(for manifest in source/*/packages/*/package.json; do
+            if [ "$(jq -r '.private // false' "$manifest")" != true ]; then dirname "$manifest"; fi
+          done | sort)"
+          if ! diff <(printf '%s\n' "$listed") <(printf '%s\n' "$published"); then
+            echo "::error::.toleo.yaml (<) and the packages that are not private (>) differ"
+            exit 1
+          fi
+
+      # Any project's pnpm packs them all; each project pins its own version, and they move together.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: source/core/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: The packed manifests name released versions
+        run: |
+          set -euo pipefail
+          for workspace in source/*/pnpm-workspace.yaml; do
+            pnpm --dir "$(dirname "$workspace")" install --frozen-lockfile --ignore-scripts
+          done
+          mkdir -p "${RUNNER_TEMP}/packed"
+          failed=0
+          for path in $(yq -r '.modules[].path' .toleo.yaml); do
+            rm -f "${RUNNER_TEMP}"/packed/*.tgz
+            (cd "$path" && pnpm pack --pack-destination "${RUNNER_TEMP}/packed" > /dev/null)
+            manifest="$(tar -xzOf "${RUNNER_TEMP}"/packed/*.tgz package/package.json)"
+            jq -c '{name, version, dependencies, peerDependencies}' <<< "$manifest"
+            unreleased="$(jq -r '[.dependencies, .peerDependencies, .optionalDependencies] | map(. // {} | to_entries[])
+              | .[] | select(.value | test("^(workspace|link|file):")) | "\(.key) \(.value)"' <<< "$manifest")"
+            if [ -n "$unreleased" ]; then
+              echo "::error::${path} would be published with: ${unreleased}"
+              failed=1
+            fi
+          done
+          exit "$failed"
