@@ -125,10 +125,10 @@ that sink. The record goes to no other sink, and none of the callback's `redacti
 applies to it.
 
 The record shows the type, code, message and stack of the error, of its `cause` chain and of its
-`errors`. It leaves out every other property of an error, the content of a thrown object or array, and
-the Root Context's properties, since any of them may be private. Error messages and stacks, and a thrown
-string, are not scanned for secrets, so keep secrets out of them, and put what the operator needs in
-the message.
+`errors`. It leaves out every other property of an error, the content of a thrown value that is not an
+`Error`, a string included, and the Root Context's properties, since any of them may be private. Error
+messages and stacks are not scanned for secrets, so keep secrets out of them. Throw an `Error`, and put
+what the operator needs in its message.
 
 ## Exiting and error reporting
 

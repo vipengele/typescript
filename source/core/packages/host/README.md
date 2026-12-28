@@ -69,11 +69,11 @@ and stay open. The Host never calls `process.exit`.
 
 A failed flush, and a Worker's failed set-up, are written to the console as log records under
 `vipengele.host`. They show the type, code, message and stack of the error, of its `cause` chain and
-of its `errors`. They never show another property of an error, the content of a thrown object or array,
-or a Root Context property, so none of your `redaction` or processors is applied. Error
-messages and stacks, and a thrown string, are not scanned for secrets, so keep secrets out of them.
-Put what the operator needs in the message. The Worker's caller gets a 500 that says nothing of the
-error.
+of its `errors`. They never show another property of an error, the content of a thrown value that is not
+an `Error`, a string included, or a Root Context property, so none of your `redaction` or processors is
+applied. Error messages and stacks are not scanned for secrets, so keep secrets out of them. Throw an
+`Error`, and put what the operator needs in its message. The Worker's caller gets a 500 that says
+nothing of the error.
 
 ## Errors
 
