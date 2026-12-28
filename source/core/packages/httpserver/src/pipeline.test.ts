@@ -215,39 +215,47 @@ describe("HttpServer.handle", () => {
     expect(errorRecords()).toEqual([]);
   });
 
-  it("answers a health request whatever becomes of a check another request left unsettled", async () => {
-    // Time stands still until the test moves it, so an answer that waits on a timer never comes.
+  it("shares one run of a check between overlapping health requests, and its outcome for a second", async () => {
+    // Fakes the clock and the timers of the server, which has no option for either.
     vi.useFakeTimers();
     try {
-      const db = vi.fn(() => Promise.resolve()).mockImplementationOnce(() => new Promise(() => {}));
+      let fail = (_: Error) => {};
+      const db = vi
+        .fn(() => Promise.resolve())
+        .mockImplementationOnce(
+          () =>
+            new Promise<void>((_, reject) => {
+              fail = reject;
+            }),
+        );
       const server = HttpServer.builder().readiness("db", db).logger(logger).build();
       const probe = async () => (await server.handle(request("GET", "/readyz"))).status;
 
-      const abandoned = probe();
+      const overlapping = [probe(), probe(), probe()];
+      fail(new Error("down"));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(await Promise.all(overlapping)).toEqual([503, 503, 503]);
+      expect(await probe()).toBe(503);
+      expect(db).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1000);
       expect(await probe()).toBe(200);
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(await abandoned).toBe(503);
-      expect(await probe()).toBe(200);
-      expect(db).toHaveBeenCalledTimes(3);
+      expect(db).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("gives overlapping health requests the outcome of their own run", async () => {
-    const settle: { pass: () => void; fail: (error: Error) => void }[] = [];
+  it("gives the run of a check to the waitUntil of the request that started it", async () => {
     const server = HttpServer.builder()
-      .readiness("db", () => new Promise<void>((pass, fail) => settle.push({ pass, fail })))
+      .readiness("db", () => {})
       .logger(logger)
       .build();
+    const waitUntil = vi.fn();
 
-    const answers = [server.handle(request("GET", "/readyz")), server.handle(request("GET", "/readyz"))];
-    expect(settle).toHaveLength(2);
-    settle[1]?.pass();
-    expect((await answers[1])?.status).toBe(200);
-    settle[0]?.fail(new Error("down"));
+    await server.handle({ ...request("GET", "/readyz"), waitUntil });
 
-    expect((await answers[0])?.status).toBe(503);
+    expect(waitUntil.mock.calls).toEqual([[expect.any(Promise)]]);
   });
 
   it("serves an operation that opts out of security", async () => {

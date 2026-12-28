@@ -13,6 +13,17 @@ import { HttpServer } from "./server";
  */
 export type HealthCheck = (ctx: ExecutionContext, signal: AbortSignal) => void | Promise<void>;
 
+/** How the server runs one health check. */
+export type HealthCheckOptions = {
+  /** For how many milliseconds after a run settles its outcome answers further probes: 1000 by default. */
+  readonly reuseMs?: number;
+};
+
+/** A health check as a built server holds it. */
+export type RegisteredHealthCheck = { readonly check: HealthCheck; readonly reuseMs: number };
+
+const DEFAULT_REUSE_MS = 1000;
+
 /** What of a request is known when its span opens. */
 export type TracedRequest = {
   readonly method: string;
@@ -54,8 +65,8 @@ export class HttpServerBuilder {
   readonly #documents: unknown[] = [];
   readonly #handlers: Registration[] = [];
   #catchAll: Handler | undefined;
-  readonly #liveness = new Map<string, HealthCheck>();
-  readonly #readiness = new Map<string, HealthCheck>();
+  readonly #liveness = new Map<string, RegisteredHealthCheck>();
+  readonly #readiness = new Map<string, RegisteredHealthCheck>();
   #logger: Logger | undefined;
   #tracing: Tracing | undefined;
 
@@ -112,24 +123,32 @@ export class HttpServerBuilder {
   }
 
   /**
-   * Adds a check that `/livez` and `/readyz` run.
+   * Adds a check that decides the answers of `/livez` and `/readyz`. However many probes arrive, the
+   * server has at most one run of it inside the 2 second time limit, and reuses the outcome for
+   * `options.reuseMs`.
    *
-   * @throws HttpServerConfigError when `name` is blank or already a check's, or `check` is not a function.
+   * @throws HttpServerConfigError when `name` is blank or already a check's, `check` is not a function,
+   * or `reuseMs` is given and is not a finite number above 0.
    */
-  liveness(name: string, check: HealthCheck): this {
-    return this.#addCheck(this.#liveness, name, check);
+  liveness(name: string, check: HealthCheck, options?: HealthCheckOptions): this {
+    return this.#addCheck(this.#liveness, name, check, options);
   }
 
   /**
-   * Adds a check that `/readyz` runs.
+   * Adds a check that decides the answer of `/readyz` alone, run as one of {@link liveness} is.
    *
    * @throws HttpServerConfigError as {@link liveness} does.
    */
-  readiness(name: string, check: HealthCheck): this {
-    return this.#addCheck(this.#readiness, name, check);
+  readiness(name: string, check: HealthCheck, options?: HealthCheckOptions): this {
+    return this.#addCheck(this.#readiness, name, check, options);
   }
 
-  #addCheck(checks: Map<string, HealthCheck>, name: string, check: HealthCheck): this {
+  #addCheck(
+    checks: Map<string, RegisteredHealthCheck>,
+    name: string,
+    check: HealthCheck,
+    { reuseMs = DEFAULT_REUSE_MS }: HealthCheckOptions = {},
+  ): this {
     if (typeof name !== "string" || name.trim() === "") {
       throw new HttpServerConfigError("a health check needs a name");
     }
@@ -137,7 +156,10 @@ export class HttpServerBuilder {
     if (this.#liveness.has(name) || this.#readiness.has(name)) {
       throw new HttpServerConfigError(`there is a health check ${JSON.stringify(name)} already`);
     }
-    checks.set(name, check);
+    if (!Number.isFinite(reuseMs) || reuseMs <= 0) {
+      throw new HttpServerConfigError(`the reuseMs of the health check ${JSON.stringify(name)} must be a finite number above 0`);
+    }
+    checks.set(name, { check, reuseMs });
     return this;
   }
 
