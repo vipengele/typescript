@@ -3,8 +3,8 @@
 An HTTP server that binds OpenAPI 3.1 documents to handlers. Entry points: `.` (`HttpServer`, the
 decorators, types and errors), `./cloudflare` (`toWorker`) and `./otel` (`serverTracing`). The package
 is `"private": true`, so the release workflow does not publish it. Run commands from `source/core`
-(`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`, `pnpm format:check`). ADR-0044 and
-ADR-0047 record the decisions.
+(`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`, `pnpm format:check`). ADR-0044,
+ADR-0047 and ADR-0048 record the decisions.
 
 ## Invariants
 
@@ -12,7 +12,9 @@ ADR-0047 record the decisions.
 - Every rule lives in the core; a host adapter only translates a request and a response.
 - Nothing at module scope or in `build()` draws a random value, starts a timer or calls
   `ExecutionContext.root()`: workerd refuses the first two there.
-- No request awaits work another request started, which workerd refuses.
+- No request awaits work another request started, which workerd refuses. A probe reads the outcome of a
+  health check run from memory, polling on its own timer, and the run is kept alive through `waitUntil`
+  (ADR-0048).
 - The inbound headers are labels any client can send; none of them decides access.
 - `@opentelemetry/api` is imported only under `src/otel/`, and the root does not re-export it.
 - The only dependencies are `@vipengele/ts-core-common`, `-observability` and `-redaction`, resolved

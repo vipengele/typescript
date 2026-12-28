@@ -1,5 +1,5 @@
 import type { Logger } from "@vipengele/ts-core-observability/logger";
-import { type HealthCheck, HttpServerBuilder, type Tracing } from "./builder";
+import { HttpServerBuilder, type RegisteredHealthCheck, type Tracing } from "./builder";
 import type { DeclaredOperation } from "./document";
 import type { Handler } from "./handler";
 import { createPipeline, type ServerRequest } from "./pipeline";
@@ -12,8 +12,8 @@ export type ServerDefinition = {
   readonly handlers: ReadonlyMap<string, Handler>;
   readonly catchAll: Handler | undefined;
   /** The checks by name. No name is in both. */
-  readonly liveness: ReadonlyMap<string, HealthCheck>;
-  readonly readiness: ReadonlyMap<string, HealthCheck>;
+  readonly liveness: ReadonlyMap<string, RegisteredHealthCheck>;
+  readonly readiness: ReadonlyMap<string, RegisteredHealthCheck>;
   readonly logger: Logger | undefined;
   readonly tracing: Tracing | undefined;
 };

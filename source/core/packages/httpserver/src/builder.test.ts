@@ -1,7 +1,16 @@
 import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { Logging } from "@vipengele/ts-core-observability/logger";
 import { describe, expect, it } from "vitest";
-import { GET, type Handler, type HttpRequest, HttpServer, isHttpServerConfigError, isHttpServerStartupError, type Tracing } from "./index";
+import {
+  GET,
+  type Handler,
+  type HealthCheckOptions,
+  type HttpRequest,
+  HttpServer,
+  isHttpServerConfigError,
+  isHttpServerStartupError,
+  type Tracing,
+} from "./index";
 
 const document = {
   openapi: "3.1.0",
@@ -37,7 +46,7 @@ describe("HttpServer.builder", () => {
       .handler("GET", "/b", respond)
       .catchAll(catchAll)
       .liveness("disk", live)
-      .readiness("database", ready)
+      .readiness("database", ready, { reuseMs: 0.5 })
       .logger(logger)
       .tracing(tracing)
       .build();
@@ -49,8 +58,8 @@ describe("HttpServer.builder", () => {
       body: "controller",
     });
     expect(definition.catchAll).toBe(catchAll);
-    expect([...definition.liveness]).toEqual([["disk", live]]);
-    expect([...definition.readiness]).toEqual([["database", ready]]);
+    expect([...definition.liveness]).toEqual([["disk", { check: live, reuseMs: 1000 }]]);
+    expect([...definition.readiness]).toEqual([["database", { check: ready, reuseMs: 0.5 }]]);
     expect(definition.logger).toBe(logger);
     expect(definition.tracing).toBe(tracing);
     expect(Object.isFrozen(definition)).toBe(true);
@@ -121,5 +130,24 @@ describe("HttpServer.builder", () => {
     ]) {
       expect(add).toThrow(configError);
     }
+  });
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, "10", null])("refuses the reuseMs %s and adds no check", (reuseMs) => {
+    const options = { reuseMs } as HealthCheckOptions;
+    const builder = HttpServer.builder();
+
+    expect(() => builder.liveness("disk", check, options)).toThrow(configError);
+    expect(() => builder.readiness("disk", check, options)).toThrow(configError);
+
+    const { definition } = builder.build();
+    expect([definition.liveness.size, definition.readiness.size]).toEqual([0, 0]);
+  });
+
+  it("takes an undefined reuseMs as none given", () => {
+    const options = { reuseMs: undefined } as unknown as HealthCheckOptions;
+
+    const { definition } = HttpServer.builder().liveness("disk", check, options).build();
+
+    expect(definition.liveness.get("disk")?.reuseMs).toBe(1000);
   });
 });

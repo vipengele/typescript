@@ -55,8 +55,9 @@ class Pets {
 const server = HttpServer.builder()
   .documents(document)
   .controllers(new Pets())
-  .readiness("database", async () => {
-    // Throw or reject when the database cannot be reached.
+  .readiness("database", async (_ctx, signal) => {
+    // `database` is the application's own client. A rejection fails the check.
+    await database.query("select 1", { signal });
   })
   .tracing(serverTracing())
   .build();
@@ -72,7 +73,7 @@ export default toWorker(server);
 | `controllers(...instances)` | Registers the decorated methods of each instance, called with it as `this`. |
 | `handler(method, path, fn)` | Registers one handler: the method in upper case, the path as its document writes it. |
 | `catchAll(fn)` | Serves every declared operation that has no handler of its own. |
-| `liveness(name, check)`, `readiness(name, check)` | Adds a health check. A name is used once across both. |
+| `liveness(name, check, options?)`, `readiness(name, check, options?)` | Adds a health check. A name is used once across both. `options.reuseMs` is how long an outcome answers further probes, 1000 by default. |
 | `logger(logger)` | The logger the records go to, in place of the category `vipengele.httpserver`. |
 | `tracing(tracing)` | What traces the requests, such as `serverTracing()`. |
 | `build()` | Returns the `HttpServer`. |
@@ -83,8 +84,10 @@ decorator goes outermost, above any decorator that replaces the method: it marks
 receives, so a wrapper made outside it hides the mark, and the operation silently goes to `catchAll`,
 or is a `missing_handler` problem without one.
 
-`server.handle({ method, target, headers, body })` answers one request, as `toWorker` does with each.
-`target` is the request target as the host received it.
+`server.handle({ method, target, headers, body, waitUntil })` answers one request, as `toWorker` does
+with each. `target` is the request target as the host received it. `waitUntil(work)` keeps `work` alive
+after the request ends: a host that can end a request early must pass it, or a health check run can stop
+with the request that started it and delay other probes.
 
 ## Start-up errors
 
@@ -142,17 +145,29 @@ value in the answer.
 
 ## Health
 
-`/livez` runs the liveness checks and `/readyz` runs all checks, in parallel, each with a 2 second
-limit. A check fails by throwing, rejecting or running out of time. The answer is one line of
+`/livez` answers by the liveness checks and `/readyz` by all checks, run in parallel, each with a
+2 second limit. A check fails by throwing, rejecting or running out of time. The answer is one line of
 `text/plain`: `ok` with 200, or `down` (a liveness check failed) or `unready` (a readiness check
 failed) with 503. A failed check is logged as a warning and nothing of its error is answered. Another
 method is answered 405 in plain text, not problem details. No credentials are asked for.
 
-The endpoints are open to anyone and each request runs the checks, so a flood of requests loads what
-the checks reach. [Issue #283](https://github.com/vipengele/typescript/issues/283) tracks it.
+The endpoints are open to anyone, so probes share the runs, which the server owns. It has at most one
+run of a check inside its time limit: a probe that finds neither a run nor a fresh outcome starts one,
+and every other probe waits for that run and gets its outcome. A finished outcome, pass or failure,
+answers further probes for 1 second, or for the `reuseMs` of the check, a finite number above 0. An
+answer can be that much out of date:
 
-A check is called with the context and an `AbortSignal`, which is aborted when the outcome settles, the
-time limit included. Pass it on, or a check that timed out keeps its connection:
+```ts
+builder.readiness("search", check, { reuseMs: 10_000 });
+```
+
+A run that has not settled 3 seconds after it started, because its host stopped it, is replaced. The
+bound is per server instance: each Worker isolate runs its own checks.
+
+A check is called with the context of the request that started the run, under which a failure is
+logged, and an `AbortSignal`, which is aborted when the outcome settles, the time limit included. A
+check that waits on something must pass the signal on, or its work outlives the limit while the next
+run starts:
 
 ```ts
 builder.readiness("search", async (_ctx, signal) => {

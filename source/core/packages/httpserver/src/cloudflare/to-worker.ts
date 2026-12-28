@@ -2,7 +2,7 @@ import type { HttpServer } from "../server";
 
 /** The default export of a Worker that only serves HTTP. */
 export type Worker = {
-  fetch(request: Request): Promise<Response>;
+  fetch(request: Request, env: unknown, ctx: { waitUntil(work: Promise<unknown>): void }): Promise<Response>;
 };
 
 /**
@@ -11,6 +11,8 @@ export type Worker = {
  */
 export function toWorker(server: Pick<HttpServer, "handle">): Worker {
   return {
-    fetch: ({ method, url, headers, body }) => server.handle({ method, target: url, headers, body }),
+    fetch: ({ method, url, headers, body }, _env, ctx) =>
+      // `ctx.waitUntil` throws when called detached from `ctx`.
+      server.handle({ method, target: url, headers, body, waitUntil: (work) => ctx.waitUntil(work) }),
   };
 }

@@ -97,21 +97,22 @@ const server = HttpServer.builder()
   .build();
 
 // No operation of this one is secured, so it says which paths and methods exist. The first run of its
-// check never settles, and /runs says how often the check ran.
+// check takes about 500 ms, and /runs says how often the check ran. The outcome is reused for a minute,
+// so a slow machine does not cause a second run.
 let runs = 0;
 const open = HttpServer.builder()
   .documents({ openapi: "3.1.0", info: { title: "open", version: "1" }, paths: { "/stream": { get: ok }, "/runs": { get: ok } } })
   .handler("GET", "/stream", async () => ({}))
   .handler("GET", "/runs", async () => ({ body: runs }))
-  .readiness("hangs once", () => {
+  .readiness("slow once", () => {
     runs += 1;
-    return runs === 1 ? new Promise(() => {}) : undefined;
-  })
+    return runs === 1 ? new Promise((resolve) => setTimeout(resolve, 500)) : undefined;
+  }, { reuseMs: 60_000 })
   .build();
 
 const workers = { secured: toWorker(server), unsecured: toWorker(open) };
 
-export default { fetch: (request) => workers[request.headers.get("X-Server") ?? "secured"].fetch(request) };
+export default { fetch: (request, env, ctx) => workers[request.headers.get("X-Server") ?? "secured"].fetch(request, env, ctx) };
 `;
 
 const CONFIG = `
@@ -269,18 +270,19 @@ test("liveness answers ok, and a readiness check over its time limit makes ready
   expect([ready.status, await ready.text()]).toEqual([503, "unready\n"]);
 }, 10_000);
 
-test("a client that disconnects in mid-check does not delay the answer to another probe", async () => {
+test("a client that disconnects in mid-check leaves its run to every other probe", async () => {
   const headers = { "X-Server": "unsecured" };
-  // Well under the time limit of a check, which an answer that waits on the hanging run would take.
-  const probe = async () => (await fetch(`${url}/readyz`, { headers, signal: AbortSignal.timeout(1000) })).text();
+  const probe = async () => (await fetch(`${url}/readyz`, { headers })).text();
+  const runs = async () => (await fetch(`${url}/runs`, { headers })).json();
   const client = new AbortController();
   const disconnected = expect(fetch(`${url}/readyz`, { headers, signal: client.signal })).rejects.toThrow("aborted");
-  await expect.poll(async () => (await fetch(`${url}/runs`, { headers })).json()).toBe(1);
+  await expect.poll(runs, { interval: 10 }).toBe(1);
 
   const during = probe();
   client.abort();
-  const after = probe();
+  const after = Array.from({ length: 10 }, probe);
 
-  expect(await Promise.all([during, after])).toEqual(["ok\n", "ok\n"]);
+  expect(await Promise.all([during, ...after])).toEqual(Array(11).fill("ok\n"));
+  expect(await runs()).toBe(1);
   await disconnected;
 });
