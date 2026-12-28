@@ -1,6 +1,6 @@
 {
   "name": "@vipengele/ts-core-auth",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Verification of the identity tokens callers present to an application — Google ID tokens in every runtime with Web Crypto.",
   "keywords": [
     "vipengele",
