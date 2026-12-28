@@ -1,4 +1,5 @@
 // biome-ignore-all lint/security/noSecrets: every fixture is a URL, flagged only for its entropy
+import { systemClock } from "@vipengele/ts-core-common";
 import { contextBreadcrumbs, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime, resetRootContext } from "@vipengele/ts-core-common/testing";
 import { type RedactionPolicy, secretKeys } from "@vipengele/ts-core-redaction";
@@ -240,7 +241,7 @@ describe("installFetch", () => {
   test("defaults a missing clock and redaction, as another copy's entry may have", async () => {
     const fake = fakeFetch();
     installed({} as FetchInstrumentationOptions, fake.target);
-    const before = Date.now();
+    const before = systemClock();
 
     const [crumb] = await trailOf(async () => {
       const result = fake.call("/x?token=t");

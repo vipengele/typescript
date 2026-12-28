@@ -10,6 +10,7 @@ export const HTTP_SERVER_CONFIG_ERROR_CODE = "httpserver.config";
  * What is wrong with the documents, or with the handlers registered for them:
  *
  * - `invalid_document`: a document that is not valid OpenAPI 3.1.
+ * - `invalid_schema`: a schema that does not compile.
  * - `duplicate_operation`: a method and path that two documents declare. The names of path parameters do not tell paths apart.
  * - `dynamic_ref`: a use of `$dynamicRef`.
  * - `external_ref`: a `$ref` that leaves its document.
@@ -20,6 +21,7 @@ export const HTTP_SERVER_CONFIG_ERROR_CODE = "httpserver.config";
  */
 export type StartupProblemKind =
   | "invalid_document"
+  | "invalid_schema"
   | "duplicate_operation"
   | "dynamic_ref"
   | "external_ref"

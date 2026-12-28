@@ -1,4 +1,3 @@
-const ENGINE = "the schema engine";
 const SHAPES = "request and response shapes";
 const AUTH = "authentication and hardening";
 
@@ -136,7 +135,6 @@ export const PENDING: Readonly<Record<string, Readonly<Record<string, readonly s
     ],
   },
   startup: {
-    [ENGINE]: ["a schema that does not compile fails"],
     [SHAPES]: ["the label style fails", "the deepObject style fails", "every problem is listed at once"],
   },
 };

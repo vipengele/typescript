@@ -1,4 +1,5 @@
 // biome-ignore-all lint/security/noSecrets: every fixture is a URL, flagged only for its entropy
+import { systemClock } from "@vipengele/ts-core-common";
 import { contextBreadcrumbs, ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { createManualTime, resetRootContext } from "@vipengele/ts-core-common/testing";
 import { type RedactionPolicy, secretKeys } from "@vipengele/ts-core-redaction";
@@ -214,7 +215,7 @@ describe("installNavigation", () => {
   test("defaults a missing clock and redaction from another copy's entry", () => {
     const { target, history } = fakeWindow();
     installed({} as NavigationInstrumentationOptions, target);
-    const before = Date.now();
+    const before = systemClock();
 
     const [crumb] = trailOf(() => history.pushState(null, "", "/?password=p"));
 

@@ -1,38 +1,8 @@
-import { build } from "esbuild";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { expect, test } from "vitest";
+import { useWorker } from "../workerd.test-support";
 
 // The built package in real workerd, without `nodejs_compat`. The Worker builds its server and
 // configures logging at module scope, where workerd refuses random values and timers.
-
-// The package compiles without Node's types, so the parts of the built-ins used here are typed by hand.
-type Output = { on(event: "data", listener: (chunk: unknown) => void): void };
-type Workerd = {
-  readonly stderr: Output;
-  readonly stdio: readonly unknown[];
-  on(event: "error", listener: (error: Error) => void): void;
-  on(event: "exit", listener: (code: number | null) => void): void;
-  kill(): void;
-};
-type Builtins = {
-  (id: "node:child_process"): { spawn(command: string, args: string[], options: { stdio: string[] }): Workerd };
-  (
-    id: "node:fs/promises",
-  ): {
-    mkdtemp(prefix: string): Promise<string>;
-    rm(path: string, options: { recursive: true; force: true }): Promise<void>;
-    writeFile(path: string, data: string): Promise<void>;
-  };
-  (id: "node:module"): { createRequire(from: string): (id: "workerd") => { default: string } };
-  (id: "node:os"): { tmpdir(): string };
-  (id: "node:url"): { fileURLToPath(url: URL): string };
-};
-
-const builtin = (globalThis as unknown as { process: { getBuiltinModule: Builtins } }).process.getBuiltinModule;
-const { spawn } = builtin("node:child_process");
-const { mkdtemp, rm, writeFile } = builtin("node:fs/promises");
-const { fileURLToPath } = builtin("node:url");
-// The package's default export is the path of the platform's binary.
-const workerdBinary = builtin("node:module").createRequire(import.meta.url)("workerd").default;
 
 // `/wait/{name}` logs, waits until the other request has logged too, and logs again. The wait polls
 // on a timer of its own request, since workerd ties a promise to the request that made it.
@@ -115,20 +85,6 @@ const workers = { secured: toWorker(server), unsecured: toWorker(open) };
 export default { fetch: (request, env, ctx) => workers[request.headers.get("X-Server") ?? "secured"].fetch(request, env, ctx) };
 `;
 
-const CONFIG = `
-using Workerd = import "/workerd/workerd.capnp";
-
-const config :Workerd.Config = (
-  services = [
-    (name = "main", worker = (
-      modules = [(name = "worker.js", esModule = embed "worker.js")],
-      compatibilityDate = "2026-12-01",
-    )),
-  ],
-  sockets = [(name = "http", address = "127.0.0.1:0", http = (), service = "main")],
-);
-`;
-
 type Served = { readonly caller: string; readonly id: string; readonly correlationId: string };
 type Entry = {
   readonly message: string;
@@ -138,50 +94,13 @@ type Entry = {
   readonly attributes: Readonly<Record<string, unknown>>;
 };
 
-let directory: string;
-let workerd: Workerd | undefined;
-let url: string;
+const worker = useWorker(WORKER, new URL("../..", import.meta.url));
 
-/** Starts workerd and resolves to the port it reports on its control descriptor. */
-function serve(config: string): Promise<number> {
-  const child = spawn(workerdBinary, ["serve", config, "--control-fd=3"], { stdio: ["ignore", "ignore", "pipe", "pipe"] });
-  workerd = child;
-  return new Promise((resolve, reject) => {
-    let errors = "";
-    child.stderr.on("data", (chunk) => {
-      errors += chunk;
-    });
-    child.on("error", reject);
-    child.on("exit", (code) => reject(new Error(`workerd exited with ${code}: ${errors}`)));
-    (child.stdio[3] as Output).on("data", (chunk) => resolve((JSON.parse(String(chunk)) as { port: number }).port));
-  });
-}
-
-const get = (path: string, method = "GET"): Promise<Response> => fetch(`${url}${path}`, { method });
+const get = (path: string, method = "GET"): Promise<Response> => fetch(`${worker.url}${path}`, { method });
 
 async function records(): Promise<Entry[]> {
   return (await get("/records")).json() as Promise<Entry[]>;
 }
-
-beforeAll(async () => {
-  directory = await mkdtemp(`${builtin("node:os").tmpdir()}/ts-core-httpserver-workerd-`);
-
-  await build({
-    stdin: { contents: WORKER, resolveDir: fileURLToPath(new URL("../..", import.meta.url)) },
-    bundle: true,
-    format: "esm",
-    platform: "neutral",
-    outfile: `${directory}/worker.js`,
-  });
-  await writeFile(`${directory}/config.capnp`, CONFIG);
-
-  url = `http://127.0.0.1:${await serve(`${directory}/config.capnp`)}`;
-}, 30_000);
-
-afterAll(async () => {
-  workerd?.kill();
-  await rm(directory, { recursive: true, force: true });
-});
 
 test("overlapping requests are served, and no record carries another request's IDs", async () => {
   const responses = await Promise.all([get("/wait/a"), get("/wait/b%2Fc")]);
@@ -226,8 +145,8 @@ test("an unknown path and an undeclared method answer 401, as a secured operatio
 
 test("with no secured operation, an unknown path answers 404 and an undeclared method 405", async () => {
   const headers = { "X-Server": "unsecured" };
-  const unknown = await fetch(`${url}/nowhere`, { headers });
-  const undeclared = await fetch(`${url}/stream`, { method: "DELETE", headers });
+  const unknown = await fetch(`${worker.url}/nowhere`, { headers });
+  const undeclared = await fetch(`${worker.url}/stream`, { method: "DELETE", headers });
 
   expect(unknown.status).toBe(404);
   expect(await unknown.json()).toMatchObject({ code: "not_found", request_id: unknown.headers.get("X-Request-Id") });
@@ -256,7 +175,7 @@ test("HEAD answers as GET does, without the body", async () => {
 test("a request body nobody reads does not break the answer", async () => {
   // workerd may close the connection on an unread body while the client still writes it, which fails the
   // fetch. A body the socket buffers take whole is written before that.
-  const upload = () => fetch(`${url}/upload`, { method: "POST", body: new Uint8Array(64 * 1024) });
+  const upload = () => fetch(`${worker.url}/upload`, { method: "POST", body: new Uint8Array(64 * 1024) });
 
   expect(await (await upload()).json()).toBe("unread");
   expect(await (await upload()).json()).toBe("unread");
@@ -272,10 +191,10 @@ test("liveness answers ok, and a readiness check over its time limit makes ready
 
 test("a client that disconnects in mid-check leaves its run to every other probe", async () => {
   const headers = { "X-Server": "unsecured" };
-  const probe = async () => (await fetch(`${url}/readyz`, { headers })).text();
-  const runs = async () => (await fetch(`${url}/runs`, { headers })).json();
+  const probe = async () => (await fetch(`${worker.url}/readyz`, { headers })).text();
+  const runs = async () => (await fetch(`${worker.url}/runs`, { headers })).json();
   const client = new AbortController();
-  const disconnected = expect(fetch(`${url}/readyz`, { headers, signal: client.signal })).rejects.toThrow("aborted");
+  const disconnected = expect(fetch(`${worker.url}/readyz`, { headers, signal: client.signal })).rejects.toThrow("aborted");
   await expect.poll(runs, { interval: 10 }).toBe(1);
 
   const during = probe();

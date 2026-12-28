@@ -98,11 +98,22 @@ with the request that started it and delay other probes.
 | `kind` | The problem |
 |--------|-------------|
 | `invalid_document` | A document is not valid OpenAPI 3.1, in the parts the server reads. |
+| `invalid_schema` | A JSON Schema does not compile: a keyword holds a value it cannot have, an `$id` has a fragment or an anchor is malformed, a `pattern` or a name in `patternProperties` is no ECMAScript regular expression with the flag `u` (which refuses an escape such as `\_`), uses lookaround, a backreference, an inline modifier or syntax the server does not know, or repeats a group that can match nothing or in which the next character can be matched in more than one way, two schemas share an `$id` or an anchor, or a schema refers back to itself without going into the value. |
 | `duplicate_operation` | One method and path is declared twice, the names of path parameters aside. |
 | `dynamic_ref`, `external_ref` | A use of `$dynamicRef`, or a `$ref` that leaves its document. |
 | `reserved_path` | A document declares `/livez` or `/readyz`. |
 | `missing_handler` | A declared operation has no handler, and there is no `catchAll`. |
 | `unknown_operation`, `duplicate_handler` | A handler names no declared operation, or one that has a handler. |
+
+The schemas of a document are compiled only when it has no `invalid_document` or `external_ref` problem, so their
+`invalid_schema` problems can appear once those are fixed.
+
+A repeated group such as `(a+)+` is refused, and so are some patterns that match every text in one way. Rewrite them so
+that the next character decides each step:
+
+- for `(\w+\s?)*`, write `(\w+(\s\w+)*\s?)?`;
+- for the DNS name `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`, write
+  `^[a-z0-9]+(-+[a-z0-9]+)*(\.[a-z0-9]+(-+[a-z0-9]+)*)*$`.
 
 A misused builder method throws `HttpServerConfigError` (`code` `httpserver.config`, guard
 `isHttpServerConfigError`).
