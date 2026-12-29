@@ -127,6 +127,8 @@ the size:
 - Limit the length of a text before `readJson`. The package has no limit of its own.
 - Put a `maxLength` beside a `pattern`. It is checked first, so a longer text is not matched. It has to be in
   the same schema object: one in a branch of `allOf` does not spare the pattern of another. Nothing but the
-  length of the text bounds the names that `patternProperties` matches.
-- A counted repeat such as `a{1000}` counts as that many copies in the size of a pattern. One with large counts
-  can take seconds on a text of 1 MiB.
+  length of the text bounds the names that `patternProperties` matches. A `maxLength` bounds one string only,
+  so an array of strings needs a `maxItems` too.
+- A counted repeat such as `a{1000}` counts as that many copies in the size of a pattern. The limit of 1,000
+  copies holds for each counted part, and parts one after another add up without a limit. One part of 1,000 can
+  take 3 to 13 seconds on a text of 1 MiB, and a pattern with several can take minutes.
