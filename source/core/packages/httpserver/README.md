@@ -91,8 +91,9 @@ const app = toFastify(server);
 await app.listen({ port: 3000, host: "0.0.0.0" });
 ```
 
-Every request goes to the server, its URL as sent, so routes, hooks and body parsers added to the instance
-never run. The [guide](https://github.com/vipengele/typescript/blob/main/docs/guides/httpserver.md#fastify)
+Every request goes to the server, its URL as sent, so routes, body parsers and the hooks that run before a
+handler (from `onRequest` on) added to the instance never run. `onResponse` and `onRequestAbort` run, and see the
+URL `/`, and so do the application hooks `onReady`, `onListen`, `preClose` and `onClose`. The [guide](https://github.com/vipengele/typescript/blob/main/docs/guides/httpserver.md#fastify)
 has the options, and what Node and Fastify answer before the server sees a request.
 
 ## The builder

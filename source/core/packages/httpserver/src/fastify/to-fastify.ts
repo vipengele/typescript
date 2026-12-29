@@ -20,8 +20,10 @@ const DISCARD_BYTES = 16 * 1024 * 1024;
 const DISCARD_MS = 5_000;
 
 /**
- * A Fastify instance that serves `server`: every request goes to `server.handle`, so a route, a hook or a
- * body parser added to the instance serves nothing. The application calls `listen` and `close`.
+ * A Fastify instance that serves `server`: every request goes to `server.handle`, so a route, a body parser or a
+ * hook that runs before a handler (from `onRequest` on) added to the instance never runs. `onResponse` and
+ * `onRequestAbort` run, and see the URL `/`, and so do the application hooks (`onReady`, `onListen`, `preClose`,
+ * `onClose`). The application calls `listen` and `close`.
  *
  * A failure to answer is written through the server's logger, never Fastify's, which would copy the error's
  * properties unredacted. Fastify's own logger, when `options` turns it on, names every request's URL `/`.

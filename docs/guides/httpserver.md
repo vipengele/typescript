@@ -210,8 +210,10 @@ not serve HTTP/2.
 const app = toFastify(server, { https: { key, cert } });
 ```
 
-- Every request goes to the server. Routes, hooks and body parsers added to the instance never run, so
-  `maxBodyBytes` limits a body, not Fastify's `bodyLimit`.
+- Every request goes to the server. Routes, body parsers and the hooks that run before a handler (from
+  `onRequest` on) added to the instance never run, so `maxBodyBytes` limits a body, not Fastify's `bodyLimit`.
+  `onResponse` and `onRequestAbort` run, and see the URL `/`. So do the application hooks `onReady`, `onListen`,
+  `preClose` and `onClose`.
 - With Fastify's logger on (`logger: true`), its request log shows every URL as `/`. The server's own
   [`http request` record](#logs-and-traces) has the path. A failure to send an answer goes to the server's
   logger too, not Fastify's.

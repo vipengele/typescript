@@ -127,18 +127,23 @@ describe("what reaches the server", () => {
     expect(connection.received.match(/HTTP\/1.1 200/g)).toHaveLength(2);
   });
 
-  test("hooks and routes added to the instance serve nothing", async () => {
+  test("hooks and routes added to the instance serve nothing, and onResponse sees the URL /", async () => {
     const { handle } = recorder();
     const hook = vi.fn(async () => {});
     const app = toFastify({ handle });
     apps.push(app);
     app.addHook("onRequest", hook);
+    const answeredUrls: string[] = [];
+    app.addHook("onResponse", async (received) => {
+      answeredUrls.push(received.url);
+    });
     app.get("/", async () => "route");
 
-    const response = await app.inject({ method: "GET", url: "/" });
+    const response = await app.inject({ method: "GET", url: "/sent" });
 
     expect(response.body).toBe("answer");
     expect(hook).not.toHaveBeenCalled();
+    await expect.poll(() => answeredUrls).toEqual(["/"]);
   });
 });
 
