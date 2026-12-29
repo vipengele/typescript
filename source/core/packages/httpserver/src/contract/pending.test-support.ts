@@ -1,4 +1,3 @@
-const SHAPES = "request and response shapes";
 const AUTH = "authentication and hardening";
 
 /**
@@ -7,29 +6,6 @@ const AUTH = "authentication and hardening";
  * run.
  */
 export const PENDING: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
-  bodies: {
-    [SHAPES]: [
-      "a body of an undeclared content type is refused",
-      "a body that is not JSON is refused under a range whose schema states a rule",
-      "a body without a content type is refused",
-      "a body on an operation that declares none is refused",
-      "malformed JSON is a bad request",
-      "a body that repeats a name is a bad request",
-      "a missing required body is a bad request",
-      "a body value of the wrong type is reported at its pointer",
-      "a missing property is reported at the object that lacks it",
-      "a missing nested property is reported at the object that lacks it",
-      "an undeclared property is reported at the property",
-      "a body nested 101 levels is refused",
-      "a body refused by both branches of anyOf at every level is judged",
-      "a wrong value that two branches of allOf lead to at every level is listed",
-      "numbers written in different ways are duplicates",
-      "objects with members in different orders are duplicates",
-      "a slash and a tilde are escaped in a pointer",
-      "several failures of a body are listed at once",
-    ],
-    [AUTH]: ["a body over the limit is refused", "a body within the limit is served"],
-  },
   boundary: {
     [AUTH]: [
       "an allowed host is served",
@@ -38,53 +14,6 @@ export const PENDING: Readonly<Record<string, Readonly<Record<string, readonly s
       "an origin that is not allowed is forbidden",
       "a preflight of a secured operation needs no credentials",
       "OPTIONS without the preflight headers needs credentials",
-    ],
-  },
-  formats: {
-    [SHAPES]: [
-      "the format date-time refuses a value that is not of it",
-      "the format date refuses a value that is not of it",
-      "the format time refuses a value that is not of it",
-      "the format email refuses a value that is not of it",
-      "the format uuid refuses a value that is not of it",
-      "the format uri refuses a value that is not of it",
-      "the format ipv4 refuses a value that is not of it",
-      "the format ipv6 refuses a value that is not of it",
-      "the format hostname refuses a value that is not of it",
-    ],
-  },
-  parameters: {
-    [SHAPES]: [
-      "a path value that is no integer is refused",
-      "a path value is judged as a number",
-      "a query value that is no integer is refused",
-      "a query value is no integer by a fraction a float64 cannot hold",
-      "a query value is judged as a number",
-      "a query value that is no boolean is refused",
-      "a query value that no reading satisfies is refused",
-      "an item of a nullable array that no reading satisfies is refused",
-      "the items of an array that is one of two are refused by both",
-      "an item of a repeated query array is judged",
-      "an item of a comma separated query array is judged",
-      "a header name matches in any case and is reported as declared",
-      "an item of a header array is judged",
-      "a declared Host header is judged",
-      "a cookie value that is no integer is refused",
-      "a missing required parameter is reported by its name",
-      "an undeclared query parameter is refused",
-      "every failure of a request is listed at once",
-    ],
-  },
-  responses: {
-    [SHAPES]: [
-      "a JSON response that does not match its schema is an internal error",
-      "a JSON response that repeats a name is an internal error",
-      "an undeclared success status is an internal error",
-      "an undeclared redirect status is an internal error",
-      "an undeclared content type is an internal error",
-      "an undeclared client error in another content type is an internal error",
-      "an undeclared server error in another content type is an internal error",
-      "HEAD is checked as its GET",
     ],
   },
   routing: {
@@ -133,8 +62,5 @@ export const PENDING: Readonly<Record<string, Readonly<Record<string, readonly s
       "beside the key of a scheme an undeclared query parameter is refused",
       "the key of a scheme the operation does not name is undeclared",
     ],
-  },
-  startup: {
-    [SHAPES]: ["the label style fails", "the deepObject style fails", "every problem is listed at once"],
   },
 };

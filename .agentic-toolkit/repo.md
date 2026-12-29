@@ -235,20 +235,28 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     (ADR-0044, ADR-0047). It is `"private": true`, so the release workflow does not publish it.
     `HttpServer.builder()` takes already parsed `documents`, decorated `controllers` (`GET` through
     `OPTIONS`, both decorator dialects), `handler(method, path, fn)`, `catchAll`, `liveness` and
-    `readiness` checks, `logger` and `tracing`; `build()` throws `HttpServerStartupError`
-    (`httpserver.startup`) listing every problem of the documents and handlers, and builder misuse is
+    `readiness` checks, `maxBodyBytes` (1 MiB by default), `bodyTimeoutMs` (30 s by default), `logger` and `tracing`; `build()` throws `HttpServerStartupError`
+    (`httpserver.startup`) listing every problem of the documents and handlers, among them an `unbounded_schema`
+    for each schema of a parameter or a JSON request body with the type `string` or a `pattern`
+    and no `maxLength`, with the type `array`, or no type and a keyword for items, and no `maxItems`, or with a
+    `patternProperties` and no `propertyNames` that bounds the names (an `enum`, a `const` or, for an array,
+    `items: false` bounds it too), unless
+    `allowUnboundedSchemas()` is called, and builder misuse is
     `HttpServerConfigError` (`httpserver.config`). `handle({ method, target, headers, body, waitUntil })` is what
-    a host adapter calls. A handler takes an `ExecutionContext` and the request, of which only the
-    decoded path parameters and the matched operation are filled and the body is unread, and refuses by
-    throwing `RequestRefusedError`, answered as problem details; `build()` compiles the
-    documents' schemas with `@vipengele/ts-core-jsonschema` and reports `invalid_schema` problems, but no request or response is
-    checked against them. An operation with declared `security` answers 401, as unknown paths and
+    a host adapter calls. A handler takes an `ExecutionContext` and the request, whose declared parameters
+    are converted to their schemas' types and whose body is the value of a JSON one or the bytes of any
+    other, and refuses by throwing `RequestRefusedError`, answered as problem details. A request that does
+    not match its operation is a 400 listing the errors, a 408, a 413 or a 415, and a response that does not is a
+    500 with one `http response refused` record. `@vipengele/ts-core-jsonschema`
+    compiles the documents' schemas in `build()`, which reports `invalid_schema` problems, and judges by them. An operation with declared `security` answers 401, as unknown paths and
     undeclared methods then do too, and no `Host` or `Origin` is checked. `/livez` and `/readyz` need no credentials. Each request has a Unit of Work continuing the
     three inbound correlation headers, a Request ID and one `info` access record. `./cloudflare`'s
     `toWorker(server)` returns `{ fetch }`; `./otel`'s `serverTracing()` opens one server span per
     request, in a new trace linked to the caller's unless `continueTrace` is set, with
     `@opentelemetry/api` an optional peer. Its contract cases in `src/contract/` are
-    copied from the Go server and changed in both repositories together. It depends on
+    copied from the Go server and changed in both repositories together. The copies currently differ from the Go
+    server's, in the `unbounded_schema` rule and what the package's `AGENTS.md` lists beside it, so do not
+    refresh them from there. It depends on
     `@vipengele/ts-core-common`, `@vipengele/ts-core-jsonschema`, `@vipengele/ts-core-observability` and
     `@vipengele/ts-core-redaction`, and the umbrella does not re-export it.
   - `packages/ts` — `@vipengele/ts`, the framework's batteries-included umbrella package. Its name is a

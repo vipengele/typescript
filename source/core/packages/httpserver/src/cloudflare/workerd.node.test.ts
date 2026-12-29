@@ -19,7 +19,9 @@ const logger = Logging.logger("worker");
 let arrived = 0;
 
 const ok = { responses: { 200: { description: "ok" } } };
-const named = { ...ok, parameters: [{ name: "name", in: "path", required: true, schema: { type: "string" } }] };
+const answering = (mediaType) => ({ responses: { 200: { description: "ok", content: { [mediaType]: {} } } } });
+const json = answering("application/json");
+const named = { ...json, parameters: [{ name: "name", in: "path", required: true, schema: { type: "string", maxLength: 100 } }] };
 
 const server = HttpServer.builder()
   .documents({
@@ -28,10 +30,10 @@ const server = HttpServer.builder()
     components: { securitySchemes: { token: { type: "http", scheme: "bearer" } } },
     paths: {
       "/wait/{name}": { get: named },
-      "/stream": { get: ok },
+      "/stream": { get: answering("text/plain") },
       "/upload": { post: ok },
       "/secured": { get: { ...ok, security: [{ token: [] }] } },
-      "/records": { get: ok },
+      "/records": { get: json },
     },
   })
   .handler("GET", "/wait/{name}", async (ctx, request) => {
@@ -57,9 +59,9 @@ const server = HttpServer.builder()
         }
       },
     });
-    return new Response(body);
+    return new Response(body, { headers: { "Content-Type": "text/plain" } });
   })
-  .handler("POST", "/upload", async () => ({ body: "unread" }))
+  .handler("POST", "/upload", async () => ({}))
   .handler("GET", "/secured", async () => ({}))
   .handler("GET", "/records", async () => ({ body: sink.records }))
   .liveness("alive", () => {})
@@ -70,10 +72,17 @@ const server = HttpServer.builder()
 // check takes about 500 ms, and /runs says how often the check ran. The outcome is reused for a minute,
 // so a slow machine does not cause a second run.
 let runs = 0;
+const pet = { type: "object", required: ["name"], properties: { name: { type: "string", maxLength: 100, pattern: "^[A-Z][a-z]+$" }, age: { type: "integer" } } };
+const adding = { ...json, requestBody: { required: true, content: { "application/json": { schema: pet } } } };
 const open = HttpServer.builder()
-  .documents({ openapi: "3.1.0", info: { title: "open", version: "1" }, paths: { "/stream": { get: ok }, "/runs": { get: ok } } })
+  .documents({
+    openapi: "3.1.0",
+    info: { title: "open", version: "1" },
+    paths: { "/stream": { get: ok }, "/runs": { get: json }, "/pets": { post: adding } },
+  })
   .handler("GET", "/stream", async () => ({}))
   .handler("GET", "/runs", async () => ({ body: runs }))
+  .handler("POST", "/pets", async (_ctx, { body }) => ({ body: { greeting: "hello " + body.name, nextAge: body.age + 1 } }))
   .readiness("slow once", () => {
     runs += 1;
     return runs === 1 ? new Promise((resolve) => setTimeout(resolve, 500)) : undefined;
@@ -172,13 +181,28 @@ test("HEAD answers as GET does, without the body", async () => {
   expect(await response.text()).toBe("");
 });
 
-test("a request body nobody reads does not break the answer", async () => {
+test("a JSON body reaches the handler when its schema accepts it, and is refused with its first failure otherwise", async () => {
+  const add = (body: string) =>
+    fetch(`${worker.url}/pets`, { method: "POST", headers: { "X-Server": "unsecured", "Content-Type": "application/json" }, body });
+  const added = await add('{"name":"Rex","age":3}');
+  const refused = await add('{"name":"rex","age":"three"}');
+
+  expect(added.status).toBe(200);
+  expect(await added.json()).toEqual({ greeting: "hello Rex", nextAge: 4 });
+  expect(refused.status).toBe(400);
+  expect(await refused.json()).toMatchObject({
+    code: "bad_request",
+    errors: [{ in: "body", path: "/name", message: 'does not satisfy "pattern"' }],
+  });
+});
+
+test("a refused body left unread does not break the answer", async () => {
   // workerd may close the connection on an unread body while the client still writes it, which fails the
   // fetch. A body the socket buffers take whole is written before that.
   const upload = () => fetch(`${worker.url}/upload`, { method: "POST", body: new Uint8Array(64 * 1024) });
 
-  expect(await (await upload()).json()).toBe("unread");
-  expect(await (await upload()).json()).toBe("unread");
+  expect((await upload()).status).toBe(415);
+  expect((await upload()).status).toBe(415);
 });
 
 test("liveness answers ok, and a readiness check over its time limit makes readyz unready", async () => {

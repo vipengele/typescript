@@ -13,6 +13,12 @@ export function pathOfTarget(target: string): string {
   return (target.split("?", 1)[0] as string).replace(origin, "");
 }
 
+/** The query of a request target as sent, without its `?`: empty when there is none. */
+export function queryOfTarget(target: string): string {
+  const start = target.indexOf("?");
+  return start < 0 ? "" : target.slice(start + 1);
+}
+
 /** Whether every `%` of `text` begins an escape. */
 export function isEscapedWell(text: string): boolean {
   return !brokenEscape.test(text);

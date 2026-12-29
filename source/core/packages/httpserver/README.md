@@ -1,8 +1,9 @@
 # @vipengele/ts-core-httpserver
 
 An HTTP server that binds OpenAPI 3.1 documents to handlers. It routes each request to the handler of
-the operation its document declares, answers health probes, and refuses everything else. It refuses
-to build when the documents and the handlers disagree.
+the operation its document declares, checks the request and the response against that operation, answers
+health probes, and refuses everything else. It refuses to build when the documents and the handlers
+disagree. The [guide](../../../../docs/guides/httpserver.md) goes from a document to a running Worker.
 
 The package is private: it is not published to npm, and only packages of `source/core` can depend on
 it. ESM only, side-effect free. It runs in Node 24+, the browser and workerd (without
@@ -32,8 +33,13 @@ const document = {
     "/pets/{id}": {
       get: {
         operationId: "getPet",
-        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
-        responses: { 200: { description: "The pet." } },
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", maxLength: 40 } }],
+        responses: {
+          200: {
+            description: "The pet.",
+            content: { "application/json": { schema: { type: "object", properties: { name: { type: "string" } } } } },
+          },
+        },
       },
     },
   },
@@ -74,6 +80,9 @@ export default toWorker(server);
 | `handler(method, path, fn)` | Registers one handler: the method in upper case, the path as its document writes it. |
 | `catchAll(fn)` | Serves every declared operation that has no handler of its own. |
 | `liveness(name, check, options?)`, `readiness(name, check, options?)` | Adds a health check. A name is used once across both. `options.reuseMs` is how long an outcome answers further probes, 1000 by default. |
+| `maxBodyBytes(bytes)` | The largest request body, in bytes: 1 MiB (1048576) by default. A positive safe integer. |
+| `bodyTimeoutMs(ms)` | How long a request body may take to arrive whole, in milliseconds: 30 seconds (30000) by default. A positive integer of at most 2147483647. |
+| `allowUnboundedSchemas()` | Has `build()` accept strings, arrays and names for `patternProperties` without a bound in what a caller sends. They are an `unbounded_schema` problem by default. |
 | `logger(logger)` | The logger the records go to, in place of the category `vipengele.httpserver`. |
 | `tracing(tracing)` | What traces the requests, such as `serverTracing()`. |
 | `build()` | Returns the `HttpServer`. |
@@ -102,14 +111,18 @@ with the request that started it and delay other probes.
 | `duplicate_operation` | One method and path is declared twice, the names of path parameters aside. |
 | `dynamic_ref`, `external_ref` | A use of `$dynamicRef`, or a `$ref` that leaves its document. |
 | `reserved_path` | A document declares `/livez` or `/readyz`. |
+| `unsupported_style` | A parameter is written in a style other than `simple` (path, header) or `form` (query, cookie), is described by `content`, is an array in a cookie without `explode: false`, has a schema that allows only objects, or can be more than 16 arrays with different items. |
+| `unbounded_schema` | A schema of a parameter or of a JSON request body, or one it leads to, has the type `string` or a `pattern` without a `maxLength`, has the type `array`, or no type and a keyword for items, without a `maxItems`, or has a `patternProperties` without a `propertyNames` that bounds the names. An `enum`, a `const` and, for an array, `items: false` bound a value too. The [guide](../../../../docs/guides/httpserver.md#bounds-on-strings-and-arrays) has the whole rule. |
 | `missing_handler` | A declared operation has no handler, and there is no `catchAll`. |
 | `unknown_operation`, `duplicate_handler` | A handler names no declared operation, or one that has a handler. |
 
 The schemas of a document are compiled only when it has no `invalid_document` or `external_ref` problem, so their
-`invalid_schema` problems can appear once those are fixed.
+`invalid_schema` and `unbounded_schema` problems can appear once those are fixed.
 
 A pattern is an ECMAScript regular expression with the flag `u`, which refuses an escape such as `\_`. The
 [schema validator's README](../jsonschema/README.md#patterns) lists what else is refused.
+Keep the `maxLength` beside one with a large counted repeat small
+([guide](../../../../docs/guides/httpserver.md#patterns)).
 
 A misused builder method throws `HttpServerConfigError` (`code` `httpserver.config`, guard
 `isHttpServerConfigError`).
@@ -119,11 +132,19 @@ A misused builder method throws `HttpServerConfigError` (`code` `httpserver.conf
 - Paths are matched as the document writes them, segment by segment; its `servers` are not read. Of the
   paths that match, the one with more literal text at the first segment where they differ wins.
 - `HEAD` is served by the `GET` handler where the path declares no `HEAD`.
-- A handler is given `request.path`, the decoded path parameters as strings, and `request.operation`:
-  the id, method, path, declared security and response examples. `query`, `header`, `cookie` and
-  `body` are `undefined`, and the request body is not read.
-- A handler's request and response types are its author's claim: nothing checks a request or a response
-  against the document's schemas.
+- A handler is given the declared parameters in `path`, `query`, `header` and `cookie`, converted to the
+  types of their schemas, the `body`, and `operation`: the id, method, path, declared security and
+  response examples. The body is the value of a JSON one, and the bytes of any other.
+- A request that does not match its operation is refused before the handler runs. A JSON body is checked
+  against its schema, of any other only the media type. The body of a request to a secured operation is
+  not read.
+- No body is decoded. One with a `Content-Encoding` other than `identity` is refused, unless the operation
+  declares `Content-Encoding` as a header parameter; the handler then gets the bytes as they were sent.
+- A body is held in memory whole, up to `maxBodyBytes`. The query and the headers are bounded by the host
+  alone.
+- A body has to arrive whole within `bodyTimeoutMs`, counted from when the server starts to read it, so one that
+  stalls is refused with a 408 and has an access record.
+- A handler's request and response types are its author's claim: nothing checks them against the document.
 - An operation whose effective `security` is neither absent nor `[]` is answered 401 and its handler
   does not run. The server has no authenticator or authorizer, and logs one warning that says so at its
   first request.
@@ -135,7 +156,13 @@ A misused builder method throws `HttpServerConfigError` (`code` `httpserver.conf
   its own.
 
 A handler returns `{ status?, headers?, body? }`, with status 200 by default and the body sent as JSON,
-or a `Response`, sent as it is but for the Request ID.
+or a `Response`. Either has to match the operation: a declared status, a declared `Content-Type`, and a JSON
+body valid by its schema. Problem details with a status of 400 or above pass undeclared. Anything else is
+answered 500 `internal_error`. A JSON body is held in memory to be checked, and any other streams through.
+No response is decoded, so a JSON body has to be uncompressed: one the handler compressed is a 500, with the
+keyword `utf-8` in its record.
+An answer of a declared `HEAD` operation may have no body and no `Content-Type`; a `Content-Type` it gives
+still has to be a declared one.
 
 ## Refusals
 
@@ -143,9 +170,17 @@ A handler refuses a request by throwing `RequestRefusedError` (`status`, `code`,
 optionally `headers` and `errors`, with a `cause` for the logs; guard `isRequestRefusedError`). The
 answer is `application/problem+json` (RFC 9457), with `type`, `title`, `status`, `detail` (the
 message), `instance` (the decoded path), `code`, `request_id` and `errors`. `message` and `errors` reach
-the client. The server's own refusals have the same shape: 400 `bad_request` for a broken escape in
-the path, 401 `unauthorized`, and, where no operation is secured, 404 `not_found` and 405 `method_not_allowed`
-with `Allow`.
+the client. A refusal is not checked against the operation. The server's own refusals have the same shape:
+
+| Status | `code` | When |
+|--------|--------|------|
+| 400 | `bad_request` | An escape in the path is broken, the body does not arrive whole, or the parameters or the body do not match the operation. For the last `errors` lists the failures of the parameters and the first one found in a body its schema refuses, at most 100, each with `in`, `path` and `message`, which quotes no value of the request. |
+| 401 | `unauthorized` | The operation is secured, or any is and the path or method is not declared. |
+| 404 | `not_found` | The path is not declared, and no operation is secured. |
+| 405 | `method_not_allowed` | The path does not declare the method, and no operation is secured. `Allow` lists those it does. |
+| 408 | `request_timeout` | The body does not arrive whole within `bodyTimeoutMs`. |
+| 413 | `body_too_large` | The body is larger than `maxBodyBytes`. |
+| 415 | `unsupported_media_type` | The operation declares no body of that media type. A type matched only by a range such as `image/*` whose schema states a rule is refused too, unless it is JSON, since nothing would check the rule. So is a body with a `Content-Encoding` other than `identity`, unless the operation declares that header. |
 
 Anything else a handler throws is logged and answered 500 `internal_error`, with nothing of the thrown
 value in the answer.
@@ -202,6 +237,12 @@ or a contact detail.
 
 A thrown error that is not a refusal is one `http handler error` record more, at `error`, as is the
 `cause` of a refusal whose status is 500 or more. An `Error`'s message and stack are written as thrown.
+
+A response that does not match its operation is one `http response refused` record more, at `error`, with
+`method`, `path`, `operation_id` when there is one, `keyword`, which is the schema keyword that refused it or
+`status`, `content`, `content-type`, `utf-8`, `json`, `repeated-name` or `depth`, and `location`, the JSON
+Pointer of the value in the body. It holds no value of the response. In the pointer, a member name that no
+`properties`, `required` or `dependentRequired` of the document declares is `*`, as in `/users/*/age`.
 
 ## Tracing
 

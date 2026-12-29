@@ -110,6 +110,16 @@ describe("applicators", () => {
     expect(locations({ propertyNames: names, properties: named({ bb: false }) }, '{"bb":1}')).toEqual(["/bb"]);
     expect(locations({ allOf: [{ propertyNames: names }, { propertyNames: names }] }, '{"bb":1}')).toEqual(["/bb"]);
   });
+
+  it("matches no name that propertyNames refuses by a pattern", () => {
+    const test = vi.fn(() => true);
+    const schema: Schema = { patternProperties: [{ pattern: { test }, schema: true }], propertyNames: { maxLength: 1 } };
+
+    expect(judge(schema, read('{"bb":1}'))).toMatchObject({ failures: [{ pointer: "/bb", keyword: "maxLength" }] });
+    expect(test).not.toHaveBeenCalled();
+    expect(judge(schema, read('{"b":1}'))).toEqual({ valid: true });
+    expect(test).toHaveBeenCalledExactlyOnceWith("b");
+  });
 });
 
 describe("unevaluated properties and items", () => {
@@ -201,7 +211,7 @@ describe("failures", () => {
       valid: false,
       failures: [
         { pointer: "", keyword: "required", message: 'lacks the property "id"' },
-        { pointer: "/secret name", keyword: "false", message: "is not allowed" },
+        { pointer: "/secret name", keyword: "enum", message: 'does not satisfy "enum"' },
       ],
     });
   });

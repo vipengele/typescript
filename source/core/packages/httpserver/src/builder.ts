@@ -23,6 +23,11 @@ export type HealthCheckOptions = {
 export type RegisteredHealthCheck = { readonly check: HealthCheck; readonly reuseMs: number };
 
 const DEFAULT_REUSE_MS = 1000;
+const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
+const DEFAULT_BODY_TIMEOUT_MS = 30_000;
+
+/** The longest delay of a timer: a longer one fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /** What of a request is known when its span opens. */
 export type TracedRequest = {
@@ -69,6 +74,9 @@ export class HttpServerBuilder {
   readonly #readiness = new Map<string, RegisteredHealthCheck>();
   #logger: Logger | undefined;
   #tracing: Tracing | undefined;
+  #maxBodyBytes = DEFAULT_MAX_BODY_BYTES;
+  #bodyTimeoutMs = DEFAULT_BODY_TIMEOUT_MS;
+  #requireBounds = true;
 
   /** Adds OpenAPI 3.1 documents, each an already parsed object. They are read by `build`. */
   documents(...parsed: unknown[]): this {
@@ -163,6 +171,42 @@ export class HttpServerBuilder {
     return this;
   }
 
+  /**
+   * Sets the largest request body, in bytes: 1 MiB (1048576) unless set. A larger one is refused with a 413.
+   *
+   * @throws HttpServerConfigError when `bytes` is not a positive safe integer.
+   */
+  maxBodyBytes(bytes: number): this {
+    if (!Number.isSafeInteger(bytes) || bytes <= 0) {
+      throw new HttpServerConfigError("maxBodyBytes must be a positive safe integer");
+    }
+    this.#maxBodyBytes = bytes;
+    return this;
+  }
+
+  /**
+   * Sets how long a request body may take to arrive whole, its first byte included, in milliseconds: 30 seconds
+   * (30000) unless set. A slower one is refused with a 408.
+   *
+   * @throws HttpServerConfigError when `ms` is not a positive integer of at most 2147483647.
+   */
+  bodyTimeoutMs(ms: number): this {
+    if (!Number.isInteger(ms) || ms <= 0 || ms > MAX_TIMER_MS) {
+      throw new HttpServerConfigError(`bodyTimeoutMs must be a positive integer of at most ${MAX_TIMER_MS}`);
+    }
+    this.#bodyTimeoutMs = ms;
+    return this;
+  }
+
+  /**
+   * Has `build` accept a string without a `maxLength` and an array without a `maxItems` in the parameters and
+   * JSON bodies a caller sends. Only `maxBodyBytes` and the host then bound them.
+   */
+  allowUnboundedSchemas(): this {
+    this.#requireBounds = false;
+    return this;
+  }
+
   /** Sets the logger the server writes its records to. */
   logger(logger: Logger): this {
     this.#logger = logger;
@@ -177,7 +221,7 @@ export class HttpServerBuilder {
 
   /** @throws HttpServerStartupError listing every problem of the documents and of the handlers. */
   build(): HttpServer {
-    const read = readDocuments(this.#documents);
+    const read = readDocuments(this.#documents, { requireBounds: this.#requireBounds });
     const problems = [...read.problems, ...checkHandlers(read, this.#handlers, this.#catchAll !== undefined)];
     if (problems.length > 0) {
       throw new HttpServerStartupError(problems);
@@ -190,6 +234,9 @@ export class HttpServerBuilder {
       readiness: new Map(this.#readiness),
       logger: this.#logger,
       tracing: this.#tracing,
+      schemas: read.schemas,
+      maxBodyBytes: this.#maxBodyBytes,
+      bodyTimeoutMs: this.#bodyTimeoutMs,
     });
   }
 }

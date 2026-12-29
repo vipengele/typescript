@@ -15,6 +15,8 @@ export const HTTP_SERVER_CONFIG_ERROR_CODE = "httpserver.config";
  * - `dynamic_ref`: a use of `$dynamicRef`.
  * - `external_ref`: a `$ref` that leaves its document.
  * - `reserved_path`: a declaration of `/livez` or `/readyz`.
+ * - `unsupported_style`: a parameter serialised in a way that is not converted, or with more than 16 arrays to try.
+ * - `unbounded_schema`: a string without a `maxLength`, or an array without a `maxItems`, among what a caller sends.
  * - `missing_handler`: a declared operation without a handler, with no `catchAll`.
  * - `unknown_operation`: a handler naming no declared operation.
  * - `duplicate_handler`: a second handler for one operation.
@@ -26,6 +28,8 @@ export type StartupProblemKind =
   | "dynamic_ref"
   | "external_ref"
   | "reserved_path"
+  | "unsupported_style"
+  | "unbounded_schema"
   | "missing_handler"
   | "unknown_operation"
   | "duplicate_handler";

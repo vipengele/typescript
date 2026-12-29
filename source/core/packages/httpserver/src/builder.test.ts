@@ -62,7 +62,60 @@ describe("HttpServer.builder", () => {
     expect([...definition.readiness]).toEqual([["database", { check: ready, reuseMs: 0.5 }]]);
     expect(definition.logger).toBe(logger);
     expect(definition.tracing).toBe(tracing);
+    expect(definition.schemas).toHaveLength(1);
+    expect(definition.maxBodyBytes).toBe(1_048_576);
+    expect(definition.bodyTimeoutMs).toBe(30_000);
     expect(Object.isFrozen(definition)).toBe(true);
+  });
+
+  it("limits a request body to the bytes given", () => {
+    const { definition } = HttpServer.builder().maxBodyBytes(16).build();
+
+    expect(definition.maxBodyBytes).toBe(16);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53, "10", null])(
+    "refuses a body limit of %s and keeps the one it has",
+    (bytes) => {
+      const builder = HttpServer.builder().maxBodyBytes(16);
+
+      expect(() => builder.maxBodyBytes(bytes as number)).toThrow(configError);
+      expect(builder.build().definition.maxBodyBytes).toBe(16);
+    },
+  );
+
+  it.each([1, 2 ** 31 - 1])("limits the time a request body takes to the %s milliseconds given", (ms) => {
+    expect(HttpServer.builder().bodyTimeoutMs(ms).build().definition.bodyTimeoutMs).toBe(ms);
+  });
+
+  // A timer of 2^31 milliseconds or more fires at once.
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31, "10", null])(
+    "refuses a body time limit of %s and keeps the one it has",
+    (ms) => {
+      const builder = HttpServer.builder().bodyTimeoutMs(16);
+
+      expect(() => builder.bodyTimeoutMs(ms as number)).toThrow(configError);
+      expect(builder.build().definition.bodyTimeoutMs).toBe(16);
+    },
+  );
+
+  it("refuses a string and an array of a request without a bound, unless they are allowed", () => {
+    const schema = { type: "array", items: { type: "string" } };
+    const paths = { "/a": { get: { parameters: [{ name: "q", in: "query", schema }] } } };
+    const builder = HttpServer.builder()
+      .documents({ ...document, paths })
+      .catchAll(respond);
+    const problem = { kind: "unbounded_schema", document: 0 };
+
+    expect(() => builder.build()).toThrow(
+      expect.objectContaining({
+        problems: [
+          expect.objectContaining({ ...problem, pointer: "/paths/~1a/get/parameters/0/schema" }),
+          expect.objectContaining({ ...problem, pointer: "/paths/~1a/get/parameters/0/schema/items" }),
+        ],
+      }),
+    );
+    expect(() => builder.allowUnboundedSchemas().build()).not.toThrow();
   });
 
   it("leaves a built server as it is when the builder changes", () => {
