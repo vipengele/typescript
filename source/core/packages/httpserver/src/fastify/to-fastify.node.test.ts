@@ -173,6 +173,66 @@ test("serves over TLS with Fastify's https option", async () => {
   expect(answered).toBe("200 hello");
 });
 
+test("a refusal arrives over TLS after a long upload it leaves unread", async () => {
+  const { key, cert } = selfSigned();
+  const app = toFastify({ handle: async () => new Response("refused", { status: 413 }) }, { https: { key, cert } });
+  apps.push(app);
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  const { port } = app.server.address() as { port: number };
+  const { process } = globalThis;
+  const socket = process.getBuiltinModule("node:tls").connect({ host: "127.0.0.1", port, ca: cert });
+  const size = 8 * 1024 * 1024;
+  let received = "";
+  let closed = false;
+  socket.on("error", () => {});
+  socket.on("close", () => {
+    closed = true;
+  });
+
+  socket.write(`${request("POST /", `Content-Length: ${size}`, "Connection: close")}part`);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await new Promise((resolve) => socket.write("x".repeat(size - 4), resolve));
+  socket.on("data", (chunk) => {
+    received += chunk.toString("latin1");
+  });
+  await expect.poll(() => closed).toBe(true);
+
+  expect(received).toMatch(/^HTTP\/1.1 413 [\s\S]*refused\r\n0\r\n\r\n$/);
+});
+
+test("an injected request with more unread than is discarded is answered", async () => {
+  const app = toFastify({ handle: async () => new Response("refused", { status: 413 }) });
+  apps.push(app);
+  const ended = vi.fn();
+  app.addHook("onResponse", async ({ raw }) => {
+    vi.spyOn(raw, "destroy").mockImplementation(ended);
+  });
+
+  const response = await app.inject({ method: "POST", url: "/", payload: Buffer.alloc(17 * 1024 * 1024) });
+  await expect.poll(() => ended.mock.calls.length).toBe(1);
+
+  expect(response.statusCode).toBe(413);
+  expect(response.body).toBe("refused");
+});
+
+test("an injected request whose unread body fails is answered", async () => {
+  const { process } = globalThis;
+  const { Readable } = process.getBuiltinModule("node:stream");
+  const app = toFastify({ handle: async () => new Response("refused", { status: 413 }) });
+  apps.push(app);
+  const payload = new Readable({
+    read() {
+      this.destroy(new Error("broken"));
+    },
+  });
+
+  const response = await app.inject({ method: "POST", url: "/", headers: { "transfer-encoding": "chunked" }, payload });
+  await expect.poll(() => payload.destroyed).toBe(true);
+
+  expect(response.statusCode).toBe(413);
+  expect(response.body).toBe("refused");
+});
+
 describe("the answer", () => {
   test("carries the status and every header line of the response", async () => {
     const { port } = await serve(async () => {
@@ -235,6 +295,84 @@ describe("the answer", () => {
 
     expect(connection.received.slice(0, first)).toMatch(/\r\ncontent-length: 0\r\n/i);
     expect(connection.received.slice(first)).toMatch(/^HTTP\/1.1 200 [\s\S]*next/);
+  });
+
+  describe("over HTTP/1.0, to a body with a declared length", () => {
+    const line = "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n";
+    const bodyAfter = (answered: string) => answered.slice(answered.indexOf("\r\n\r\n") + 4);
+    const answering = (chunks: string[], headers: Record<string, string>, fails = false) =>
+      serve(async () => {
+        const left = chunks.map((chunk) => new TextEncoder().encode(chunk));
+        const body = new ReadableStream({
+          pull(controller) {
+            const next = left.shift();
+            if (next) {
+              controller.enqueue(next);
+            } else if (fails) {
+              controller.error(new Error("broken"));
+            } else {
+              controller.close();
+            }
+          },
+        });
+        return new Response(body, { headers });
+      });
+
+    test("leaves the connection of a client that asks to keep it to the next answer", async () => {
+      const { port } = await answering(["first", "second"], { "Content-Length": "11" });
+      const connection = connect(port);
+
+      connection.socket.write(line.replace("\r\n\r\n", "\r\nConnection: keep-alive\r\n\r\n"));
+      await expect.poll(() => connection.received).toMatch(/firstsecond$/);
+      connection.socket.write(line);
+      await expect.poll(() => connection.closed).toBe(true);
+
+      expect(connection.received.match(/HTTP\/1.1 200 OK\r\n[\s\S]*?\r\n\r\nfirstsecond/g)).toHaveLength(2);
+    });
+
+    test("states the length, and the connection is then closed", async () => {
+      const { port } = await answering(["first", "second"], { "Content-Length": "11" });
+
+      const answered = await exchange(port, line);
+
+      expect(answered).toContain("content-length: 11\r\n");
+      expect(bodyAfter(answered)).toBe("firstsecond");
+    });
+
+    test.each([
+      ["fails part way", ["first"], true, "first"],
+      ["is shorter", ["first"], false, "first"],
+      ["is longer", ["first", "second", "third"], false, "firstsecond"],
+    ])("is short of the length when the body %s", async (_, chunks, fails, received) => {
+      const { port } = await answering(chunks, { "Content-Length": "12" }, fails);
+
+      const answered = await exchange(port, line);
+
+      expect(answered).toContain("content-length: 12\r\n");
+      expect(received.startsWith(bodyAfter(answered))).toBe(true);
+    });
+
+    test.each([
+      ["the body has a Content-Encoding", { "Content-Length": "3", "Content-Encoding": "gzip" }],
+      ["the length is not a number", { "Content-Length": "3, 3" }],
+      ["the length is past what a number holds", { "Content-Length": "9".repeat(30) }],
+    ])("states no length and sends the body whole when %s", async (_, headers) => {
+      const { port } = await answering(["first", "second"], headers);
+
+      const answered = await exchange(port, line);
+
+      expect(answered).not.toMatch(/content-length/i);
+      expect(bodyAfter(answered)).toBe("firstsecond");
+    });
+  });
+
+  test("a declared length on an answer without a body is not sent over HTTP/1.0", async () => {
+    const { port } = await serve(async () => new Response(null, { headers: { "Content-Length": "20" } }));
+
+    const answered = await exchange(port, "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n");
+
+    expect(answered).toMatch(/^HTTP\/1.1 200 /);
+    expect(answered).not.toMatch(/content-length: 20/i);
   });
 
   test("a Transfer-Encoding header adds no chunk framing to an answer to HTTP/1.0", async () => {
@@ -465,6 +603,19 @@ describe("the answer", () => {
       await closed;
 
       expect(connection.received).toMatch(/^HTTP\/1.1 413 [\s\S]*refused\r\n0\r\n\r\n$/);
+      expect(connection.received).toMatch(/\r\nconnection: close\r\n/i);
+    });
+
+    test("arrives whole after a long upload when it is the 500 of a server that rejects", async () => {
+      const { port } = await serve(async (received) => {
+        await read(received);
+        throw new Error("rejected");
+      });
+
+      const connection = await upload(port);
+      await expect.poll(() => connection.closed).toBe(true);
+
+      expect(connection.received).toMatch(/^HTTP\/1.1 500 [\s\S]*\r\n\r\n/);
     });
 
     test("is followed by the close of the connection at the time limit when the upload stalls", async () => {
@@ -549,13 +700,15 @@ describe("the answer", () => {
     expect(answered).not.toContain("secret");
   });
 
-  test("a response that fails once its headers are sent closes the connection", async () => {
-    const response = new Response("locked");
+  test("a response whose body is locked is a 500 with none of its headers", async () => {
+    const response = new Response("locked", { headers: { "Set-Cookie": "a=1" } });
     response.body?.getReader();
     const { port } = await serve(async () => response);
-    const early = await exchange(port, request("GET /"));
 
-    expect(early).not.toContain("locked");
+    const answered = await exchange(port, request("GET /"));
+
+    expect(answered).toMatch(/^HTTP\/1.1 500 /);
+    expect(answered).not.toMatch(/locked|set-cookie/i);
   });
 
   test("a request that arrives while the instance closes is the server's", async () => {
@@ -597,7 +750,7 @@ describe("a failure to answer", () => {
     apps.push(app);
     await app.listen({ port: 0, host: "127.0.0.1" });
     const { port } = app.server.address() as { port: number };
-    return { port, written };
+    return { app, port, written };
   }
 
   const failing = (error: Error) =>
@@ -649,15 +802,27 @@ describe("a failure to answer", () => {
     expect(sink.records[0]).toMatchObject({ level: "info", message: "response body not sent whole" });
   });
 
-  test("a client that disconnects while the answer to HTTP/1.0 waits for the rest of its body is an info record", async () => {
-    const { port } = await serveLogged(async () => new Response("refused", { status: 413 }));
+  test("a client that disconnects with the answer sent and the rest of its body to come leaves no record", async () => {
+    const { app, port } = await serveLogged(async () => new Response("refused", { status: 413 }));
+    const gone = vi.fn();
+    app.server.on("connection", (socket) => socket.on("close", gone));
     const connection = connect(port);
     connection.socket.write(`${request("POST / HTTP/1.0", "Content-Length: 1000")}part`);
     await expect.poll(() => connection.received).toContain("refused");
 
     connection.socket.destroy();
 
+    await expect.poll(() => gone.mock.calls.length).toBe(1);
+    expect(sink.records).toEqual([]);
+  });
+
+  test("a body shorter than the length stated over HTTP/1.0 is an error record", async () => {
+    const { port } = await serveLogged(async () => new Response("short", { headers: { "Content-Length": "6" } }));
+
+    await exchange(port, "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n");
     await expect.poll(() => sink.records).toHaveLength(1);
-    expect(sink.records[0]).toMatchObject({ level: "info", message: "response body not sent whole" });
+
+    expect(sink.records[0]).toMatchObject({ level: "error", message: "response body not sent whole" });
+    expect(JSON.stringify(sink.records[0])).toContain("shorter than its Content-Length");
   });
 });

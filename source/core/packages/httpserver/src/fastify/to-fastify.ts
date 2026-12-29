@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ServerOptions as HttpsServerOptions } from "node:https";
+import type { Transform } from "node:stream";
 import { ExecutionContext, REQUEST_ID_HEADER, requestIdKey } from "@vipengele/ts-core-common/execution-context";
 import { type Logger, Logging } from "@vipengele/ts-core-observability/logger";
 import { type FastifyInstance, type FastifyServerOptions, fastify } from "fastify";
@@ -18,8 +19,16 @@ export type ToFastifyOptions = Omit<FastifyServerOptions, "rewriteUrl" | "return
 const DISCARD_BYTES = 16 * 1024 * 1024;
 const DISCARD_MS = 5_000;
 
-/** The headers of a response that describe the connection or its framing, which are Node's to choose. */
-const CONNECTION_HEADERS = new Set(["connection", "keep-alive", "proxy-connection", "transfer-encoding", "trailer", "upgrade"]);
+/** The headers that describe the connection or how a message is framed on it, which a response does not decide. */
+const CONNECTION_HEADERS = new Set([
+  "connection",
+  "content-length",
+  "keep-alive",
+  "proxy-connection",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+]);
 
 /**
  * A Fastify instance that serves `server`: every request goes to `server.handle`, so a route, a body parser or a
@@ -68,6 +77,10 @@ async function answer(
     const hasBody = sent["transfer-encoding"] !== undefined || Number(sent["content-length"] ?? 0) > 0;
     // Ending the iteration leaves `incoming` alone: destroying it closes the socket before the answer is written.
     const chunks: AsyncIterator<Uint8Array> | undefined = hasBody ? incoming.iterator({ destroyOnReturn: false }) : undefined;
+    if (chunks) {
+      // Ahead of Node's own listener, which closes the connection or discards what is left without a limit.
+      outgoing.prependOnceListener("finish", () => discardBeforeClose(incoming, chunks));
+    }
 
     response = await server.handle({ method, target: url, headers, body: chunks ? bodyOf(chunks) : null });
 
@@ -75,59 +88,30 @@ async function answer(
       await response.body?.cancel();
       return;
     }
-    for (const [name, value] of response.headers) {
-      // A connection header of the response would override the framing Node chooses, and Node throws on a `Trailer`
-      // header where an answer cannot be chunked. A declared length that differs from what is sent, over a body or
-      // none, desyncs the connection: only an answer to HEAD and a 304 state one without sending it.
-      if (CONNECTION_HEADERS.has(name) || (name === "content-length" && method !== "HEAD" && response.status !== 304)) {
-        continue;
-      }
+    const { process } = globalThis;
+    const { pipeline, Readable } = process.getBuiltinModule("node:stream");
+    // All that can fail comes before `outgoing` is touched, so a 500 has nothing of the response to undo.
+    const { fields, length } = headOf(response, method, incoming.httpVersion);
+    const source = response.body && Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
+
+    outgoing.statusCode = response.status;
+    for (const [name, value] of fields) {
       outgoing.appendHeader(name, value);
     }
-    let { body } = response;
-    if (chunks && !incoming.readableEnded) {
-      // Node closes a connection that is not kept as soon as the answer has ended. With more of the request body
-      // arriving, that resets the connection, and the client can lose the answer. What is left is discarded first,
-      // but not before the answer's body has been read to its end, which may be made of the request's.
-      if (incoming.httpVersion === "1.1") {
-        const { socket } = incoming;
-        const close = !outgoing.shouldKeepAlive || outgoing.hasHeader("connection");
-        if (close) {
-          // Node is to leave the connection open, and `Connection: close` would have it closed.
-          outgoing.removeHeader("connection");
-          outgoing.shouldKeepAlive = true;
-        }
-        // Ahead of Node's own listener, which discards without a limit a body nothing has started to read.
-        outgoing.prependOnceListener("finish", async () => {
-          if (!(await discardRest(chunks)) || close) {
-            socket.destroySoon();
-          }
-        });
-      } else {
-        // Nothing keeps Node from closing after an answer to HTTP/1.0, so the answer's end waits instead.
-        outgoing.shouldKeepAlive = false;
-        body = (body ?? new Blob().stream()).pipeThrough(
-          new TransformStream({
-            async flush() {
-              await discardRest(chunks);
-            },
-          }),
-        );
-      }
+    if (length !== undefined) {
+      outgoing.setHeader("content-length", length);
     }
-    if (body === null) {
-      // `writeHead` here would send an empty answer chunked: `end` alone gives it `Content-Length: 0`.
-      outgoing.statusCode = response.status;
+    if (source === null) {
+      // Without a length of the answer's own, `end` gives it `Content-Length: 0`, and closes over HTTP/1.0.
       outgoing.end();
       return;
     }
-    outgoing.writeHead(response.status);
-    const { process } = globalThis;
-    const { pipeline, Readable } = process.getBuiltinModule("node:stream");
     // The headers go out now, not with the first chunk of a stream that may be long in coming.
     outgoing.flushHeaders();
+    // Node sends no byte of an answer to HEAD, so its length is not held to the body.
+    const streams = length === undefined || method === "HEAD" ? [source, outgoing] : [source, exactly(length), outgoing];
     // A disconnect destroys the source, which cancels the body of the response.
-    pipeline(Readable.fromWeb(body as Parameters<typeof Readable.fromWeb>[0]), outgoing, (error) => {
+    pipeline(streams, (error) => {
       if (!error) {
         return;
       }
@@ -142,16 +126,51 @@ async function answer(
     logger.error(failureContext(response), "request not answered", error);
     // Not awaited, and a failure to cancel changes nothing of the answer.
     response?.body?.cancel().catch(() => undefined);
-    if (outgoing.headersSent) {
-      outgoing.destroy();
-    } else {
-      // Those of the response that failed, which are not the 500's to send.
-      for (const name of outgoing.getHeaderNames()) {
-        outgoing.removeHeader(name);
-      }
-      outgoing.writeHead(500, { Connection: "close" }).end();
-    }
+    outgoing.writeHead(500, { Connection: "close" }).end();
   }
+}
+
+/**
+ * The header lines of `response` that are the application's, and the length its answer states. Throws on a value
+ * Node refuses to send.
+ *
+ * Only an answer that sends no body (to HEAD, or a 304) or cannot be chunked (over HTTP/1.0) states the length the
+ * response declares. Chunks carry the end of any other, whatever it declares. Over HTTP/1.0 the length is what tells
+ * a body cut short from a whole one, but a `Content-Encoding` can be that of a body `fetch` has decoded, whose
+ * length is another.
+ */
+function headOf(
+  { headers, status, body }: Response,
+  method: string,
+  httpVersion: string,
+): { readonly fields: readonly (readonly [string, string])[]; readonly length: number | undefined } {
+  const { process } = globalThis;
+  const { validateHeaderValue } = process.getBuiltinModule("node:http");
+  const fields = [...headers].filter(([name]) => !CONNECTION_HEADERS.has(name));
+  for (const [name, value] of fields) {
+    validateHeaderValue(name, value);
+  }
+  const declared = headers.get("content-length") ?? "";
+  const sendsNone = method === "HEAD" || status === 304;
+  const needsLength = body !== null && httpVersion !== "1.1" && !headers.has("content-encoding");
+  // Fifteen digits are those a number holds exactly.
+  return { fields, length: /^\d{1,15}$/.test(declared) && (sendsNone || needsLength) ? Number(declared) : undefined };
+}
+
+/** Passes on a body of `length` bytes, and fails on one that is longer or shorter, before a byte too many. */
+function exactly(length: number): Transform {
+  const { process } = globalThis;
+  const { Transform } = process.getBuiltinModule("node:stream");
+  let left = length;
+  return new Transform({
+    transform(chunk: Uint8Array, _encoding, done) {
+      left -= chunk.length;
+      done(left < 0 ? new Error("the response body is longer than its Content-Length") : null, chunk);
+    },
+    flush(done) {
+      done(left > 0 ? new Error("the response body is shorter than its Content-Length") : null);
+    },
+  });
 }
 
 /** What a failure to send `response` is written under: the Root Context, with the answer's Request ID. */
@@ -162,6 +181,28 @@ function failureContext(response: Response | undefined): ExecutionContext {
     context.set(requestIdKey, requestId);
   }
   return context;
+}
+
+/**
+ * Discards what is left of a request body once its answer has been written, and holds the close of the connection
+ * until then: closing with more of the body arriving resets the connection, and the client can lose the answer.
+ * `destroySoon` is what Node closes with after an answer, whatever its reason to close. A body over the limits ends
+ * the connection.
+ */
+async function discardBeforeClose(incoming: IncomingMessage, chunks: AsyncIterator<Uint8Array>): Promise<void> {
+  const { socket } = incoming;
+  let closes = false;
+  socket.destroySoon = () => {
+    closes = true;
+  };
+  const ended = await discardRest(chunks);
+  // Uncovers the method of the class.
+  Reflect.deleteProperty(socket, "destroySoon");
+  if (!ended) {
+    incoming.destroy();
+  } else if (closes) {
+    socket.destroySoon();
+  }
 }
 
 /** Reads what is left of a request body, and gives whether it ended within both limits. */

@@ -221,12 +221,16 @@ const app = toFastify(server, { https: { key, cert } });
   of a document that declares `/b`. Where a Cloudflare zone's URL normalization applies before a Worker runs,
   the Worker may see another URL (not verified).
 - What is left of a request body after the answer, as when a body is refused as too large, is read and discarded
-  so that the client gets the answer. The connection closes when that takes over 16 MiB or 5 seconds. Over
-  HTTP/1.0, where the close of the connection ends the answer, the answer ends only then.
-- The adapter frames the answer itself. A handler's `Content-Length` is not sent, but in an answer to `HEAD` and
-  in a 304, and a body goes out chunked (to an HTTP/1.0 client, ended by the close of the connection), so the
-  client of a streamed download is not told its size. The connection-level headers `Connection`, `Keep-Alive`,
-  `Proxy-Connection`, `Transfer-Encoding`, `Trailer` and `Upgrade` of a response are left out.
+  so that the client gets the answer. A connection that is to close closes only then, and any other closes when
+  that takes over 16 MiB or 5 seconds. A client whose answer ends with the close of the connection, over
+  HTTP/1.0 without a length, waits for that.
+- The adapter frames the answer itself. A body goes out chunked, and a handler's `Content-Length` is not sent, so
+  the client of a streamed download is not told its size. The length is sent in an answer to `HEAD`, in a 304 and
+  to an HTTP/1.0 client, which takes no chunks. A body to HTTP/1.0 that is longer or shorter than its
+  `Content-Length` is cut off, with the connection closed and an error record. With a `Content-Encoding`, or
+  without a `Content-Length`, the close of the connection ends it, and that client cannot tell a body that failed
+  part way from a whole one. The connection-level headers `Connection`, `Keep-Alive`, `Proxy-Connection`,
+  `Transfer-Encoding`, `Trailer` and `Upgrade` of a response are left out.
 
 ### What the host answers itself
 
@@ -551,6 +555,7 @@ host.
 `fetch` decodes a compressed body but keeps the headers that describe the compressed one. A handler that passes
 such a `Response` on has to remove `Content-Encoding` and `Content-Length`, in a copy of its headers. The
 [Fastify adapter](#fastify) leaves out `Content-Length` itself, but in an answer to `HEAD` and in a 304.
+Over HTTP/1.0 it leaves it out beside a `Content-Encoding`.
 
 A JSON body is held in memory to be checked, a `Response` that streams one included. Other media types stream
 through unread.
