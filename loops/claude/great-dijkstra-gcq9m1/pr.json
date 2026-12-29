@@ -1643,16 +1643,254 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-logs",
+      "commit": null,
+      "decision": "escalate",
+      "dismissal_check": null,
+      "escalation": "no-repro",
+      "evidence": [
+        "source/core/packages/httpserver/package.json:65",
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:50"
+      ],
+      "finding": {
+        "category": "security:secret-in-logs",
+        "comment": "**AMBER \u2014 security:secret-in-logs**\n\nRewriting every URL through `rewriteUrl` may make Fastify log the original URL, query included. Fastify releases before 5 wrote a debug record `rewrite url` holding `originalUrl` whenever the rewritten URL differed, which here is nearly every request. If any version in the accepted peer range `^5` still does so, API keys in queries reach Fastify's log unredacted. That contradicts this function's docstring (Fastify's logger 'names every request's URL `/`') and docs/THREAT_MODEL.md, whose accepted risk for URLs holds only as long as 'the query is not logged'. I could not read the Fastify 5 source here, so whether the record still exists is unconfirmed.\n\n**Fails when:** An operator runs `toFastify(server, { logger: { level: \"debug\" } })`. A caller of an operation secured by an `apiKey` scheme in the query sends `GET /pets?api_key=SECRET`. The hook's URL differs from the original, and a Fastify version that logs the rewrite writes `originalUrl: \"/pets?api_key=SECRET\"` to its log, where whoever reads the logs gets the caller's key. The trace-level tests in to-fastify.node.test.ts check secrets in headers and errors, but none sends a secret in the query.\n\nAdd a test at `level: \"trace\"` that sends a query secret and asserts that it is absent from everything Fastify writes. If it appears, raise the peer range to a version that does not log the rewrite.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 acc71d19b4c2 -->\n",
+        "failure_scenario": "** An operator runs `toFastify(server, { logger: { level: \"debug\" } })`. A caller of an operation secured by an `apiKey` scheme in the query sends `GET /pets?api_key=SECRET`. The hook's URL differs from the original, and a Fastify version that logs the rewrite writes `originalUrl: \"/pets?api_key=SECRET\"` to its log, where whoever reads the logs gets the caller's key. The trace-level tests in to-fastify.node.test.ts check secrets in headers and errors, but none sends a secret in the query.",
+        "fingerprint": "acc71d19b4c2",
+        "issue": "Rewriting every URL through `rewriteUrl` may make Fastify log the original URL, query included. Fastify releases before 5 wrote a debug record `rewrite url` holding `originalUrl` whenever the rewritten URL differed, which here is nearly every request. If any version in the accepted peer range `^5` still does so, API keys in queries reach Fastify's log unredacted. That contradicts this function's docstring (Fastify's logger 'names every request's URL `/`') and docs/THREAT_MODEL.md, whose accepted risk for URLs holds only as long as 'the query is not logged'. I could not read the Fastify 5 source here, so whether the record still exists is unconfirmed.\n\n**",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "reviewed_head": "0423c96a3a08a1fde4c385c17d35ed389ab723a3",
+        "roots": [
+          5088956349
+        ],
+        "severity": "AMBER",
+        "start_line": 50
+      },
+      "fingerprint": "acc71d19b4c2",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 50,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+      "reachable_by": null,
+      "reason": "no repro: Fastify 5.12.10 (installed) and 5.0.0 (the floor of the peer range, unpacked and searched) set originalUrl on a rewrite and log no record of it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:54",
+        "source/core/packages/httpserver/src/body.ts:101",
+        "docs/guides/httpserver.md:201",
+        "source/core/packages/httpserver/README.md:91"
+      ],
+      "finding": {
+        "category": "correctness",
+        "comment": "**AMBER \u2014 correctness**\n\nThe header-count limit is lifted only on `app.server`. When Fastify listens on `localhost`, which is its default when no host is given, and that name resolves to both 127.0.0.1 and ::1, it creates an additional Node server for the second address inside `listen()` from the same options. That server never gets `maxHeadersCount = 0`, so it keeps Node's default of 2000. As the code's own comment says, Node then drops the lines past the count without an error, framing lines included. On that address the adapter sees no body and no late headers such as Origin or Authorization, and the handler answers a request that differs from the one sent. The failure is silent. The step I could not confirm against the installed source is Fastify's creation of secondary servers for `localhost`; it is from knowledge of Fastify 5 `lib/server.js` (`multipleBindings`).\n\n**Fails when:** The application calls `toFastify(server)` and `app.listen({ port: 3000 })` or `{ host: 'localhost' }` on a dual-stack machine. A client connects to the address that is served by the secondary server and sends a POST with 2100 short header lines (under 16 KiB in total) followed by `Content-Length: 5` and `hello`. Node drops the Content-Length line from `headers` and `rawHeaders`, `hasBody` at to-fastify.ts:83 is false, and `server.handle` gets `body: null`. An operation with an optional body runs its handler as if no body was sent, and a required one is a wrong 400. The same request on the primary address is read correctly. The test for this (to-fastify.node.test.ts, 'a body framed after %i header lines') binds only 127.0.0.1, so it does not see it.\n\nApply the setting to every server Fastify creates, not only the primary: for instance in an `onListen` hook that covers all bound servers, or through a `serverFactory`/`http` server option used for each instance. Add a test that listens on `localhost` and sends the 2100-line request to both addresses.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 2f39493d42a1 -->\n",
+        "failure_scenario": "** The application calls `toFastify(server)` and `app.listen({ port: 3000 })` or `{ host: 'localhost' }` on a dual-stack machine. A client connects to the address that is served by the secondary server and sends a POST with 2100 short header lines (under 16 KiB in total) followed by `Content-Length: 5` and `hello`. Node drops the Content-Length line from `headers` and `rawHeaders`, `hasBody` at to-fastify.ts:83 is false, and `server.handle` gets `body: null`. An operation with an optional body runs its handler as if no body was sent, and a required one is a wrong 400. The same request on the primary address is read correctly. The test for this (to-fastify.node.test.ts, 'a body framed after %i header lines') binds only 127.0.0.1, so it does not see it.",
+        "fingerprint": "2f39493d42a1",
+        "issue": "The header-count limit is lifted only on `app.server`. When Fastify listens on `localhost`, which is its default when no host is given, and that name resolves to both 127.0.0.1 and ::1, it creates an additional Node server for the second address inside `listen()` from the same options. That server never gets `maxHeadersCount = 0`, so it keeps Node's default of 2000. As the code's own comment says, Node then drops the lines past the count without an error, framing lines included. On that address the adapter sees no body and no late headers such as Origin or Authorization, and the handler answers a request that differs from the one sent. The failure is silent. The step I could not confirm against the installed source is Fastify's creation of secondary servers for `localhost`; it is from knowledge of Fastify 5 `lib/server.js` (`multipleBindings`).\n\n**",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "reviewed_head": "0423c96a3a08a1fde4c385c17d35ed389ab723a3",
+        "roots": [
+          5088956355
+        ],
+        "severity": "AMBER",
+        "start_line": 54
+      },
+      "fingerprint": "2f39493d42a1",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "bee6077c4ef4d2b50205a456502bdf7ee1db2641",
+        "fingerprints": [
+          "9ef9959e4299",
+          "2e24c2edb4dc"
+        ]
+      },
+      "line": 54,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Only the sender loses: about 1,000 header lines ahead of the framing header, sent to the second loopback address of localhost, leave their own request read without its body, which they could have sent directly. Both documented listen calls bind 0.0.0.0, which has no secondary server.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+      "reachable_by": null,
+      "reason": "Only the sender of an absurd request to a second loopback address is affected.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:guard-bypassed-on-second-listener",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/boundary/origins.ts:33-37",
+        "source/core/packages/httpserver/src/security/authenticator.ts:68-69",
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:55"
+      ],
+      "finding": {
+        "category": "security:guard-bypassed-on-second-listener",
+        "comment": "**AMBER \u2014 security:guard-bypassed-on-second-listener**\n\nThe header-count protection is set on `app.server` only. When Fastify listens on `localhost`, which is its default host, it creates a further Node server for each other loopback address (`multipleBindings` in Fastify's lib/server.js), and `app.server` is not that server. Requests on the second address keep Node's default `maxHeadersCount` of 2000, so header lines past that are dropped silently. The host and origin checks, the authenticator and the body limits then judge a request with lines missing. The `clientError` listener that strips `rawPacket` is attached to `app.server` only, so it does not cover the second server either. The step I could not confirm is Fastify's own code: its source was not readable here, so the secondary-server behaviour is from knowledge of Fastify 5.\n\n**Fails when:** An application calls `app.listen({ port: 3000 })` (documented Fastify use; the guide leaves `listen` to the application) on a machine where localhost resolves to 127.0.0.1 and ::1. A local client or a reverse proxy connects to the address served by the secondary server and sends 2000 short lines such as `a:b` (about 10 KB, under the 16 KiB header limit), followed by `Origin: http://evil.example` or `Content-Length: 5` and a body. Node omits the later lines from `rawHeaders` and `headers`. `headers.get(\"Origin\")` is null, so the 403 origin check passes. With the framing line dropped, `hasBody` is false, so the server gets `body: null` for a request that has a body, and an operation with an optional body runs as if none was sent. The same request on the main address is refused or read correctly. No in-tree caller listens on localhost: the tests use 127.0.0.1 and the guide uses 0.0.0.0.\n\nApply the setting to every server Fastify creates, for example by passing `maxHeadersCount: 0` through a construction path all of them share, or by checking in the `onRequest` hook that the limit is lifted on `request.raw.socket.server`. Give the `clientError` handling the same coverage, for example through a default `clientErrorHandler` option. Add a test that listens on `localhost` and sends more than 2000 lines to each address in `app.addresses()`.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 5cf3b8598738 -->\n",
+        "failure_scenario": "** An application calls `app.listen({ port: 3000 })` (documented Fastify use; the guide leaves `listen` to the application) on a machine where localhost resolves to 127.0.0.1 and ::1. A local client or a reverse proxy connects to the address served by the secondary server and sends 2000 short lines such as `a:b` (about 10 KB, under the 16 KiB header limit), followed by `Origin: http://evil.example` or `Content-Length: 5` and a body. Node omits the later lines from `rawHeaders` and `headers`. `headers.get(\"Origin\")` is null, so the 403 origin check passes. With the framing line dropped, `hasBody` is false, so the server gets `body: null` for a request that has a body, and an operation with an optional body runs as if none was sent. The same request on the main address is refused or read correctly. No in-tree caller listens on localhost: the tests use 127.0.0.1 and the guide uses 0.0.0.0.",
+        "fingerprint": "5cf3b8598738",
+        "issue": "The header-count protection is set on `app.server` only. When Fastify listens on `localhost`, which is its default host, it creates a further Node server for each other loopback address (`multipleBindings` in Fastify's lib/server.js), and `app.server` is not that server. Requests on the second address keep Node's default `maxHeadersCount` of 2000, so header lines past that are dropped silently. The host and origin checks, the authenticator and the body limits then judge a request with lines missing. The `clientError` listener that strips `rawPacket` is attached to `app.server` only, so it does not cover the second server either. The step I could not confirm is Fastify's own code: its source was not readable here, so the secondary-server behaviour is from knowledge of Fastify 5.\n\n**",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "reviewed_head": "0423c96a3a08a1fde4c385c17d35ed389ab723a3",
+        "roots": [
+          5088956360
+        ],
+        "severity": "AMBER",
+        "start_line": 55
+      },
+      "fingerprint": "5cf3b8598738",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "bee6077c4ef4d2b50205a456502bdf7ee1db2641",
+        "fingerprints": [
+          "9ef9959e4299",
+          "2e24c2edb4dc"
+        ]
+      },
+      "line": 55,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Whoever sends the filler lines controls every header of that request and gets only what omitting the header would give: a request with no Origin passes anyway, and a dropped Authorization is a 401. Fastify attaches its clientError handler to the main server only, so nothing leaks on the secondary one.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+      "reachable_by": null,
+      "reason": "Dropped lines give the sender no access.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:210-224",
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:173",
+        "docs/guides/httpserver.md:198",
+        "docs/guides/httpserver.md:253-254"
+      ],
+      "finding": {
+        "category": "correctness",
+        "comment": "**AMBER \u2014 correctness**\n\nWhile the rest of an unread body is discarded, the answer has been sent whole but the connection is deliberately held open and still parsed. A parse error or a `requestTimeout` in that window reaches Fastify's default `clientErrorHandler`, which writes a raw `HTTP/1.1 400` or `408` response to the writable socket and then destroys it. Nothing suppresses that second answer. To an HTTP/1.0 client whose answer ends with the close of the connection, those bytes are part of the body, so the client silently gets a corrupted body. To an HTTP/1.1 client it is an unsolicited second response. The handler's behaviour is from knowledge of Fastify 5, since its source is not in the tree.\n\n**Fails when:** The application uses `requestTimeout: 60_000` as docs/guides/httpserver.md:198 shows and `bodyTimeoutMs(60_000)` as the guide shows at line 446. An HTTP/1.0 client stalls in mid-upload. The server answers its 408 problem details with no Content-Length, because `problemResponse` declares none, and `discardBeforeClose` holds the close for up to 5 seconds. In that time Node's connection check finds the request over `requestTimeout` and emits `clientError`. Fastify writes `HTTP/1.1 408 Request Timeout ... {\"error\":\"Request Timeout\",...}` to the socket, and the client reads it as the tail of the JSON problem body, which no longer parses. Over HTTP/1.1 the same happens as a second response when a chunked upload is refused with a 413 and a later chunk is malformed.\n\nMark the socket as answered while its body is being discarded, and have a prepended `clientError` listener destroy such a socket before Fastify's handler can write to it (that handler returns early for a destroyed socket). Add a test that sends a malformed chunk after the 413 and expects exactly one response.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 0bba6905c84d -->\n",
+        "failure_scenario": "** The application uses `requestTimeout: 60_000` as docs/guides/httpserver.md:198 shows and `bodyTimeoutMs(60_000)` as the guide shows at line 446. An HTTP/1.0 client stalls in mid-upload. The server answers its 408 problem details with no Content-Length, because `problemResponse` declares none, and `discardBeforeClose` holds the close for up to 5 seconds. In that time Node's connection check finds the request over `requestTimeout` and emits `clientError`. Fastify writes `HTTP/1.1 408 Request Timeout ... {\"error\":\"Request Timeout\",...}` to the socket, and the client reads it as the tail of the JSON problem body, which no longer parses. Over HTTP/1.1 the same happens as a second response when a chunked upload is refused with a 413 and a later chunk is malformed.",
+        "fingerprint": "0bba6905c84d",
+        "issue": "While the rest of an unread body is discarded, the answer has been sent whole but the connection is deliberately held open and still parsed. A parse error or a `requestTimeout` in that window reaches Fastify's default `clientErrorHandler`, which writes a raw `HTTP/1.1 400` or `408` response to the writable socket and then destroys it. Nothing suppresses that second answer. To an HTTP/1.0 client whose answer ends with the close of the connection, those bytes are part of the body, so the client silently gets a corrupted body. To an HTTP/1.1 client it is an unsolicited second response. The handler's behaviour is from knowledge of Fastify 5, since its source is not in the tree.\n\n**",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "reviewed_head": "0423c96a3a08a1fde4c385c17d35ed389ab723a3",
+        "roots": [
+          5088956364
+        ],
+        "severity": "AMBER",
+        "start_line": 212
+      },
+      "fingerprint": "0bba6905c84d",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 212,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "An HTTP/1.0 client stalls in mid-upload, so its answer has no length and ends only with the close",
+          "line": "source/core/packages/httpserver/src/fastify/to-fastify.ts:173"
+        },
+        {
+          "condition": "Node's requestTimeout expires within the at most 5 seconds between the answer and the end of the discard",
+          "line": "source/core/packages/httpserver/src/fastify/to-fastify.ts:20"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "The bug is real and minor: it spoils only the tail of an error answer whose status arrived, or reaches only a client that broke its own chunk framing.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 3,
+      "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+      "reachable_by": null,
+      "reason": "Both unlikely conditions must hold at once.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness:type-safety",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "e62b1cca19c6",
+      "fix_files": [],
+      "line": 77,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 3,
+      "path": "source/core/packages/httpserver/package.json",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "0423c96a3a08a1fde4c385c17d35ed389ab723a3",
-    "pass": 3,
-    "review_base": "d59276610e919ab72a9068bbf26122802e5e17a9",
-    "started": "2026-12-29T17:31:11Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "649d260ded82489dcb8563577c0ddaed34dd721e",
   "phase": "pr",
   "steps": [
@@ -1700,6 +1938,22 @@
       "head_before": "d59276610e919ab72a9068bbf26122802e5e17a9",
       "pass": 2,
       "recorded": "2026-12-29T17:26:36Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "0bba6905c84d",
+        "2f39493d42a1",
+        "5cf3b8598738",
+        "acc71d19b4c2"
+      ],
+      "head_after": "0423c96a3a08a1fde4c385c17d35ed389ab723a3",
+      "head_before": "0423c96a3a08a1fde4c385c17d35ed389ab723a3",
+      "pass": 3,
+      "recorded": "2026-12-29T17:33:22Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
