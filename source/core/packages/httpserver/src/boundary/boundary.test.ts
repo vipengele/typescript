@@ -301,6 +301,22 @@ describe("the headers of every response", () => {
     expect(await answer(authorized(own), "/secret")).toEqual([200, "private, max-age=60"]);
   });
 
+  it("take the Cache-Control of the builder on no error a handler answers", async () => {
+    const unavailable = (headers?: Record<string, string>) =>
+      builderOf(async () => ({
+        status: 503,
+        headers: { "Content-Type": "application/problem+json", ...headers },
+        body: { title: "unavailable", status: 503 },
+      })).cacheControl("public, max-age=300");
+    const answer = async (builder: HttpServerBuilder) => {
+      const response = await send(builder, "GET", "/open");
+      return [response.status, response.headers.get("Cache-Control")];
+    };
+
+    expect(await answer(unavailable())).toEqual([503, "no-store"]);
+    expect(await answer(unavailable({ "Cache-Control": "max-age=5" }))).toEqual([503, "max-age=5"]);
+  });
+
   it("keep no-store on a preflight, whatever the builder sets", async () => {
     const builder = builderOf()
       .allowedOrigins(APP)

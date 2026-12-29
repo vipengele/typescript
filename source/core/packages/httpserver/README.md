@@ -94,7 +94,7 @@ export default toWorker(server);
 | `cors(options)` | Lets the pages of the allowed origins read the answers: `methods`, and optionally `headers`, `exposeHeaders`, `credentials` and `maxAgeSeconds`. |
 | `authenticator(authenticator)` | Says who the caller is, such as `bearerAuthenticator(verify)`. One at most. |
 | `authorizer(fn)` | Says whether the caller may run a secured operation. One at most. |
-| `cacheControl(value)` | The `Cache-Control` of a response an open operation's handler gives none: `no-store` by default. |
+| `cacheControl(value)` | The `Cache-Control` of a response with a status below 400 that an open operation's handler gives none: `no-store` by default. |
 | `allowUnboundedSchemas()` | Has `build()` accept strings, arrays and names for `patternProperties` without a bound in what a caller sends. They are an `unbounded_schema` problem by default. |
 | `logger(logger)` | The logger the records go to, in place of the category `vipengele.httpserver`. |
 | `tracing(tracing)` | What traces the requests, such as `serverTracing()`. |
@@ -213,10 +213,11 @@ builder
   stalls is refused with a 408 and has an access record.
 - A handler's request and response types are its author's claim: nothing checks them against the document.
 - Every response has `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store` unless the handler gives
-  another, or `cacheControl` does for an open operation. A secured operation never gets the `cacheControl` value,
-  since a shared cache could give one caller's answer to another. Neither do refusals, preflights and the health
-  endpoints: preflights and the health endpoints have `no-store`, and so does a refusal unless its own `headers`
-  give a `Cache-Control`, which a refusal with a 3xx status does not send.
+  another, or `cacheControl` does for an open operation's response with a status below 400. An error a handler
+  answers never gets the `cacheControl` value, since a shared cache could go on serving it, and neither does a
+  secured operation, since a shared cache could give one caller's answer to another. Nor do refusals, preflights and
+  the health endpoints: preflights and the health endpoints have `no-store`, and so does a refusal unless its own
+  `headers` give a `Cache-Control`, which a refusal with a 3xx status does not send.
 
 A handler returns `{ status?, headers?, body? }`, with status 200 by default and the body sent as JSON,
 or a `Response`. Either has to match the operation: a declared status, a declared `Content-Type`, and a JSON

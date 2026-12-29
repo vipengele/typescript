@@ -45,8 +45,8 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
   const checkHost = createHostCheck(definition.allowedHosts);
   const checkOrigin = createOriginCheck(definition.allowedOrigins);
   const cors = createCors(definition.cors, definition.allowedOrigins);
-  /** What answers a request, and whether it is the answer of an open operation's handler. */
-  type Answer = { readonly response: Response; readonly open: boolean };
+  /** What answers a request, and whether it gets the server's `Cache-Control` when it has none of its own. */
+  type Answer = { readonly response: Response; readonly shareable: boolean };
   // Said by the first request: building a server draws no ID, which a record needs.
   let unsaid = access.closed;
 
@@ -62,12 +62,12 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     // Ahead of everything that reads the path or asks for credentials, which a preflight never carries.
     const preflight = cors.preflight({ method, headers });
     if (preflight !== undefined) {
-      return { response: preflight, open: false };
+      return { response: preflight, shareable: false };
     }
     harden(path);
     // The health stage, ahead of authentication: a probe needs no credentials.
     if (HEALTH_PATHS.has(path)) {
-      return { response: await health({ context, method, path, waitUntil }), open: false };
+      return { response: await health({ context, method, path, waitUntil }), shareable: false };
     }
     // Ahead of routing, so that only an authenticated caller learns that a path or method is undeclared.
     const principal = await access.authenticate(context, found?.operation, { method, target, headers });
@@ -85,7 +85,10 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     const handler = definition.handlers.get(operationKey(operation.method, operation.template.path)) ?? definition.catchAll;
     // `build` has seen to it that an operation without a handler has a catchAll.
     const result = toResponse(await (handler as NonNullable<typeof handler>)(context, { ...values, operation: matched }));
-    return { response: await checkResponse(operation, result), open: isOpen(operation) };
+    const response = await checkResponse(operation, result);
+    // A shared cache may give a stored response to any caller, and go on serving a stored error after its cause has
+    // passed, so only an open operation's answer with a status below 400 gets the server's value.
+    return { response, shareable: isOpen(operation) && response.status < 400 };
   }
 
   /**
@@ -133,8 +136,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     let failure: unknown;
     try {
       const answered = await (span === undefined ? answer() : span.run(answer));
-      // A shared cache may give a stored response to any caller, so only an open operation gets the server's value.
-      response = outgoing(answered.response, sent, requestId, answered.open ? definition.cacheControl : undefined);
+      response = outgoing(answered.response, sent, requestId, answered.shareable ? definition.cacheControl : undefined);
     } catch (thrown) {
       const refused = isRequestRefusedError(thrown);
       const refusal = refused ? thrown : new RequestRefusedError({ status: 500, code: "internal_error", message: "internal server error" });
