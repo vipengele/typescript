@@ -92,6 +92,13 @@
             "responses": {"204": {"description": "none"}}
           }
         },
+        "/encoded": {
+          "post": {
+            "parameters": [{"name": "Content-Encoding", "in": "header", "schema": {"type": "string", "maxLength": 20}}],
+            "requestBody": {"content": {"image/*": {"schema": {"type": "string", "format": "binary"}}}},
+            "responses": {"204": {"description": "none"}}
+          }
+        },
         "/bare": {"post": {"responses": {"204": {"description": "none"}}}}
       }
     },
@@ -178,6 +185,42 @@
       "catchAll": {"respond": {"status": 204}},
       "request": {"method": "POST", "target": "/pets", "body": "{\"name\": \"Rex\"}"},
       "expect": {"status": 415, "code": "unsupported_media_type"}
+    },
+    {
+      "name": "a body with a content encoding is refused",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json", "Content-Encoding": "gzip"},
+        "body": "{\"name\": \"Rex\"}"
+      },
+      "expect": {"status": 415, "code": "unsupported_media_type"}
+    },
+    {
+      "name": "a body with the content encoding identity is served",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/pets",
+        "headers": {"Content-Type": "application/json", "Content-Encoding": "Identity"},
+        "body": "{\"name\": \"Rex\"}"
+      },
+      "expect": {"status": 204, "operation": "POST /pets", "catchAll": true}
+    },
+    {
+      "name": "a body with a content encoding is served where the operation declares the header",
+      "documents": ["bodies"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {
+        "method": "POST",
+        "target": "/encoded",
+        "headers": {"Content-Type": "image/png", "Content-Encoding": "gzip"},
+        "body": "x"
+      },
+      "expect": {"status": 204, "operation": "POST /encoded", "catchAll": true}
     },
     {
       "name": "a body on an operation that declares none is refused",

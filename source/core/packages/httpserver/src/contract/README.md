@@ -136,6 +136,10 @@ those its `$ref` leads to hold nothing but `"type": "string"`, `"format": "binar
 `contentEncoding`, `title`, `description`, `example`, `examples`, `default`, `deprecated`, `readOnly`,
 `writeOnly`, `$comment`, `externalDocs`, `xml` and `x-` extensions. Any other keyword is a rule.
 
+A server decodes no request body. One sent with a `Content-Encoding` other than `identity`, whatever its
+case, is refused with a 415, unless the operation declares `Content-Encoding` as a header parameter: the body
+is then taken as it was sent. Without a body the header is ignored.
+
 The number types of a language are its own. A whole number that the schema accepts and the type a handler
 asks for cannot hold may be refused with a 400.
 

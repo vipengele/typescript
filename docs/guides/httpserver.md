@@ -179,6 +179,11 @@ an operation without a handler. With several documents, `documents(a, b)` serves
 A JSON body is checked against its schema. For any other type only the media type is checked, so the handler
 checks the bytes. An undeclared header or cookie is ignored, and the handler is not given it.
 
+The server decodes no body: one sent with a `Content-Encoding` other than `identity`, such as `gzip`, is a 415.
+To take compressed bytes, declare `Content-Encoding` as a header parameter of the operation, with a media type
+that is not JSON. The handler gets the bytes as they were sent and decodes them, and has to limit the decoded
+size itself: `maxBodyBytes` counts the bytes as sent.
+
 ### Parameters
 
 A text becomes the number, boolean, string or array its schema names. `GET /pets?tag=small&tag=brown&limit=5`
@@ -286,7 +291,7 @@ The server refuses in the same shape, before the handler runs:
 |---|---|---|
 | 400 | `bad_request` | The parameters or the body do not match the operation, and `errors` lists what is wrong. Or the body did not arrive whole, as when the client disconnects. |
 | 413 | `body_too_large` | The body is larger than `maxBodyBytes`. |
-| 415 | `unsupported_media_type` | The operation declares no body of that media type, or no body at all. |
+| 415 | `unsupported_media_type` | The operation declares no body of that media type, or no body at all. Or the body has a `Content-Encoding` other than `identity`, and the operation does not declare that header. |
 
 The [README](../../source/core/packages/httpserver/README.md#refusals) lists the others, for an unknown path,
 an undeclared method and a secured operation.

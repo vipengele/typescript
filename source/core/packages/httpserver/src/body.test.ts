@@ -7,9 +7,9 @@ type Json = { readonly [name: string]: unknown };
 
 const MAX = 1_048_576;
 
-/** What a document says of its one operation, whose body is as given. */
-function documentOf(requestBody: Json | undefined, schemas: Json = {}) {
-  const paths = { "/a": { post: { ...(requestBody && { requestBody }) } } };
+/** What a document says of its one operation, whose body and parameters are as given. */
+function documentOf(requestBody: Json | undefined, schemas: Json = {}, parameters: readonly Json[] = []) {
+  const paths = { "/a": { post: { parameters, ...(requestBody && { requestBody }) } } };
   const read = readDocuments([{ openapi: "3.1.0", info: { title: "t", version: "1" }, components: { schemas }, paths }]);
   const [operation] = read.operations;
   if (operation === undefined || read.problems.length > 0) {
@@ -19,8 +19,8 @@ function documentOf(requestBody: Json | undefined, schemas: Json = {}) {
 }
 
 /** The plan of that body. */
-function planOf(requestBody: Json | undefined, schemas?: Json) {
-  const read = documentOf(requestBody, schemas);
+function planOf(requestBody: Json | undefined, schemas?: Json, parameters?: readonly Json[]) {
+  const read = documentOf(requestBody, schemas, parameters);
   return createBodyPlanner(read.schemas)(read.operation);
 }
 
@@ -61,13 +61,16 @@ function source(...chunks: (string | Uint8Array)[]) {
   return { stream, state };
 }
 
-type Sent = { readonly type?: string | undefined; readonly length?: string; readonly max?: number };
+type Sent = { readonly type?: string | undefined; readonly length?: string; readonly encoding?: string; readonly max?: number };
 
 function send(plan: ReturnType<typeof planOf>, body: ReadableStream<Uint8Array> | null | undefined, sent: Sent = {}) {
-  const { type = "application/json", length, max = MAX } = sent;
+  const { type = "application/json", length, encoding, max = MAX } = sent;
   const headers = new Headers(type === "" ? {} : { "Content-Type": type });
   if (length !== undefined) {
     headers.set("Content-Length", length);
+  }
+  if (encoding !== undefined) {
+    headers.set("Content-Encoding", encoding);
   }
   return readBody(plan, body === undefined ? { headers } : { headers, body }, max);
 }
@@ -208,6 +211,36 @@ describe("the body of a request", () => {
 
     await expect(refusalOf(sendText(plan, "x", { type: "image/png" }))).resolves.toEqual(unsupported);
     await expect(sendText(plan, "1")).resolves.toBeDefined();
+  });
+
+  it.each(["gzip", "br", "identity, gzip", ""])("is refused under the Content-Encoding '%s'", async (encoding) => {
+    const { stream, state } = source("{}");
+
+    await expect(refusalOf(send(planOf(json({})), stream, { encoding }))).resolves.toEqual(unsupported);
+    expect(state.cancelled).toBe(true);
+  });
+
+  it.each(["identity", " Identity "])("is taken under the Content-Encoding '%s'", async (encoding) => {
+    await expect(sendText(planOf(json({})), "[1]", { encoding })).resolves.toEqual({ value: [1], failures: [] });
+  });
+
+  it("is absent without bytes, whatever its Content-Encoding", async () => {
+    await expect(send(planOf(json({})), source().stream, { encoding: "gzip" })).resolves.toEqual({ value: undefined, failures: [] });
+  });
+
+  it("reaches the handler as sent under any Content-Encoding the operation declares as a header", async () => {
+    const plan = planOf(content({ "text/plain": {} }), {}, [{ name: "content-encoding", in: "header", schema: {} }]);
+
+    await expect(sendText(plan, "abc", { type: "text/plain", encoding: "gzip" })).resolves.toEqual({
+      value: new TextEncoder().encode("abc"),
+      failures: [],
+    });
+  });
+
+  it("is refused under a Content-Encoding the operation declares only as a query parameter", async () => {
+    const plan = planOf(json({}), {}, [{ name: "Content-Encoding", in: "query", schema: {} }]);
+
+    await expect(refusalOf(sendText(plan, "{}", { encoding: "gzip" }))).resolves.toEqual(unsupported);
   });
 
   it("is refused by a Content-Length over the limit without being read", async () => {

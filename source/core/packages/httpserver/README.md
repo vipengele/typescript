@@ -137,6 +137,8 @@ A misused builder method throws `HttpServerConfigError` (`code` `httpserver.conf
 - A request that does not match its operation is refused before the handler runs. A JSON body is checked
   against its schema, of any other only the media type. The body of a request to a secured operation is
   not read.
+- No body is decoded. One with a `Content-Encoding` other than `identity` is refused, unless the operation
+  declares `Content-Encoding` as a header parameter; the handler then gets the bytes as they were sent.
 - A body is held in memory whole, up to `maxBodyBytes`. The query and the headers are bounded by the host
   alone.
 - A handler's request and response types are its author's claim: nothing checks them against the document.
@@ -172,7 +174,7 @@ the client. A refusal is not checked against the operation. The server's own ref
 | 404 | `not_found` | The path is not declared, and no operation is secured. |
 | 405 | `method_not_allowed` | The path does not declare the method, and no operation is secured. `Allow` lists those it does. |
 | 413 | `body_too_large` | The body is larger than `maxBodyBytes`. |
-| 415 | `unsupported_media_type` | The operation declares no body of that media type. A type matched only by a range such as `image/*` whose schema states a rule is refused too, unless it is JSON, since nothing would check the rule. |
+| 415 | `unsupported_media_type` | The operation declares no body of that media type. A type matched only by a range such as `image/*` whose schema states a rule is refused too, unless it is JSON, since nothing would check the rule. So is a body with a `Content-Encoding` other than `identity`, unless the operation declares that header. |
 
 Anything else a handler throws is logged and answered 500 `internal_error`, with nothing of the thrown
 value in the answer.

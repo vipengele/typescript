@@ -30,6 +30,8 @@ export type BodyPlan = {
   readonly required: boolean;
   /** By media type or range, without parameters and in lower case. */
   readonly content: ReadonlyMap<string, MediaPlan>;
+  /** Whether the operation declares the header `Content-Encoding`, and so decodes the body itself. */
+  readonly takesEncoded: boolean;
 };
 
 export type ReadBody = {
@@ -64,18 +66,19 @@ export function createBodyPlanner(schemas: readonly CompiledSchemas[]): (operati
     },
   ];
 
-  return ({ document, requestBody }) =>
+  return ({ document, requestBody, parameters }) =>
     requestBody && {
       required: requestBody.required,
       content: new Map(Array.from(planContent(schemas, document, requestBody.content), planMedia)),
+      takesEncoded: parameters.some(({ name, in: place }) => place === "header" && name.toLowerCase() === "content-encoding"),
     };
 }
 
 /**
- * Reads the body of a request: its media type is checked first, then its size as it arrives, then its JSON
- * and its schema, up to the first failure.
+ * Reads the body of a request: its media type and content encoding are checked first, then its size as it
+ * arrives, then its JSON and its schema, up to the first failure.
  *
- * @throws RequestRefusedError 415 for a body of a media type that is not taken, 413 for one of more than
+ * @throws RequestRefusedError 415 for a body of a media type or content encoding that is not taken, 413 for one of more than
  * `maxBytes` bytes, and 400 for one whose stream fails, as it does when the caller disconnects. The rest of
  * the body is then not read.
  */
@@ -114,6 +117,10 @@ export async function readBody(
   const json = isJsonType(type);
   if (media === undefined || !(json || media.takesBytes)) {
     return refuse(415, "unsupported_media_type", "unsupported media type");
+  }
+  // Nothing here decodes a body, so a handler that does not ask for the encoding would take encoded bytes for plain ones.
+  if (!plan?.takesEncoded && (headers.get("content-encoding") ?? "identity").toLowerCase() !== "identity") {
+    return refuse(415, "unsupported_media_type", "unsupported content encoding");
   }
   if (overLength) {
     return tooLarge();
