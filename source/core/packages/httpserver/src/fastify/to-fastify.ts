@@ -19,6 +19,9 @@ export type ToFastifyOptions = Omit<FastifyServerOptions, "rewriteUrl" | "return
 const DISCARD_BYTES = 16 * 1024 * 1024;
 const DISCARD_MS = 5_000;
 
+/** The headers of a response that describe the connection or its framing, which are Node's to choose. */
+const CONNECTION_HEADERS = new Set(["connection", "keep-alive", "proxy-connection", "transfer-encoding", "trailer", "upgrade"]);
+
 /**
  * A Fastify instance that serves `server`: every request goes to `server.handle`, so a route, a body parser or a
  * hook that runs before a handler (from `onRequest` on) added to the instance never runs. `onResponse` and
@@ -74,10 +77,10 @@ async function answer(
       return;
     }
     for (const [name, value] of response.headers) {
-      // No trailers are sent, and Node throws on a `Trailer` header where an answer cannot be chunked.
-      // A body can be longer than its declared length, as a decoded one of `fetch` is, and the excess would
-      // be read as the next answer. Without the header Node frames the body itself.
-      if (name === "trailer" || (name === "content-length" && response.body !== null)) {
+      // A connection header of the response would override the framing Node chooses, and Node throws on a `Trailer`
+      // header where an answer cannot be chunked. A declared length that differs from what is sent, over a body or
+      // none, desyncs the connection: only an answer to HEAD and a 304 state one without sending it.
+      if (CONNECTION_HEADERS.has(name) || (name === "content-length" && method !== "HEAD" && response.status !== 304)) {
         continue;
       }
       outgoing.appendHeader(name, value);
@@ -91,11 +94,13 @@ async function answer(
       // discards without a limit a body nothing has started to read.
       outgoing.prependOnceListener("finish", () => discardRest(chunks, incoming.socket, shouldKeepAlive));
     }
-    outgoing.writeHead(response.status);
     if (response.body === null) {
+      // `writeHead` here would send an empty answer chunked: `end` alone gives it `Content-Length: 0`.
+      outgoing.statusCode = response.status;
       outgoing.end();
       return;
     }
+    outgoing.writeHead(response.status);
     const { process } = globalThis;
     const { pipeline, Readable } = process.getBuiltinModule("node:stream");
     // The headers go out now, not with the first chunk of a stream that may be long in coming.

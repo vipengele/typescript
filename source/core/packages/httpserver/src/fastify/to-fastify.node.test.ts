@@ -218,6 +218,45 @@ describe("the answer", () => {
     expect(answered).toContain("content-length: 20\r\n");
   });
 
+  test("a declared length on an answer without a body is not sent, and the next answer on the connection is intact", async () => {
+    let answers = 0;
+    const { port } = await serve(async () => {
+      answers += 1;
+      return answers === 1 ? new Response(null, { headers: { "Content-Length": "20" } }) : new Response("next");
+    });
+    const connection = connect(port);
+
+    connection.socket.write(request("GET /"));
+    await expect.poll(() => connection.received).toContain("\r\n\r\n");
+    const first = connection.received.length;
+    connection.socket.write(request("GET /", "Connection: close"));
+    await expect.poll(() => connection.closed).toBe(true);
+
+    expect(connection.received.slice(0, first)).toMatch(/\r\ncontent-length: 0\r\n/i);
+    expect(connection.received.slice(first)).toMatch(/^HTTP\/1.1 200 [\s\S]*next/);
+  });
+
+  test("a Transfer-Encoding header adds no chunk framing to an answer to HTTP/1.0", async () => {
+    const { port } = await serve(async () => new Response("answer", { headers: { "Transfer-Encoding": "chunked" } }));
+
+    const answered = await exchange(port, "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n");
+
+    expect(answered).not.toMatch(/transfer-encoding/i);
+    expect(answered.slice(answered.indexOf("\r\n\r\n") + 4)).toBe("answer");
+  });
+
+  test("a Connection: close header of a response leaves the connection to be reused", async () => {
+    const { port } = await serve(async () => new Response("answer", { headers: { Connection: "close" } }));
+    const connection = connect(port);
+
+    connection.socket.write(request("GET /"));
+    await expect.poll(() => connection.received).toContain("0\r\n\r\n");
+    connection.socket.write(request("GET /", "Connection: close"));
+    await expect.poll(() => connection.closed).toBe(true);
+
+    expect(connection.received.match(/HTTP\/1.1 200/g)).toHaveLength(2);
+  });
+
   test.each(["HEAD / HTTP/1.1", "GET / HTTP/1.0"])("a Trailer header is left out of the answer to %s", async (line) => {
     const { port } = await serve(
       async ({ method }) => new Response(method === "HEAD" ? null : "answer", { headers: { Trailer: "Expires" } }),

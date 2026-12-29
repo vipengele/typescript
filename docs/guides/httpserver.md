@@ -222,6 +222,10 @@ const app = toFastify(server, { https: { key, cert } });
   the Worker may see another URL (not verified).
 - What is left of a request body after the answer, as when a body is refused as too large, is read and discarded
   so that the client gets the answer. The connection closes when that takes over 16 MiB or 5 seconds.
+- The adapter frames the answer itself. A handler's `Content-Length` is not sent, but in an answer to `HEAD` and
+  in a 304, and a body goes out chunked (to an HTTP/1.0 client, ended by the close of the connection), so the
+  client of a streamed download is not told its size. The connection-level headers `Connection`, `Keep-Alive`,
+  `Proxy-Connection`, `Transfer-Encoding`, `Trailer` and `Upgrade` of a response are left out.
 
 ### What the host answers itself
 
@@ -544,7 +548,8 @@ instance, is a 500 whose record has the keyword `utf-8`, whatever its `Content-E
 host.
 
 `fetch` decodes a compressed body but keeps the headers that describe the compressed one. A handler that passes
-such a `Response` on has to remove `Content-Encoding` and `Content-Length`, in a copy of its headers.
+such a `Response` on has to remove `Content-Encoding` and `Content-Length`, in a copy of its headers. The
+[Fastify adapter](#fastify) leaves out `Content-Length` itself, but in an answer to `HEAD` and in a 304.
 
 A JSON body is held in memory to be checked, a `Response` that streams one included. Other media types stream
 through unread.
