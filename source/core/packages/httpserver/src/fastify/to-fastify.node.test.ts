@@ -2,6 +2,7 @@ import type { Socket } from "node:net";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ServerRequest } from "../pipeline";
 import { toFastify } from "./index";
+import { selfSigned } from "./tls.test-support";
 
 type Handle = (request: ServerRequest) => Promise<Response>;
 
@@ -134,6 +135,31 @@ describe("what reaches the server", () => {
     expect(response.body).toBe("answer");
     expect(hook).not.toHaveBeenCalled();
   });
+});
+
+test("serves over TLS with Fastify's https option", async () => {
+  const { key, cert } = selfSigned();
+  const app = toFastify({ handle: async ({ body }) => new Response(await new Response(body).text()) }, { https: { key, cert } });
+  apps.push(app);
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  const { port } = app.server.address() as { port: number };
+  const { process } = globalThis;
+  const https = process.getBuiltinModule("node:https");
+
+  const answered = await new Promise<string>((resolve, reject) => {
+    const sent = https.request({ host: "127.0.0.1", port, method: "POST", ca: cert, agent: false }, (response) => {
+      let text = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk) => {
+        text += chunk;
+      });
+      response.on("end", () => resolve(`${response.statusCode} ${text}`));
+    });
+    sent.on("error", reject);
+    sent.end("hello");
+  });
+
+  expect(answered).toBe("200 hello");
 });
 
 describe("the answer", () => {

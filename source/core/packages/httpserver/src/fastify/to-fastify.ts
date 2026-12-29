@@ -1,9 +1,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ServerOptions as HttpsServerOptions } from "node:https";
 import { type FastifyBaseLogger, type FastifyInstance, type FastifyServerOptions, fastify } from "fastify";
 import type { HttpServer } from "../server";
 
-/** The options of the Fastify instance, without those the adapter sets itself. */
-export type ToFastifyOptions = Omit<FastifyServerOptions, "rewriteUrl" | "return503OnClosing">;
+/** The options of the Fastify instance, without those the adapter sets itself. HTTP/2 is not served. */
+export type ToFastifyOptions = Omit<FastifyServerOptions, "rewriteUrl" | "return503OnClosing"> & {
+  /** Serves HTTP/1.1 over TLS. */
+  readonly https?: HttpsServerOptions | null;
+};
 
 /**
  * A Fastify instance that serves `server`: every request goes to `server.handle`, so a route, a hook or a
