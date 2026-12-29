@@ -217,6 +217,8 @@ const app = toFastify(server, { https: { key, cert } });
 - The URL reaches the server as sent: a path is matched as written, not normalized, so `/a/../b` names no path
   of a document that declares `/b`. Where a Cloudflare zone's URL normalization applies before a Worker runs,
   the Worker may see another URL (not verified).
+- What is left of a request body after the answer, as when a body is refused as too large, is read and discarded
+  so that the client gets the answer. The connection closes when that takes over 16 MiB or 5 seconds.
 
 ### What the host answers itself
 

@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ServerOptions as HttpsServerOptions } from "node:https";
+import type { Socket } from "node:net";
 import { ExecutionContext, REQUEST_ID_HEADER, requestIdKey } from "@vipengele/ts-core-common/execution-context";
 import { type Logger, Logging } from "@vipengele/ts-core-observability/logger";
 import { type FastifyInstance, type FastifyServerOptions, fastify } from "fastify";
@@ -10,6 +11,10 @@ export type ToFastifyOptions = Omit<FastifyServerOptions, "rewriteUrl" | "return
   /** Serves HTTP/1.1 over TLS. */
   readonly https?: HttpsServerOptions | null;
 };
+
+/** How much of a request body left unread is discarded after the answer, and for how long, before the connection is closed. */
+const DISCARD_BYTES = 16 * 1024 * 1024;
+const DISCARD_MS = 5_000;
 
 /**
  * A Fastify instance that serves `server`: every request goes to `server.handle`, so a route, a hook or a
@@ -53,14 +58,11 @@ async function answer(
     for (let index = 0; index < rawHeaders.length; index += 2) {
       headers.append(rawHeaders[index] as string, rawHeaders[index + 1] as string);
     }
-    let unread = sent["transfer-encoding"] !== undefined || Number(sent["content-length"] ?? 0) > 0;
-    const body = unread
-      ? bodyOf(incoming, () => {
-          unread = false;
-        })
-      : null;
+    const hasBody = sent["transfer-encoding"] !== undefined || Number(sent["content-length"] ?? 0) > 0;
+    // Ending the iteration leaves `incoming` alone: destroying it closes the socket before the answer is written.
+    const chunks: AsyncIterator<Uint8Array> | undefined = hasBody ? incoming.iterator({ destroyOnReturn: false }) : undefined;
 
-    response = await server.handle({ method, target: url, headers, body });
+    response = await server.handle({ method, target: url, headers, body: chunks ? bodyOf(chunks) : null });
 
     if (outgoing.destroyed) {
       await response.body?.cancel();
@@ -75,9 +77,14 @@ async function answer(
       }
       outgoing.appendHeader(name, value);
     }
-    // What is left of the body would be read as the next request, or keep the connection busy.
-    if (unread) {
-      outgoing.setHeader("Connection", "close");
+    if (chunks && !incoming.readableEnded) {
+      const { shouldKeepAlive } = outgoing;
+      // Node closes the connection as soon as an answer that does not keep it is written. With more of the body
+      // arriving, that resets the connection, and the client can lose the answer.
+      outgoing.shouldKeepAlive = true;
+      // Not before the answer is written, which may be made of the body. Ahead of Node's own listener, which
+      // discards without a limit a body nothing has started to read.
+      outgoing.prependOnceListener("finish", () => discardRest(chunks, incoming.socket, shouldKeepAlive));
     }
     outgoing.writeHead(response.status);
     if (response.body === null) {
@@ -127,17 +134,40 @@ function failureContext(response: Response | undefined): ExecutionContext {
 }
 
 /**
- * The body of `incoming`, read as it is asked for. `ended` is called once all of it has been read.
- * Cancelling leaves `incoming` alone: destroying it closes the socket before the answer is written.
+ * Reads what is left of a request body, then closes the connection unless it is to be kept. A body over either
+ * limit closes it at once.
  */
-function bodyOf(incoming: IncomingMessage, ended: () => void): ReadableStream<Uint8Array> {
-  const chunks: AsyncIterator<Uint8Array> = incoming.iterator({ destroyOnReturn: false });
+function discardRest(chunks: AsyncIterator<Uint8Array>, socket: Socket, keep: boolean): void {
+  const close = () => {
+    socket.destroy();
+  };
+  const timer = setTimeout(close, DISCARD_MS);
+  // A client that disconnects leaves the read pending, and the timer is not to hold the process.
+  timer.unref();
+  const discard = async () => {
+    let size = 0;
+    for (let next = await chunks.next(); !next.done; next = await chunks.next()) {
+      size += next.value.length;
+      if (size > DISCARD_BYTES) {
+        close();
+        break;
+      }
+    }
+    clearTimeout(timer);
+    if (!keep) {
+      socket.destroySoon();
+    }
+  };
+  discard().catch(close);
+}
+
+/** The body whose chunks are `chunks`, read as it is asked for. */
+function bodyOf(chunks: AsyncIterator<Uint8Array>): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
         const { done, value } = await chunks.next();
         if (done) {
-          ended();
           controller.close();
         } else {
           controller.enqueue(value);

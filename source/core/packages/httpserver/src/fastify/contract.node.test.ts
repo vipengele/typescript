@@ -89,23 +89,28 @@ describe("a body over the limit", () => {
   test.each([
     ["declared by its length and never sent", "Content-Length: 9", ""],
     ["sent in chunks of no declared length", "Transfer-Encoding: chunked", "5\r\n12345\r\n4\r\n6789\r\n0\r\n\r\n"],
-  ])("%s is a 413, and no handler runs", async (_, framing, body) => {
-    const handler = vi.fn(async () => ({}));
-    const post = { ...ok, requestBody: { content: { "application/octet-stream": {} } } };
-    const port = await listen(
-      api.HttpServer.builder()
-        .documents(document({ "/upload": { post } }))
-        .handler("POST", "/upload", handler)
-        .maxBodyBytes(8)
-        .build(),
-    );
+  ])(
+    "%s is a 413, and no handler runs",
+    async (_, framing, body) => {
+      const handler = vi.fn(async () => ({}));
+      const post = { ...ok, requestBody: { content: { "application/octet-stream": {} } } };
+      const port = await listen(
+        api.HttpServer.builder()
+          .documents(document({ "/upload": { post } }))
+          .handler("POST", "/upload", handler)
+          .maxBodyBytes(8)
+          .build(),
+      );
 
-    const answered = await exchange(port, `${request("POST /upload", "Content-Type: application/octet-stream", framing)}${body}`);
+      const answered = await exchange(port, `${request("POST /upload", "Content-Type: application/octet-stream", framing)}${body}`);
 
-    expect(answered).toMatch(/^HTTP\/1.1 413 /);
-    expect(answered).toContain('"code":"body_too_large"');
-    expect(handler).not.toHaveBeenCalled();
-  });
+      expect(answered).toMatch(/^HTTP\/1.1 413 /);
+      expect(answered).toContain('"code":"body_too_large"');
+      expect(handler).not.toHaveBeenCalled();
+      // The body that never comes is waited for 5 seconds before the connection closes.
+    },
+    10_000,
+  );
 });
 
 describe("overlapping requests", () => {

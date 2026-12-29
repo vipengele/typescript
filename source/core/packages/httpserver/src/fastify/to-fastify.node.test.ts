@@ -322,7 +322,7 @@ describe("the answer", () => {
     expect(answered).not.toContain("0\r\n\r\n");
   });
 
-  test.each([
+  describe.each([
     ["left unread", async () => {}],
     [
       "cancelled after its first bytes",
@@ -332,17 +332,102 @@ describe("the answer", () => {
         await reader?.cancel();
       },
     ],
-  ])("a request body %s closes the connection once the answer is sent", async (_, read) => {
-    const { port } = await serve(async (received) => {
+    [
+      "cancelled while a read of it waits",
+      async ({ body }: ServerRequest) => {
+        const reader = body?.getReader();
+        await reader?.read();
+        void reader?.read();
+        await reader?.cancel();
+      },
+    ],
+  ])("to a request with its body %s", (_, read) => {
+    const refuse: Handle = async (received) => {
       await read(received);
-      return new Response("refused", { status: 415 });
+      return new Response("refused", { status: 413 });
+    };
+    const size = 8 * 1024 * 1024;
+
+    /** Sends a body of `size` bytes whole before it reads anything, the last of it well after the answer. */
+    async function upload(port: number, ...headers: string[]) {
+      const connection = connect(port);
+      connection.socket.pause();
+      connection.socket.write(`${request("POST /", `Content-Length: ${size}`, ...headers)}part`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => connection.socket.write("x".repeat(size - 4), resolve));
+      connection.socket.resume();
+      return connection;
+    }
+
+    test("arrives whole after a long upload, and the connection is kept", async () => {
+      const { port } = await serve(refuse);
+
+      const connection = await upload(port);
+      await expect.poll(() => connection.received).toMatch(/^HTTP\/1.1 413 [\s\S]*refused\r\n0\r\n\r\n$/);
+      connection.socket.write(request("GET /", "Connection: close"));
+      await expect.poll(() => connection.closed).toBe(true);
+
+      expect(connection.received.match(/HTTP\/1.1 413/g)).toHaveLength(2);
     });
 
-    const answered = await exchange(port, `${request("POST /", "Content-Length: 1000")}part`);
+    test("arrives whole after a long upload that asks to close the connection, which is then closed", async () => {
+      const { port } = await serve(refuse);
 
-    expect(answered).toMatch(/^HTTP\/1.1 415 /);
-    expect(answered).toContain("Connection: close\r\n");
-    expect(answered).toContain("refused");
+      const connection = await upload(port, "Connection: close");
+      await expect.poll(() => connection.closed).toBe(true);
+
+      expect(connection.received).toMatch(/^HTTP\/1.1 413 [\s\S]*refused\r\n0\r\n\r\n$/);
+    });
+
+    test("is followed by the close of the connection at the time limit when the upload stalls", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const { port } = await serve(refuse);
+        const connection = connect(port);
+        connection.socket.write(`${request("POST /", "Content-Length: 1000")}part`);
+        await expect.poll(() => connection.received).toMatch(/^HTTP\/1.1 413 [\s\S]*refused\r\n0\r\n\r\n$/);
+
+        // Bytes that keep coming do not extend the limit.
+        await vi.advanceTimersByTimeAsync(4_900);
+        connection.socket.write("more");
+        expect(connection.closed).toBe(false);
+        await vi.advanceTimersByTimeAsync(100);
+
+        await expect.poll(() => connection.closed).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("is followed by the close of the connection once too much of the body has arrived", async () => {
+      const { app, port } = await serve(refuse);
+      let arrived = () => 0;
+      app.server.on("connection", (socket: Socket) => {
+        arrived = () => socket.bytesRead;
+      });
+      const connection = connect(port);
+      const chunk = "x".repeat(1024 * 1024);
+      connection.socket.write(request("POST /", `Content-Length: ${1024 ** 3}`));
+      const send = () => connection.socket.write(chunk, (error) => error || send());
+
+      send();
+      await expect.poll(() => connection.closed, { timeout: 4_000 }).toBe(true);
+
+      expect(arrived()).toBeGreaterThan(16 * 1024 * 1024);
+      expect(arrived()).toBeLessThan(18 * 1024 * 1024);
+    });
+  });
+
+  test("streams the request body it is made of whole", async () => {
+    const { port } = await serve(async ({ body }) => new Response(body));
+    const connection = connect(port);
+
+    connection.socket.write(`${request("POST /", "Content-Length: 11", "Connection: close")}first`);
+    await expect.poll(() => connection.received).toContain("first");
+    connection.socket.write("second");
+    await expect.poll(() => connection.closed).toBe(true);
+
+    expect(connection.received).toContain("second\r\n0\r\n\r\n");
   });
 
   test("a client that disconnects in mid-body fails the read", async () => {
