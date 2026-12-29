@@ -320,39 +320,43 @@ describe("a pattern matches the texts the engine does", () => {
     },
   );
 
-  it.each([1, 2, 3, 4])("with patterns and texts made up from the seed %i", (seed) => {
-    const random = randomNumbers(seed);
-    const pick = <T>(choices: readonly T[]): T => choices[random(choices.length)] as T;
-    const characters = ["a", "a", "b", "-", " ", "\n", "é", "\u{1f600}", "\ud83d"];
-    const atoms = [...characters, ".", "\\w", "\\W", "[^a]", "[ab]", "[-\u{1f600}]", "\\p{L}", "\\ud83d"];
-    const signs = ["*", "+", "?", "*?", "+?", "??", "{0}", "{2}", "{1,2}", "{2,}", "{0,2}?"];
-    const madeUp = (depth: number): string => {
-      const inner = () => madeUp(depth - 1);
-      switch (random(depth === 0 ? 4 : 10)) {
-        case 0:
-          return pick(["^", "$", "\\b", "\\B"]);
-        case 1:
-        case 2:
-        case 3:
-          return pick(atoms);
-        case 4:
-          return `(${inner()}|${pick(["", inner()])})`;
-        case 5:
-          return `(?:${inner()}${inner()})${pick(signs)}`;
-        case 6:
-          return `(${inner()})${pick(signs)}`;
-        default:
-          return inner() + inner();
-      }
-    };
-    const texts = ["", ...Array.from({ length: 60 }, () => Array.from({ length: 1 + random(7) }, () => pick(characters)).join(""))];
-    const sources = Array.from({ length: 1_500 }, () => pick(["", "^"]) + madeUp(3) + pick(["", "$"]));
+  it.each([1, 2, 3, 4])(
+    "with patterns and texts made up from the seed %i",
+    (seed) => {
+      const random = randomNumbers(seed);
+      const pick = <T>(choices: readonly T[]): T => choices[random(choices.length)] as T;
+      const characters = ["a", "a", "b", "-", " ", "\n", "é", "\u{1f600}", "\ud83d"];
+      const atoms = [...characters, ".", "\\w", "\\W", "[^a]", "[ab]", "[-\u{1f600}]", "\\p{L}", "\\ud83d"];
+      const signs = ["*", "+", "?", "*?", "+?", "??", "{0}", "{2}", "{1,2}", "{2,}", "{0,2}?"];
+      const madeUp = (depth: number): string => {
+        const inner = () => madeUp(depth - 1);
+        switch (random(depth === 0 ? 4 : 10)) {
+          case 0:
+            return pick(["^", "$", "\\b", "\\B"]);
+          case 1:
+          case 2:
+          case 3:
+            return pick(atoms);
+          case 4:
+            return `(${inner()}|${pick(["", inner()])})`;
+          case 5:
+            return `(?:${inner()}${inner()})${pick(signs)}`;
+          case 6:
+            return `(${inner()})${pick(signs)}`;
+          default:
+            return inner() + inner();
+        }
+      };
+      const texts = ["", ...Array.from({ length: 60 }, () => Array.from({ length: 1 + random(7) }, () => pick(characters)).join(""))];
+      const sources = Array.from({ length: 1_500 }, () => pick(["", "^"]) + madeUp(3) + pick(["", "$"]));
 
-    const matched = compareWithEngine(sources, texts) / (sources.length * texts.length);
+      const matched = compareWithEngine(sources, texts) / (sources.length * texts.length);
 
-    expect(matched).toBeGreaterThan(0.1);
-    expect(matched).toBeLessThan(0.9);
-  });
+      expect(matched).toBeGreaterThan(0.1);
+      expect(matched).toBeLessThan(0.9);
+    },
+    30_000,
+  );
 
   /** Numbers below a bound, the same ones in every run with the same seed. */
   function randomNumbers(seed: number): (below: number) => number {

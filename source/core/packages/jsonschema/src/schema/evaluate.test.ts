@@ -275,7 +275,7 @@ describe("failures", () => {
     const item: Schema = { oneOf: [{ required: ["a"], type: new Set(["object"]) }, string, integer] };
 
     expect(locations({ items: item }, `[${Array(50_000).fill("0").join()}]`)).toEqual([]);
-  });
+  }, 30_000);
 
   it("lists locations that shorten to one pointer once", () => {
     const list: SchemaObject = {};

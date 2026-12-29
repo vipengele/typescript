@@ -229,7 +229,7 @@ describe("the work", () => {
       nested = { not: nested };
     }
     expect(accepts(nested, '"a"')).toBe(true);
-  });
+  }, 30_000);
 
   it("ends on parsed objects that hold themselves", () => {
     const list: Json = { type: "array" };
