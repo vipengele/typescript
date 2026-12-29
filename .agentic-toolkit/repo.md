@@ -219,6 +219,17 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `host.no-service`, `host.already-running`, `host.grace-expired`, `host.interrupted`) has
     `isHostError`. It depends on `@vipengele/ts-core-common`, `@vipengele/ts-core-config` and
     `@vipengele/ts-core-observability`, and the umbrella does not re-export it.
+  - `packages/jsonschema` — `@vipengele/ts-core-jsonschema`: a JSON Schema 2020-12 validator, one root
+    entry point (ADR-0050). `compileSchema(schema)` compiles one parsed schema and throws
+    `JsonSchemaError` (`jsonschema.invalid`, `isJsonSchemaError`) listing every problem;
+    `resolveSchemas(document, places, report)` and `compileSchemas(found, report)` do so for the schemas
+    at several places of a document. `readJson(text, maxDepth)` reads a text into a `JsonNode`, refusing a
+    repeated name, and `judge(schema, node, { allErrors })` gives the first failure found, or up to 100,
+    each with a JSON Pointer. The work grows with the size of the value times that of the schema:
+    verdicts are remembered, and a `pattern` is matched by the package's own linear-time matcher, which
+    takes no lookaround, backreferences, inline modifiers or more than 1,000 copies by counted repeats.
+    `$dynamicRef` and references to other documents are refused. It depends on `@vipengele/ts-core-common`
+    alone, holds nothing of OpenAPI, and the umbrella does not re-export it.
   - `packages/httpserver` — `@vipengele/ts-core-httpserver`: an HTTP server that binds OpenAPI 3.1
     documents to handlers and serves their operations and its health endpoints, nothing else
     (ADR-0044, ADR-0047). It is `"private": true`, so the release workflow does not publish it.
@@ -230,7 +241,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     a host adapter calls. A handler takes an `ExecutionContext` and the request, of which only the
     decoded path parameters and the matched operation are filled and the body is unread, and refuses by
     throwing `RequestRefusedError`, answered as problem details; `build()` compiles the
-    documents' schemas and reports `invalid_schema` problems, dangerous `pattern`s included, but no request or response is
+    documents' schemas with `@vipengele/ts-core-jsonschema` and reports `invalid_schema` problems, but no request or response is
     checked against them. An operation with declared `security` answers 401, as unknown paths and
     undeclared methods then do too, and no `Host` or `Origin` is checked. `/livez` and `/readyz` need no credentials. Each request has a Unit of Work continuing the
     three inbound correlation headers, a Request ID and one `info` access record. `./cloudflare`'s
@@ -238,8 +249,8 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     request, in a new trace linked to the caller's unless `continueTrace` is set, with
     `@opentelemetry/api` an optional peer. Its contract cases in `src/contract/` are
     copied from the Go server and changed in both repositories together. It depends on
-    `@vipengele/ts-core-common`, `@vipengele/ts-core-observability` and `@vipengele/ts-core-redaction`,
-    and the umbrella does not re-export it.
+    `@vipengele/ts-core-common`, `@vipengele/ts-core-jsonschema`, `@vipengele/ts-core-observability` and
+    `@vipengele/ts-core-redaction`, and the umbrella does not re-export it.
   - `packages/ts` — `@vipengele/ts`, the framework's batteries-included umbrella package. Its name is a
     deliberate exception to the `@vipengele/ts-<project>-<package>` convention (ADR-0003). It
     depends on `@vipengele/ts-core-common`, `@vipengele/ts-core-redaction`, `@vipengele/ts-core-http`,
@@ -288,8 +299,7 @@ runtime is named `*.node.test.ts` or `*.browser.test.ts`. Coverage is the union 
 Runtime-specific code is chosen by feature detection or conditional `exports`, never by assuming
 `window` or `process` exists. workerd is exercised for `ts-core-auth`, `ts-core-host`,
 `ts-core-httpserver` and `ts-core-observability` alone, each by a `*.node.test.ts` test that runs the
-built package in the `workerd` binary. `ts-core-httpserver` also runs its schema engine there, bundled
-from the source.
+built package in the `workerd` binary. `ts-core-jsonschema` runs there too, bundled from its source.
 `@vipengele/ts-core-common/runtime` (`detectRuntime`,
 `detectCapability`) is where that detection lives.
 

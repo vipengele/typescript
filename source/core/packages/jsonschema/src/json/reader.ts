@@ -12,6 +12,12 @@ export type JsonObjectNode = Place & { readonly kind: "object"; readonly members
 export type JsonContainer = JsonArray | JsonObjectNode;
 export type JsonNode = JsonNull | JsonBoolean | JsonNumber | JsonString | JsonContainer;
 
+/** An array or object that is still read. */
+type Open = (Omit<JsonArray, "items"> & { items: JsonNode[] }) | (Omit<JsonObjectNode, "members"> & { members: Map<string, JsonNode> });
+
+/** Of every object without members, since a `Map` of its own takes many times the two bytes of `{}`. Nothing is added to it. */
+const NO_MEMBERS = new Map<string, JsonNode>();
+
 /** Why a text is refused. None of them quotes the text, which must not reach a log. */
 export type ReadRefusal = "malformed" | "repeated-name" | "too-deep";
 export type ReadResult = { readonly ok: true; readonly root: JsonNode } | { readonly ok: false; readonly reason: ReadRefusal };
@@ -32,7 +38,7 @@ export function readJson(text: string, maxDepth: number): ReadResult {
   let depth = 0;
   let repeated = false;
   let root: JsonNode | undefined;
-  let open: JsonContainer | undefined;
+  let open: Open | undefined;
   let token: string | number | undefined;
 
   const skipSpace = (): void => {
@@ -60,15 +66,16 @@ export function readJson(text: string, maxDepth: number): ReadResult {
   };
 
   const readScalar = (): JsonNode | undefined => {
-    const place = { parent: open, token };
     if (text[at] === '"') {
       const value = readString();
-      return value === undefined ? undefined : { kind: "string", value, ...place };
+      return value === undefined ? undefined : { kind: "string", value, parent: open, token };
     }
     const literal = LITERALS.find((word) => text.startsWith(word, at));
     if (literal !== undefined) {
       at += literal.length;
-      return literal === "null" ? { kind: "null", ...place } : { kind: "boolean", value: literal === "true", ...place };
+      return literal === "null"
+        ? { kind: "null", parent: open, token }
+        : { kind: "boolean", value: literal === "true", parent: open, token };
     }
     NUMBER.lastIndex = at;
     const number = NUMBER.exec(text)?.[0];
@@ -76,7 +83,7 @@ export function readJson(text: string, maxDepth: number): ReadResult {
       return undefined;
     }
     at += number.length;
-    return { kind: "number", text: number, ...place };
+    return { kind: "number", text: number, parent: open, token };
   };
 
   const malformed: ReadResult = { ok: false, reason: "malformed" };
@@ -84,13 +91,13 @@ export function readJson(text: string, maxDepth: number): ReadResult {
   for (;;) {
     skipSpace();
     const opener = text[at] === "[" || text[at] === "{";
-    let node: JsonNode | undefined;
+    let node: Open | JsonNode | undefined;
     if (opener) {
       if (depth >= maxDepth) {
         return { ok: false, reason: "too-deep" };
       }
       node =
-        text[at] === "[" ? { kind: "array", items: [], parent: open, token } : { kind: "object", members: new Map(), parent: open, token };
+        text[at] === "[" ? { kind: "array", items: [], parent: open, token } : { kind: "object", members: NO_MEMBERS, parent: open, token };
       at++;
     } else {
       node = readScalar();
@@ -106,10 +113,13 @@ export function readJson(text: string, maxDepth: number): ReadResult {
       // A member of an object always has its name as its token.
       const name = token as string;
       repeated ||= open.members.has(name);
+      if (open.members.size === 0) {
+        open.members = new Map();
+      }
       open.members.set(name, node);
     }
-    if (node.kind === "array" || node.kind === "object") {
-      open = node;
+    if (opener) {
+      open = node as Open;
       depth++;
     }
 
@@ -128,7 +138,11 @@ export function readJson(text: string, maxDepth: number): ReadResult {
       }
       at++;
       depth--;
-      open = open.parent;
+      if (open.kind === "array") {
+        // An array that grew by `push` keeps room for 16 more items, and a copy keeps none.
+        open.items = open.items.slice();
+      }
+      open = open.parent as Open | undefined;
       first = false;
     }
     if (!first) {

@@ -257,8 +257,8 @@ is raised as an error, which carries the status and any problem details.
 _Avoid_: undeclared answer (a call cannot tell what the document declares)
 
 **Schema Validator**:
-What decides whether a value satisfies a schema of an OpenAPI document. An HTTP server enforces the
-shape of requests and responses through its own one, the same on every host.
+What decides whether a value satisfies a JSON Schema: `@vipengele/ts-core-jsonschema`. An HTTP server
+compiles the schemas of its OpenAPI documents with it, the same on every host.
 
 **Authenticator**:
 What says who the caller of an HTTP server is, from the request's credentials. Its principal becomes

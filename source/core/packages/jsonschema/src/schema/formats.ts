@@ -1,5 +1,5 @@
 /**
- * The formats a schema can ask for. The texts come from requests and can be long, so no pattern here can match
+ * The formats a schema can ask for. The texts are the caller's and can be long, so no pattern here can match
  * one text in more than one way, and a rule that would need such a pattern is written out.
  */
 export const formats: ReadonlyMap<string, (text: string) => boolean> = new Map([

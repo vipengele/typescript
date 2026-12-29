@@ -1,0 +1,48 @@
+{
+  "name": "@vipengele/ts-core-jsonschema",
+  "version": "0.3.0",
+  "description": "A JSON Schema 2020-12 validator whose work grows with the size of the value times that of the schema.",
+  "keywords": [
+    "vipengele",
+    "typescript",
+    "json-schema",
+    "validator",
+    "openapi"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vipengele/typescript.git",
+    "directory": "source/core/packages/jsonschema"
+  },
+  "homepage": "https://github.com/vipengele/typescript/tree/main/source/core/packages/jsonschema#readme",
+  "bugs": "https://github.com/vipengele/typescript/issues",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup && tsc -p tsconfig.build.json",
+    "type-check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@vipengele/ts-core-common": "workspace:*"
+  }
+}

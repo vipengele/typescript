@@ -1,5 +1,9 @@
+import type { JsonObject } from "../document/json";
+import { resolveSchemas } from "../document/resolve-schemas";
+import type { SchemaProblem, SchemaReport } from "../errors";
 import { parseNumber } from "../json/number";
 import { type JsonNode, readJson } from "../json/reader";
+import { compileSchemas } from "./compile";
 import { ValueSet } from "./equality";
 import { type Judgement, judge } from "./evaluate";
 import type { JsonType, Schema, SchemaObject } from "./schema";
@@ -11,6 +15,24 @@ export function read(text: string): JsonNode {
     throw new Error(`the text of a test is ${result.reason}`);
   }
   return result.root;
+}
+
+/**
+ * Compiles a document that holds `schemas` at `/components/schemas` and `unread` ones at `/unread`, whatever is
+ * wrong with them, and lists every problem.
+ */
+export function compileDocument(
+  schemas: JsonObject,
+  unread: JsonObject = {},
+): { readonly problems: readonly SchemaProblem[]; readonly compiled: ReadonlyMap<JsonObject, SchemaObject> } {
+  const problems: SchemaProblem[] = [];
+  const report: SchemaReport = (kind, pointer, message) => problems.push({ kind, pointer, message });
+  const places = [
+    ...Object.entries(schemas).map(([name, value]) => ({ value, pointer: `/components/schemas/${name}` })),
+    ...Object.entries(unread).map(([name, value]) => ({ value, pointer: `/unread/${name}`, unread: true })),
+  ];
+  const found = resolveSchemas({ components: { schemas }, unread }, places, report);
+  return { compiled: compileSchemas(found, report), problems };
 }
 
 export const named = <T>(members: Record<string, T>): ReadonlyMap<string, T> => new Map(Object.entries(members));
@@ -51,6 +73,7 @@ export function branchingTree(leaf: Schema): Schema {
 const DEEP_CASES: Record<string, () => Judgement> = {
   accepted: () => judge(branchingTree({ minimum: decimal("0") }), read(nestedObjects("1"))),
   refused: () => judge(branchingTree({ minimum: decimal("0") }), read(nestedObjects("-1"))),
+  refusedForAll: () => judge(branchingTree({ minimum: decimal("0") }), read(nestedObjects("-1")), { allErrors: true }),
   chained: () => judge(chain({ not: true }, 30_000), read("1")),
   distinct: () => judge(uniqueLists(), read(`[${nestedArrays("1")},${nestedArrays("2")}]`)),
   repeated: () => judge(uniqueLists(), read(`[${nestedArrays("1")},${nestedArrays("1.0")}]`)),
@@ -71,16 +94,21 @@ export const deepJudgements = (): Record<string, Judgement> =>
 
 export const DEEP_JUDGEMENTS: Record<string, Judgement> = {
   accepted: { valid: true },
+  refused: { valid: false, failures: [{ pointer: "", keyword: "anyOf", message: 'does not satisfy "anyOf"' }] },
   // `allOf` leads from each level to the next, where `anyOf` refuses again, up to the most that is listed.
-  refused: {
+  refusedForAll: {
     valid: false,
     failures: [
-      { pointer: "", message: 'does not satisfy "anyOf"' },
-      ...Array.from({ length: 99 }, (_, index) => ({ pointer: "/child".repeat(index + 1), message: 'does not satisfy "anyOf"' })),
+      { pointer: "", keyword: "anyOf", message: 'does not satisfy "anyOf"' },
+      ...Array.from({ length: 99 }, (_, index) => ({
+        pointer: "/child".repeat(index + 1),
+        keyword: "anyOf",
+        message: 'does not satisfy "anyOf"',
+      })),
     ],
   },
-  chained: { valid: false, failures: [{ pointer: "", message: 'does not satisfy "not"' }] },
+  chained: { valid: false, failures: [{ pointer: "", keyword: "not", message: 'does not satisfy "not"' }] },
   distinct: { valid: true },
-  repeated: { valid: false, failures: [{ pointer: "", message: 'does not satisfy "uniqueItems"' }] },
+  repeated: { valid: false, failures: [{ pointer: "", keyword: "uniqueItems", message: 'does not satisfy "uniqueItems"' }] },
   constant: { valid: true },
 };

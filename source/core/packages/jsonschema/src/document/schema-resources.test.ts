@@ -1,24 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { judge } from "../schema/evaluate";
-import { read } from "../schema/schema.test-support";
-import { readDocuments } from "./index";
+import { compileDocument, read } from "../schema/schema.test-support";
 
 type Json = { [name: string]: unknown };
 
-const doc = (schemas: Json, members: Json = {}) => ({
-  openapi: "3.1.0",
-  info: { title: "t", version: "1" },
-  components: { schemas },
-  ...members,
-});
-
 /** The problems as "kind pointer", the pointer from `/components/schemas`. */
-const places = (document: unknown) =>
-  readDocuments([document]).problems.map(({ kind, pointer }) => `${kind} ${pointer.replace("/components/schemas", "")}`);
+const places = (schemas: Json, unread?: Json) =>
+  compileDocument(schemas, unread).problems.map(({ kind, pointer }) => `${kind} ${pointer.replace("/components/schemas", "")}`);
 
 const integer = { type: "integer" };
-const body = (id: string): Json => ({ content: { "a/b": { schema: { ...integer, $id: id } } } });
-const webhooks = (id: string): Json => ({ webhooks: { w: { post: { requestBody: body(id) } } } });
 
 describe("a $ref of a schema leads to an integer", () => {
   it.each<[string, Json, Json?]>([
@@ -45,11 +35,11 @@ describe("a $ref of a schema leads to an integer", () => {
       "in plain data of a resource",
       { S: { $ref: "#/components/schemas/T/x-b" }, T: { $id: "t", $defs: { a: integer }, "x-b": { allOf: [{ $ref: "#/$defs/a" }] } } },
     ],
-    ["in a part the server never reads", { S: { $ref: "h" } }, webhooks("h")],
-  ])("%s", (_, schemas, members) => {
-    const { problems, schemas: compiled } = readDocuments([doc(schemas, members)]);
+    ["in an unread place", { S: { $ref: "h" } }, { U: { ...integer, $id: "h" } }],
+  ])("%s", (_, schemas, unread) => {
+    const { problems, compiled } = compileDocument(schemas, unread);
     expect(problems).toEqual([]);
-    const schema = compiled[0]?.get(schemas.S as Json) as object;
+    const schema = compiled.get(schemas.S as Json) as object;
     expect([judge(schema, read("1")).valid, judge(schema, read('"a"')).valid]).toEqual([true, false]);
   });
 });
@@ -59,30 +49,26 @@ describe("a $ref of a schema", () => {
     ["to no $id of the document", { S: { $id: "s", $ref: "t" } }, ["external_ref /S/$ref"]],
     ["that is no URI", { S: { $ref: "https://[" } }, ["external_ref /S/$ref"]],
     ["relative to a URN", { S: { $id: "urn:a:b", $ref: "c" } }, ["external_ref /S/$ref"]],
-    ["to nothing in another resource", { S: { $ref: "t#/$defs/a" }, T: { $id: "t" } }, ["invalid_document /S/$ref"]],
-    [
-      "to an anchor of another resource by its name alone",
-      { S: { $ref: "#a" }, T: { $id: "t", $anchor: "a" } },
-      ["invalid_document /S/$ref"],
-    ],
-    ["with a broken escape", { S: { $ref: "#%zz" } }, ["invalid_document /S/$ref"]],
-    ["to the document by an empty reference", { S: { $ref: "" } }, ["invalid_document /S/$ref"]],
+    ["to nothing in another resource", { S: { $ref: "t#/$defs/a" }, T: { $id: "t" } }, ["invalid_ref /S/$ref"]],
+    ["to an anchor of another resource by its name alone", { S: { $ref: "#a" }, T: { $id: "t", $anchor: "a" } }, ["invalid_ref /S/$ref"]],
+    ["with a broken escape", { S: { $ref: "#%zz" } }, ["invalid_ref /S/$ref"]],
+    ["to the document by an empty reference", { S: { $ref: "" } }, ["invalid_ref /S/$ref"]],
     ["to an $id in plain data", { S: { $ref: "t", const: { $id: "t" }, "x-a": { $id: "t" } } }, ["external_ref /S/$ref"]],
-    ["to an anchor in plain data", { S: { $ref: "#a", enum: [{ $anchor: "a" }] } }, ["invalid_document /S/$ref"]],
+    ["to an anchor in plain data", { S: { $ref: "#a", enum: [{ $anchor: "a" }] } }, ["invalid_ref /S/$ref"]],
     [
       "to an $id in data that a reference makes a schema",
       { S: { $ref: "#/components/schemas/S/x-a", "x-a": { $id: "t", not: { $ref: "t" } } } },
       ["external_ref /S/x-a/not/$ref"],
     ],
   ])("%s", (_, schemas, want) => {
-    expect(places(doc(schemas))).toEqual(want);
+    expect(places(schemas)).toEqual(want);
   });
 
   it("is quoted by no problem", () => {
     const secret = `https://user:${"secret"}@e.com/s`;
     const schemas = { S: { $id: secret, not: { $ref: `${secret}#none` }, items: { $ref: `${secret}2` } }, T: { $id: secret } };
-    const { problems } = readDocuments([doc(schemas)]);
-    expect(problems.map(({ kind }) => kind).sort()).toEqual(["external_ref", "invalid_document", "invalid_schema"]);
+    const { problems } = compileDocument(schemas);
+    expect(problems.map(({ kind }) => kind).sort()).toEqual(["external_ref", "invalid_ref", "invalid_schema"]);
     expect(JSON.stringify(problems)).not.toContain("secret");
   });
 });
@@ -103,15 +89,15 @@ describe("the names of a schema", () => {
     ["one anchor in two resources", { S: { $anchor: "a" }, T: { $id: "t", $anchor: "a" } }, []],
     ["names in plain data", { S: { $id: "s", $anchor: "a", const: { $id: "s", $anchor: "a" }, default: { $id: 7 } } }, []],
   ])("%s", (_, schemas, want) => {
-    expect(places(doc(schemas))).toEqual(want.map((pointer) => `invalid_schema ${pointer}`));
+    expect(places(schemas)).toEqual(want.map((pointer) => `invalid_schema ${pointer}`));
   });
 
   it("are of one schema where a parsed object stands in several places", () => {
     const shared = { $id: "t", $anchor: "a" };
-    expect(places(doc({ S: { not: shared }, T: shared }))).toEqual([]);
+    expect(places({ S: { not: shared }, T: shared })).toEqual([]);
   });
 
-  it("are not checked in a part the server never reads", () => {
-    expect(places(doc({ S: { $id: "s" } }, webhooks("s")))).toEqual([]);
+  it("are not checked in an unread place", () => {
+    expect(places({ S: { $id: "s" } }, { U: { $id: "s" } })).toEqual([]);
   });
 });

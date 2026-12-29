@@ -1,6 +1,5 @@
+import { compileSchemas, type SchemaObject } from "@vipengele/ts-core-jsonschema";
 import type { StartupProblem } from "../errors";
-import { compileSchemas } from "../schema/compile";
-import type { SchemaObject } from "../schema/schema";
 import { isObject, type JsonObject, own } from "./json";
 import { type DeclaredOperation, readOperations } from "./operations";
 import { type Report, walk } from "./walk";

@@ -3,6 +3,9 @@ import type { ValueSet } from "./equality";
 
 export type JsonType = "null" | "boolean" | "number" | "integer" | "string" | "array" | "object";
 
+/** Whether a text, or a part of it, matches, whatever was matched before. */
+export type Pattern = { test(text: string): boolean };
+
 /** `true` accepts every value and `false` none. */
 export type Schema = boolean | SchemaObject;
 
@@ -25,8 +28,7 @@ export type SchemaObject = {
   /** Between `min`, 1 unless `minContains` is given, and `max`, `Infinity` unless `maxContains` is, items match. */
   contains?: { readonly schema: Schema; readonly min: number; readonly max: number };
   properties?: ReadonlyMap<string, Schema>;
-  /** No pattern has the flag `g` or `y`, with which a match depends on the one before. */
-  patternProperties?: readonly { readonly pattern: RegExp; readonly schema: Schema }[];
+  patternProperties?: readonly { readonly pattern: Pattern; readonly schema: Schema }[];
   additionalProperties?: Schema;
   propertyNames?: Schema;
   unevaluatedItems?: Schema;
@@ -44,8 +46,7 @@ export type SchemaObject = {
   exclusiveMaximum?: Decimal;
   minLength?: number;
   maxLength?: number;
-  /** Without the flags `g` and `y`, as in `patternProperties`. */
-  pattern?: RegExp;
+  pattern?: Pattern;
   /** Whether a string is of the format. */
   format?: (text: string) => boolean;
   minItems?: number;
