@@ -235,7 +235,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     (ADR-0044, ADR-0047). It is `"private": true`, so the release workflow does not publish it.
     `HttpServer.builder()` takes already parsed `documents`, decorated `controllers` (`GET` through
     `OPTIONS`, both decorator dialects), `handler(method, path, fn)`, `catchAll`, `liveness` and
-    `readiness` checks, `maxBodyBytes` (1 MiB by default), `logger` and `tracing`; `build()` throws `HttpServerStartupError`
+    `readiness` checks, `maxBodyBytes`, `bodyTimeoutMs` (30 s by default) (1 MiB by default), `logger` and `tracing`; `build()` throws `HttpServerStartupError`
     (`httpserver.startup`) listing every problem of the documents and handlers, among them an `unbounded_schema`
     for each schema of a parameter or a JSON request body with the type `string` or a `pattern`
     and no `maxLength`, with the type `array`, or no type and a keyword for items, and no `maxItems`, or with a
@@ -246,7 +246,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     a host adapter calls. A handler takes an `ExecutionContext` and the request, whose declared parameters
     are converted to their schemas' types and whose body is the value of a JSON one or the bytes of any
     other, and refuses by throwing `RequestRefusedError`, answered as problem details. A request that does
-    not match its operation is a 400 listing the errors, a 413 or a 415, and a response that does not is a
+    not match its operation is a 400 listing the errors, a 408, a 413 or a 415, and a response that does not is a
     500 with one `http response refused` record. `@vipengele/ts-core-jsonschema`
     compiles the documents' schemas in `build()`, which reports `invalid_schema` problems, and judges by them. An operation with declared `security` answers 401, as unknown paths and
     undeclared methods then do too, and no `Host` or `Origin` is checked. `/livez` and `/readyz` need no credentials. Each request has a Unit of Work continuing the
