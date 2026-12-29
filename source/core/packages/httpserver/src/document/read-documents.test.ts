@@ -351,10 +351,8 @@ describe("$dynamicRef", () => {
 
 describe("schemas", () => {
   it("refuses the list-form items of draft 7 and still reads its elements", () => {
-    expect(places(schema({ items: [{ $ref: "o.json" }] }))).toEqual([
-      "invalid_document 0 /components/schemas/S/items",
-      "external_ref 0 /components/schemas/S/items/0/$ref",
-    ]);
+    expect(places(schema({ items: [{ type: "null" }] }))).toEqual(["invalid_schema 0 /components/schemas/S/items"]);
+    expect(places(schema({ items: [{ $ref: "o.json" }] }))).toEqual(["external_ref 0 /components/schemas/S/items/0/$ref"]);
   });
 
   it("takes a property called items for a name", () => {

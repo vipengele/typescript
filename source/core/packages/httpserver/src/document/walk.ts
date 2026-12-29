@@ -1,8 +1,8 @@
+import { type DocumentSchemas, resolveSchemas, type SchemaPlace } from "@vipengele/ts-core-jsonschema";
 import type { StartupProblemKind } from "../errors";
 import { HEALTH_PATHS } from "../health/health";
 import { child, follow, isObject, type JsonObject, type Located, named, own, resolveReference, withoutExtensions } from "./json";
 import { parsePathTemplate } from "./path-template";
-import { type Resource, SchemaResources } from "./schema-resources";
 
 /** Records one problem of the document being read. */
 export type Report = (kind: StartupProblemKind, pointer: string, message: string) => void;
@@ -155,30 +155,8 @@ const shapes: { readonly [kind in Kind]: Shape } = {
       }
     },
   },
-  schema: {
-    members: {
-      properties: map("schema"),
-      patternProperties: map("schema"),
-      $defs: map("schema"),
-      dependentSchemas: map("schema"),
-      allOf: list("schema"),
-      anyOf: list("schema"),
-      oneOf: list("schema"),
-      prefixItems: list("schema"),
-      items: one("schema"),
-      additionalProperties: one("schema"),
-      unevaluatedItems: one("schema"),
-      unevaluatedProperties: one("schema"),
-      contains: one("schema"),
-      propertyNames: one("schema"),
-      contentSchema: one("schema"),
-      not: one("schema"),
-      if: one("schema"),
-      // biome-ignore lint/suspicious/noThenProperty: "then" is a JSON Schema keyword
-      then: one("schema"),
-      else: one("schema"),
-    },
-  },
+  // What it holds is found by the engine that judges by it.
+  schema: {},
   example: { reference: "replaces" },
   securityScheme: {
     reference: "replaces",
@@ -196,66 +174,42 @@ const shapes: { readonly [kind in Kind]: Shape } = {
 
 type Place = Located<JsonObject> & {
   readonly kind: Kind;
-  /** What the references of a schema in it are resolved from. */
-  readonly resource: Resource;
 };
 
 /** Has a place visited. One that is `unread` is so in a part the server never reads. */
 type Lead = (to: Place, unread: boolean) => void;
 
-/** The schemas of a document, each once and with those the server never reads left out. */
-export type DocumentSchemas = {
-  readonly schemas: readonly Located<JsonObject>[];
-  /** What the `$ref` of each of them that has one leads to: an object among them, or a boolean. */
-  readonly references: ReadonlyMap<JsonObject, unknown>;
-};
-
 /**
  * Reports every rule that one object of the document breaks by itself, every `$ref` that leads nowhere
- * and every `$dynamicRef`, wherever in the document it is. An object is visited once for each kind it
- * is used as, so neither a cycle of references nor one of the parsed objects themselves is endless.
+ * and every `$dynamicRef`, wherever in the document it is, and returns its schemas without those the server
+ * never reads. An object is visited once for each kind it is used as, so neither a cycle of references nor
+ * one of the parsed objects themselves is endless.
  *
  * What the keywords of a schema hold is left to the compiler of schemas.
  */
 export function walk(root: JsonObject, report: Report): DocumentSchemas {
-  const resources = new SchemaResources(root);
-  // A reference can come before what it names, so every name is known before the first is resolved.
-  traverse(resources, (place, read, lead) => {
-    const invalid: Invalid = (at, message) => {
-      if (read) {
-        report("invalid_schema", at, message);
-      }
-    };
-    const resource = place.kind === "schema" ? resources.add(place, place.resource, invalid) : place.resource;
-    eachMember({ ...place, resource }, lead, () => {});
-  });
-
-  const schemas: Located<JsonObject>[] = [];
-  const references = new Map<JsonObject, unknown>();
-  traverse(resources, (place, read, lead) => {
+  const places: SchemaPlace[] = [];
+  traverse(root, (place, read, lead) => {
+    const { value, pointer, kind } = place;
+    if (kind === "schema") {
+      places.push({ value, pointer, unread: !read });
+      return;
+    }
     const invalid: Invalid = (at, message) => {
       if (read) {
         report("invalid_document", at, message);
       }
     };
-    if (place.kind !== "schema") {
-      visit(place, invalid, { root, report }, lead);
-      return;
-    }
-    const { value, pointer } = place;
-    const from = { ...place, resource: resources.resourceOf(value, place.resource) };
-    const target = visitSchema(from, invalid, resources, report, lead);
-    if (read) {
-      schemas.push({ value, pointer });
-      references.set(value, target);
-    }
+    visit(place, invalid, { root, report }, lead);
   });
-  return { schemas, references };
+  return resolveSchemas(root, places, (kind, pointer, message) =>
+    report(kind === "invalid_ref" ? "invalid_document" : kind, pointer, message),
+  );
 }
 
-function traverse({ document }: SchemaResources, visitPlace: (place: Place, read: boolean, lead: Lead) => void): void {
+function traverse(root: JsonObject, visitPlace: (place: Place, read: boolean, lead: Lead) => void): void {
   const seen = new Map<JsonObject, Set<Kind>>();
-  const readPlaces: Place[] = [{ value: document.value, pointer: "", kind: "document", resource: document }];
+  const readPlaces: Place[] = [{ value: root, pointer: "", kind: "document" }];
   const unreadPlaces: Place[] = [];
   // The unread parts come last: an object that a read part leads to as well is checked as read.
   for (const read of [true, false]) {
@@ -271,12 +225,12 @@ function traverse({ document }: SchemaResources, visitPlace: (place: Place, read
 }
 
 function visit(place: Place, invalid: Invalid, context: Context, lead: Lead): void {
-  const { value, pointer, kind, resource } = place;
+  const { value, pointer, kind } = place;
   const { members = {}, reference, plain, check } = shapes[kind];
   if (reference !== undefined && own(value, "$ref") !== undefined) {
     const target = checkReference(place, invalid, context);
     if (target !== undefined) {
-      lead({ ...target, kind, resource }, false);
+      lead({ ...target, kind }, false);
     }
   }
   if (isReplaced(place)) {
@@ -293,39 +247,6 @@ function visit(place: Place, invalid: Invalid, context: Context, lead: Lead): vo
   eachMember(place, lead, invalid);
 }
 
-/** Returns what the `$ref` of the schema leads to, or `undefined` when it has none that can be used. */
-function visitSchema(place: Place, invalid: Invalid, resources: SchemaResources, report: Report, lead: Lead): unknown {
-  const { value, pointer, resource } = place;
-  const at = child(pointer, "$ref");
-  const ref = own(value, "$ref");
-  let usable: unknown;
-  // No message quotes the reference, since a URL can hold credentials and problems are logged.
-  if (typeof ref === "string") {
-    const target = resources.resolve(ref, resource);
-    if (target === "outside") {
-      report("external_ref", at, EXTERNAL_REF);
-    } else if (target === "nothing" || !isUsableAs(target.value, "schema")) {
-      invalid(at, "$ref does not point at a schema");
-    } else {
-      usable = target.value;
-      if (isObject(target.value)) {
-        lead({ value: target.value, pointer: target.pointer, kind: "schema", resource: target.resource }, false);
-      }
-    }
-  } else if (ref !== undefined) {
-    invalid(at, "$ref must be a string");
-  }
-  if (own(value, "$dynamicRef") !== undefined) {
-    report("dynamic_ref", child(pointer, "$dynamicRef"), "$dynamicRef is not supported");
-  }
-  if (Array.isArray(own(value, "items"))) {
-    invalid(child(pointer, "items"), "a list of items is draft 7: use prefixItems");
-  }
-  // A keyword that holds something of the wrong type is reported by the compiler of schemas.
-  eachMember(place, lead, () => {});
-  return usable;
-}
-
 /** Whether a `$ref` stands in for the object, whose other members then mean nothing. */
 function isReplaced({ value, kind }: Place): boolean {
   return shapes[kind].reference === "replaces" && own(value, "$ref") !== undefined;
@@ -333,14 +254,11 @@ function isReplaced({ value, kind }: Place): boolean {
 
 /** Leads to each object that the members of another hold, and tells of each member of the wrong type that the server reads. */
 function eachMember(place: Place, lead: Lead, wrong: Invalid): void {
-  const { value, pointer, kind, resource } = place;
+  const { value, pointer, kind } = place;
   const { members = {}, entries } = shapes[kind];
-  if (isReplaced(place)) {
-    return;
-  }
   const add = (held: unknown, at: string, as: Kind, unread: boolean, refuse: Invalid): void => {
     if (isObject(held)) {
-      lead({ value: held, pointer: at, kind: as, resource }, unread);
+      lead({ value: held, pointer: at, kind: as }, unread);
     } else if (!isUsableAs(held, as)) {
       refuse(at, as === "schema" ? "must be an object or a boolean" : "must be an object");
     }
@@ -364,14 +282,14 @@ function eachMember(place: Place, lead: Lead, wrong: Invalid): void {
       for (const [key, entry] of named(held)) {
         add(entry, child(at, key), memberKind, unread, refuse);
       }
-    } else if (Array.isArray(held) && (form === "list" || kind === "schema")) {
+    } else if (form === "one") {
+      add(held, at, memberKind, unread, refuse);
+    } else if (Array.isArray(held)) {
       for (const [index, element] of held.entries()) {
         add(element, child(at, index), memberKind, unread, refuse);
       }
-    } else if (form === "list") {
-      refuse(at, "must be an array");
     } else {
-      add(held, at, memberKind, unread, refuse);
+      refuse(at, "must be an array");
     }
   }
 }
@@ -379,8 +297,6 @@ function eachMember(place: Place, lead: Lead, wrong: Invalid): void {
 function isUsableAs(value: unknown, kind: Kind): boolean {
   return isObject(value) || (kind === "schema" && typeof value === "boolean");
 }
-
-const EXTERNAL_REF = "$ref leaves the document";
 
 /** Judges the `$ref` of an object other than a schema, and returns the object it leads to. */
 function checkReference(from: Place, invalid: Invalid, { root, report }: Context): Located<JsonObject> | undefined {
@@ -392,7 +308,7 @@ function checkReference(from: Place, invalid: Invalid, { root, report }: Context
   }
   if (!ref.startsWith("#")) {
     // The reference is not quoted, since a URL can hold credentials and problems are logged.
-    report("external_ref", at, EXTERNAL_REF);
+    report("external_ref", at, "$ref leaves the document");
     return undefined;
   }
   const target = resolveReference(root, ref);

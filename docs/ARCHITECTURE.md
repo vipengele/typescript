@@ -17,7 +17,8 @@ where records and requests get their identity.
 flowchart LR
   ts["ts (umbrella)"] --> openapi["openapi-client"] & http & resilience & redaction & common
   openapi --> http & common
-  httpserver --> observability & redaction & common
+  httpserver --> jsonschema & observability & redaction & common
+  jsonschema --> common
   http --> resilience & redaction & common
   http -. "./logging only" .-> observability
   observability --> resilience & redaction & common
@@ -38,7 +39,8 @@ flowchart LR
 | `source/core/packages/config` | typed configuration from defaults, the environment and arguments; `./file` adds a YAML file | `common`; `yaml`, from `./file` only |
 | `source/core/packages/host` | the **Host**: configuration, logging, the Root Context and **Hosted Service**s, for a Node process or a Worker | `common`, `config`, `observability` |
 | `source/core/packages/openapi-client` | the **OpenAPI Client**: the **API Shape** types, their openapi-typescript adapter and the request builder over an application's `HttpClient` | `common`, `http` |
-| `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, a schema engine, routing, refusals, health, `./cloudflare` and `./otel`; private, so not published | `common`, `redaction`, `observability` |
+| `source/core/packages/jsonschema` | the **Schema Validator**: reading JSON text, compiling JSON Schema 2020-12 and judging by it | `common` |
+| `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, routing, refusals, health, `./cloudflare` and `./otel`; private, so not published | `common`, `jsonschema`, `redaction`, `observability` |
 | `source/core/packages/ts` | re-exports, and no code of its own | `common`, `redaction`, `resilience`, `http`, `openapi-client` |
 
 `@opentelemetry/api` is an optional peer of `http`, `httpserver` and `observability`. `yaml` is a
@@ -83,6 +85,12 @@ with security in effect.
 - **Invariant:** nothing at module scope of `httpserver`, or in building a server, draws a random value
   or starts a timer, which workerd refuses there. (`httpserver/src/cloudflare/workerd.node.test.ts`)
 - **Invariant:** `auth` depends only on `common`, and the umbrella does not re-export it. (ADR 0042)
+- **Invariant:** `jsonschema` depends only on `common` and holds nothing of OpenAPI, and the umbrella does
+  not re-export it. (ADR 0050)
+- **Invariant:** the work of `judge` grows no faster than linearly with the size of the value, and never
+  exponentially: with the value's size times the schema's for arrays and objects that hold something, and at
+  most with the square of the schema's for other values. The call stack grows with neither size. (ADR 0050,
+  `jsonschema/src/schema/evaluate.test.ts`)
 - **Invariant:** `config` never reads `process.env` or `process.argv`, and only its `./file` imports
   `yaml`. (ADR 0047, `config/src/file/isolation.node.test.ts` holds the second half)
 - **Invariant:** `host` depends on no server and no **Server Adapter**. An adapter that runs a server

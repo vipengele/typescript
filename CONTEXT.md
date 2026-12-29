@@ -181,8 +181,8 @@ _Avoid_: first-party, user code
 The family `detectRuntime` from `@vipengele/ts-core-common/runtime` reports code is executing in:
 `browser`, `worker`, `node`, `deno`, `bun`, `edge` or `unknown`. Wider than the two tested
 Runtimes — Node and Chromium — which are the only ones every suite runs in; the rest are detected
-and branched on, not exercised by the suites. workerd is exercised for `ts-core-auth` alone, by its
-smoke test.
+and branched on, not exercised by the suites. workerd is exercised for `ts-core-auth`,
+`ts-core-host`, `ts-core-httpserver`, `ts-core-jsonschema` and `ts-core-observability` alone.
 _Avoid_: platform, environment
 
 **Scope**:
@@ -257,8 +257,8 @@ is raised as an error, which carries the status and any problem details.
 _Avoid_: undeclared answer (a call cannot tell what the document declares)
 
 **Schema Validator**:
-What decides whether a value satisfies a schema of an OpenAPI document. An HTTP server enforces the
-shape of requests and responses through its own one, the same on every host.
+What decides whether a value satisfies a JSON Schema: `@vipengele/ts-core-jsonschema`. An HTTP server
+compiles the schemas of its OpenAPI documents with it, the same on every host.
 
 **Authenticator**:
 What says who the caller of an HTTP server is, from the request's credentials. Its principal becomes

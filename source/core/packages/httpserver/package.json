@@ -53,6 +53,7 @@
   },
   "dependencies": {
     "@vipengele/ts-core-common": "workspace:*",
+    "@vipengele/ts-core-jsonschema": "workspace:*",
     "@vipengele/ts-core-observability": "workspace:*",
     "@vipengele/ts-core-redaction": "workspace:*"
   },

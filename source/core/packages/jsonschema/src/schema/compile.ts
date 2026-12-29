@@ -1,11 +1,12 @@
 import { child, isObject, type JsonObject, type Located, named, own } from "../document/json";
-import type { DocumentSchemas, Report } from "../document/walk";
+import type { DocumentSchemas } from "../document/resolve-schemas";
+import type { SchemaReport } from "../errors";
 import { type Decimal, parseNumber } from "../json/number";
 import type { JsonContainer, JsonNode } from "../json/reader";
 import { ValueSet } from "./equality";
 import { formats } from "./formats";
 import { compilePattern } from "./pattern";
-import type { JsonType, Schema, SchemaObject } from "./schema";
+import type { JsonType, Pattern, Schema, SchemaObject } from "./schema";
 
 const TYPES: readonly unknown[] = ["null", "boolean", "number", "integer", "string", "array", "object"] satisfies JsonType[];
 
@@ -19,7 +20,10 @@ type Read<T> = (held: unknown, at: string) => T | undefined;
  * Each schema is read once, without its subschemas, so the work grows with the size of the document alone and
  * the call stack not at all.
  */
-export function compileSchemas({ schemas, references }: DocumentSchemas, report: Report): ReadonlyMap<JsonObject, SchemaObject> {
+export function compileSchemas(
+  { schemas, references }: DocumentSchemas,
+  report: SchemaReport<"invalid_schema">,
+): ReadonlyMap<JsonObject, SchemaObject> {
   const compiled = new Map<JsonObject, SchemaObject>(schemas.map(({ value }) => [value, {}]));
   const valueSets = new Map<unknown, ValueSet>();
   const invalid = (at: string, message: string): undefined => {
@@ -32,6 +36,8 @@ export function compileSchemas({ schemas, references }: DocumentSchemas, report:
     }
     return isObject(held) ? compiled.get(held) : invalid(at, "must be an object or a boolean");
   };
+  const itemSchema: Read<Schema> = (held, at) =>
+    Array.isArray(held) ? invalid(at, "a list of items is draft 7: use prefixItems") : schema(held, at);
   const schemaList: Read<Schema[]> = (held, at) => {
     if (!Array.isArray(held) || held.length === 0) {
       return invalid(at, "must be an array of at least one schema");
@@ -47,7 +53,7 @@ export function compileSchemas({ schemas, references }: DocumentSchemas, report:
       const entries = named(held).map(([name, member]) => [name, read(member, child(at, name))] as const);
       return new Map(entries.filter((entry): entry is [string, T & {}] => isPresent(entry[1])));
     };
-  const pattern: Read<RegExp> = (held, at) => {
+  const pattern: Read<Pattern> = (held, at) => {
     const expression = typeof held === "string" ? compilePattern(held) : "must be a regular expression";
     return typeof expression === "string" ? invalid(at, expression) : expression;
   };
@@ -120,7 +126,7 @@ export function compileSchemas({ schemas, references }: DocumentSchemas, report:
       conditional: test === undefined ? undefined : { test, whenValid, whenInvalid },
       dependentSchemas: keyword("dependentSchemas", mapOf(schema)),
       prefixItems: keyword("prefixItems", schemaList),
-      items: keyword("items", schema),
+      items: keyword("items", itemSchema),
       contains: contained === undefined ? undefined : { schema: contained, min, max },
       properties: keyword("properties", mapOf(schema)),
       patternProperties: keyword("patternProperties", patternMap),

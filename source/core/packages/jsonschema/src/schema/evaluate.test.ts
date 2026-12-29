@@ -19,9 +19,9 @@ import {
 
 const accepts = (schema: Schema, text: string): boolean => judge(schema, read(text)).valid;
 
-/** The locations refused, sorted, and none for an accepted value. */
+/** Every location refused, sorted, and none for an accepted value. */
 function locations(schema: Schema, text: string | JsonNode): string[] {
-  const judgement = judge(schema, typeof text === "string" ? read(text) : text);
+  const judgement = judge(schema, typeof text === "string" ? read(text) : text, { allErrors: true });
   return judgement.valid ? [] : judgement.failures.map((failure) => failure.pointer).sort();
 }
 
@@ -197,19 +197,84 @@ describe("failures", () => {
   it("quotes the schema and nothing of the value", () => {
     const schema: Schema = { required: ["id"], additionalProperties: false, propertyNames: { enum: values('"id"') } };
 
-    expect(judge(schema, read('{"secret name":"secret value"}'))).toEqual({
+    expect(judge(schema, read('{"secret name":"secret value"}'), { allErrors: true })).toEqual({
       valid: false,
       failures: [
-        { pointer: "", message: 'lacks the property "id"' },
-        { pointer: "/secret name", message: "is not allowed" },
+        { pointer: "", keyword: "required", message: 'lacks the property "id"' },
+        { pointer: "/secret name", keyword: "false", message: "is not allowed" },
       ],
     });
   });
 
-  it("lists 100 at most", () => {
-    const text = `[${Array(5000).fill('"x"').join()}]`;
+  it.each<[string, Schema, string]>([
+    ["required", { required: ["id"] }, "{}"],
+    ["dependentRequired", { dependentRequired: named({ a: ["b"] }) }, '{"a":1}'],
+    ["type", { allOf: [integer] }, "null"],
+  ])("names %s as the keyword that refuses", (keyword, schema, text) => {
+    expect(judge(schema, read(text))).toMatchObject({ failures: [{ keyword }] });
+  });
 
-    expect(new Set(locations({ items: integer }, text)).size).toBe(100);
+  it("lists 100 where more items or members are refused, each once", () => {
+    const list = `[${Array(5000).fill('"x"').join()}]`;
+    const object = `{${Array.from({ length: 5000 }, (_, index) => `"m${index}":"x"`).join()}}`;
+
+    expect(new Set(locations({ items: integer }, list)).size).toBe(100);
+    expect(new Set(locations({ additionalProperties: integer }, object)).size).toBe(100);
+    expect(new Set(locations({ propertyNames: false }, object)).size).toBe(100);
+    expect(new Set(locations({ unevaluatedItems: integer }, list)).size).toBe(100);
+    expect(new Set(locations({ allOf: [{ items: integer }] }, list)).size).toBe(100);
+    expect(new Set(locations({ conditional: { test: true, whenValid: { items: integer } } }, list)).size).toBe(100);
+    expect(new Set(locations({ dependentSchemas: named({ m0: { additionalProperties: integer } }) }, object)).size).toBe(100);
+  });
+
+  it("refuses a value over its limit at itself, with the failures of the children within the limit", () => {
+    expect(locations({ maxItems: 2, items: integer }, '[1,"x","x"]')).toEqual(["", "/1"]);
+    expect(locations({ maxProperties: 2, additionalProperties: integer }, '{"a":"x","b":1,"c":"x"}')).toEqual(["", "/a"]);
+    expect(locations({ maxProperties: 1, propertyNames: { maxLength: 1 } }, '{"aa":1,"bb":1}')).toEqual(["", "/aa"]);
+    expect(locations({ maxItems: 1, unevaluatedItems: false }, "[1,2]")).toEqual(["", "/0"]);
+    expect(locations({ maxProperties: 1, unevaluatedProperties: false }, '{"a":1,"b":1}')).toEqual(["", "/a"]);
+  });
+
+  it("reports no child of a value over its limit as undeclared that a member past the limit declares", () => {
+    const schema: Schema = {
+      maxProperties: 1,
+      dependentSchemas: named({ b: { properties: named({ a: true }) } }),
+      unevaluatedProperties: false,
+    };
+
+    expect(locations(schema, '{"a":1,"b":1}')).toEqual([""]);
+    expect(locations({ maxItems: 1, contains: { schema: integer, min: 1, max: 1 }, unevaluatedItems: false }, "[1,2]")).toEqual([""]);
+  });
+
+  it("names the limit as what a value over it breaks, whatever else it breaks", () => {
+    const failures = [{ pointer: "", keyword: "maxItems", message: 'does not satisfy "maxItems"' }];
+    const contains = { schema: string, min: 1, max: 1 };
+    const all = { allErrors: true };
+
+    expect(judge({ maxItems: 1, contains }, read("[1,2]"), all)).toEqual({ valid: false, failures });
+    expect(judge({ not: true, allOf: [{ maxItems: 1 }, { maxItems: 1 }] }, read("[1,2]"), all)).toEqual({ valid: false, failures });
+    expect(judge({ maxItems: 200, items: integer }, read(`[${Array(300).fill('"x"').join()}]`), all)).toMatchObject({
+      failures: { length: 100, 0: failures[0] },
+    });
+  });
+
+  it("accepts under not what is over its limit", () => {
+    expect(locations({ not: { maxItems: 1, items: integer } }, "[1,2]")).toEqual([]);
+    expect(locations({ not: { maxProperties: 1, unevaluatedProperties: false } }, '{"a":1,"b":1}')).toEqual([]);
+    expect(locations({ not: { maxItems: 2, items: integer } }, "[1,2]")).toEqual([""]);
+  });
+
+  it("lists the reasons of a schema that a branch asked about before", () => {
+    const inner: SchemaObject = { properties: named({ a: string }) };
+
+    expect(locations({ allOf: [{ not: inner }, inner] }, '{"a":1}')).toEqual(["/a"]);
+    expect(locations({ allOf: [inner, { not: inner }] }, '{"a":1}')).toEqual(["/a"]);
+  });
+
+  it("accepts a large array whose items one branch of oneOf accepts", () => {
+    const item: Schema = { oneOf: [{ required: ["a"], type: new Set(["object"]) }, string, integer] };
+
+    expect(locations({ items: item }, `[${Array(50_000).fill("0").join()}]`)).toEqual([]);
   });
 
   it("lists locations that shorten to one pointer once", () => {
@@ -251,6 +316,77 @@ describe("failures", () => {
   });
 });
 
+describe("the first failure", () => {
+  const format = vi.fn(() => false);
+  const refusing: Schema = { format };
+  const many = `[${Array(5000).fill('"x"').join()}]`;
+  const manyNamed = `{${Array.from({ length: 5000 }, (_, index) => `"m${index}":"x"`).join()}}`;
+
+  it.each<[string, SchemaObject, string, string, string, number]>([
+    ["an assertion, before the items", { minItems: 6000, items: refusing }, many, "", "minItems", 0],
+    ["a limit, before the items within it", { maxItems: 2, items: refusing }, many, "", "maxItems", 0],
+    ["$ref, before the items", { $ref: string, items: refusing }, many, "", "type", 0],
+    ["allOf, before its other branches", { allOf: [string, refusing] }, "1", "", "type", 0],
+    ["anyOf, before oneOf", { anyOf: [string], oneOf: [refusing] }, "1", "", "anyOf", 0],
+    ["not, before then", { not: true, conditional: { test: true, whenValid: refusing } }, '"x"', "", "not", 0],
+    ["then, before the items", { conditional: { test: true, whenValid: string }, items: refusing }, many, "", "type", 0],
+    ["an item, before the rest", { items: refusing }, many, "/0", "format", 1],
+    ["a member, before the rest", { additionalProperties: refusing }, manyNamed, "/m0", "format", 1],
+    ["a name, before the rest", { propertyNames: refusing }, manyNamed, "/m0", "format", 1],
+    [
+      "dependentSchemas, before the other members",
+      { dependentSchemas: named({ m0: { maxProperties: 1 } }) },
+      manyNamed,
+      "",
+      "maxProperties",
+      0,
+    ],
+    [
+      "contains, before what is unevaluated",
+      { contains: { schema: integer, min: 1, max: 1 }, unevaluatedItems: refusing },
+      many,
+      "",
+      "contains",
+      0,
+    ],
+    ["an unevaluated item, before the rest", { unevaluatedItems: refusing }, many, "/0", "format", 1],
+  ])("is %s", (_name, schema, text, pointer, keyword, calls) => {
+    format.mockClear();
+
+    expect(judge(schema, read(text))).toEqual({
+      valid: false,
+      failures: [{ pointer, keyword, message: `does not satisfy "${keyword}"` }],
+    });
+    // Nothing is judged once the one failure is found.
+    expect(format).toHaveBeenCalledTimes(calls);
+  });
+
+  it("is found in a value whose branches were judged before without a reason", () => {
+    const inner: SchemaObject = { properties: named({ a: string }) };
+
+    expect(judge({ allOf: [{ not: inner }, inner] }, read('{"a":1}'))).toMatchObject({ failures: [{ pointer: "/a", keyword: "type" }] });
+  });
+
+  it("is of a schema that is false", () => {
+    expect(judge(false, read("1"))).toEqual({ valid: false, failures: [{ pointer: "", keyword: "false", message: "is not allowed" }] });
+  });
+
+  it("costs a time linear in the depth where two branches lead to it at every level", () => {
+    let count = 0;
+    const tree: SchemaObject = {};
+    const step = (): Schema => ({ properties: named({ child: tree }) });
+    tree.allOf = [{ anyOf: [step(), step()] }, step(), step()];
+    // Read each time an object is judged by the tree.
+    Object.defineProperty(tree, "maxProperties", { get: () => void count++ });
+
+    expect(judge(tree, read(nestedObjects('{"child":1}')))).toEqual({ valid: true });
+    count = 0;
+    tree.patternProperties = [{ pattern: /^bad$/u, schema: false }];
+    expect(judge(tree, read(nestedObjects('{"bad":1}')))).toMatchObject({ failures: { length: 1 } });
+    expect(count).toBeLessThan(5_000);
+  });
+});
+
 describe("the bound on work", () => {
   it("lists only the outermost value when both branches of anyOf refuse at every level", () => {
     const any: SchemaObject = {};
@@ -263,6 +399,25 @@ describe("the bound on work", () => {
     expect(locations(any, `${level.repeat(1000)}{"b":1}${"}".repeat(1000)}`)).toEqual([]);
   });
 
+  // Carrying every failure up from each level holds entries in the square of the depth. What each level holds is read
+  // where it is put in order, which counts it whatever the speed of the machine.
+  it("keeps no more failures at a level than it lists, where every level of a recursive schema has many", () => {
+    const tree: SchemaObject = { type: new Set(["object"]) };
+    tree.additionalProperties = { $ref: tree };
+    const names = Array.from({ length: 99 }, (_, index) => `k${index}`);
+    const level = `{${names.map((name) => `"${name}":0`).join()},"":`;
+    const outermost = [...names.map((name) => `/${name}`), "//k0"];
+    const node = read(`${level.repeat(100)}{}${"}".repeat(100)}`);
+    const ordered = vi.spyOn(Array, "from");
+
+    const listed = locations(tree, node);
+    const held = ordered.mock.calls.map(([from]) => (from instanceof Map ? from.size : 0));
+    ordered.mockRestore();
+
+    expect(listed).toEqual(outermost.sort());
+    expect(Math.max(...held)).toBeLessThan(200);
+  });
+
   it("lists the innermost value that two branches of allOf lead to at every level", () => {
     const all: SchemaObject = { type: new Set(["object"]) };
     all.allOf = [{ properties: named({ child: all }) }, { properties: named({ child: all }) }];
@@ -272,20 +427,83 @@ describe("the bound on work", () => {
     expect(locations(all, nestedObjects("5"))).toEqual(["/child".repeat(170)]);
   });
 
+  it.each<[string, (schema: Schema) => SchemaObject, (inner: string) => string]>([
+    ["properties", (schema) => ({ properties: named({ a: schema }) }), (inner) => `{"a":${inner}}`],
+    ["patternProperties", (schema) => ({ patternProperties: [{ pattern: /a/u, schema }] }), (inner) => `{"a":${inner}}`],
+    ["additionalProperties", (schema) => ({ additionalProperties: schema }), (inner) => `{"a":${inner}}`],
+    ["unevaluatedProperties", (schema) => ({ unevaluatedProperties: schema }), (inner) => `{"a":${inner}}`],
+    ["prefixItems", (schema) => ({ prefixItems: [schema] }), (inner) => `[${inner}]`],
+    ["items", (schema) => ({ items: schema }), (inner) => `[${inner}]`],
+    ["contains", (schema) => ({ contains: { schema, min: 1, max: 1 } }), (inner) => `[${inner}]`],
+    ["unevaluatedItems", (schema) => ({ unevaluatedItems: schema }), (inner) => `[${inner}]`],
+    ["$ref", (schema) => ({ items: { $ref: schema } }), (inner) => `[${inner}]`],
+    ["allOf", (schema) => ({ items: { allOf: [schema] } }), (inner) => `[${inner}]`],
+    ["anyOf", (schema) => ({ items: { anyOf: [schema] } }), (inner) => `[${inner}]`],
+    ["oneOf", (schema) => ({ items: { oneOf: [schema] } }), (inner) => `[${inner}]`],
+    ["not", (schema) => ({ items: { not: { not: schema } } }), (inner) => `[${inner}]`],
+    ["if", (schema) => ({ items: { conditional: { test: schema, whenInvalid: false } } }), (inner) => `[${inner}]`],
+    ["then", (schema) => ({ items: { conditional: { test: true, whenValid: schema } } }), (inner) => `[${inner}]`],
+    ["else", (schema) => ({ items: { conditional: { test: false, whenInvalid: schema } } }), (inner) => `[${inner}]`],
+    [
+      "dependentSchemas",
+      (schema) => ({ properties: named({ a: { dependentSchemas: named({ a: schema }) } }) }),
+      (inner) => `{"a":${inner}}`,
+    ],
+  ])("judges each level once where two places lead to it through %s", (_keyword, step, wrap) => {
+    let count = 0;
+    const tree: SchemaObject = {};
+    tree.allOf = [step(tree), step(tree)];
+    // Read once each time an array or object is judged by the tree.
+    Object.defineProperty(tree, "maxItems", { get: () => void count++ });
+    Object.defineProperty(tree, "maxProperties", { get: () => void count++ });
+    let text = "1";
+    for (let level = 0; level < 20; level++) {
+      text = wrap(text);
+    }
+
+    expect(accepts(tree, text)).toBe(true);
+    // Two branches at each of 20 levels are over a million ways to the innermost value.
+    expect(count).toBeLessThan(100);
+  });
+
+  it("judges a value without children by a schema once, however many branches lead there", () => {
+    const format = vi.fn(() => true);
+    let schema: SchemaObject = { format };
+    for (let level = 0; level < 50; level++) {
+      schema = { allOf: [schema, schema] };
+    }
+
+    expect(accepts({ items: schema }, '["a","b"]')).toBe(true);
+    expect(format).toHaveBeenCalledTimes(2);
+  });
+
+  it("judges no item past maxItems", () => {
+    const format = vi.fn(() => true);
+
+    expect(locations({ maxItems: 2, items: { format } }, `[${Array(5000).fill('"x"').join()}]`)).toEqual([""]);
+    expect(format).toHaveBeenCalledTimes(2);
+  });
+
+  it("judges no further item once one refuses an array whose reasons are not listed", () => {
+    const format = vi.fn(() => false);
+
+    expect(accepts({ not: { items: { format } } }, `[${Array(5000).fill('"x"').join()}]`)).toBe(true);
+    expect(format).toHaveBeenCalledTimes(1);
+  });
+
   it("judges a value by a schema once, however many branches lead there", () => {
     const calls = (levels: number): number => {
       let count = 0;
-      const leaf: SchemaObject = {
-        format: () => {
-          count++;
-          return true;
-        },
+      const test = (): boolean => {
+        count++;
+        return true;
       };
+      const leaf: SchemaObject = { patternProperties: [{ pattern: { test }, schema: true }] };
       const tree: SchemaObject = {};
       const step = (): Schema => ({ properties: named({ child: tree, name: leaf }) });
       tree.allOf = [step(), step(), { anyOf: [step(), step()] }];
       tree.unevaluatedProperties = false;
-      expect(accepts(tree, `${'{"name":"x","child":'.repeat(levels)}{}${"}".repeat(levels)}`)).toBe(true);
+      expect(accepts(tree, `${'{"name":{"x":1},"child":'.repeat(levels)}{}${"}".repeat(levels)}`)).toBe(true);
       return count;
     };
 
@@ -299,7 +517,7 @@ describe("the bound on work", () => {
 
     expect(judge({ maxLength: 64, pattern, format }, read(`"${"x".repeat(100)}"`))).toEqual({
       valid: false,
-      failures: [{ pointer: "", message: 'does not satisfy "maxLength"' }],
+      failures: [{ pointer: "", keyword: "maxLength", message: 'does not satisfy "maxLength"' }],
     });
     expect(test).not.toHaveBeenCalled();
     expect(format).not.toHaveBeenCalled();
@@ -320,8 +538,7 @@ describe("the bound on work", () => {
     properties.set("a", integer);
 
     expect(accepts({ items: { properties } }, `[${Array(100).fill('{"a":1}').join()}]`)).toBe(true);
-    // Once to ask for the verdict on the member, and once to use it.
-    expect(reads).toBe(200);
+    expect(reads).toBe(100);
   });
 
   it.each(Object.entries(DEEP_JUDGEMENTS))(

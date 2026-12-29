@@ -1,5 +1,9 @@
 # The HTTP server owns its schema engine and ships as one package
 
+Status: amended by `0050-the-json-schema-validator-is-a-package-of-its-own.md`: the engine is the package
+`@vipengele/ts-core-jsonschema`, which matches `pattern` itself in linear time, and the comparison with
+libraries there replaces the one here. One package for the server and its adapters stands.
+
 `@vipengele/ts-core-httpserver` judges requests and responses with a JSON Schema 2020-12 engine of its own, and both hosts are sub-paths of that one package: `./cloudflare`, and `./fastify` with Fastify as an optional peer. This supersedes the part of ADR-0044 that gave each host its own package and third-party validator.
 
 ## Why not a library
