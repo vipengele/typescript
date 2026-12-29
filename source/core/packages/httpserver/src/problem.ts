@@ -74,8 +74,8 @@ export function forbidsBody(status: number): boolean {
 
 /**
  * The problem details (RFC 9457) answer of a refused request. A status no response can have is
- * answered 500. The headers of the refusal win over `Cache-Control` and `X-Content-Type-Options`, and
- * a redirection gets none of them.
+ * answered 500. A `Cache-Control` of the refusal wins over `no-store`; a redirection gets none of the
+ * refusal's headers. The server sends every response with `X-Content-Type-Options: nosniff`.
  */
 export function problemResponse(refusal: RequestRefusedError, instance: string, requestId: string): Response {
   const status = isFinalStatus(refusal.status) ? refusal.status : 500;
