@@ -405,11 +405,137 @@
   ],
   "max": 5,
   "open": {
+    "findings": {
+      "16d36004ba68": {
+        "category": "correctness",
+        "comment": 5082840496,
+        "fingerprint": "16d36004ba68",
+        "issue": "**AMBER \u2014 correctness**\n\nThe body reader looks at `Content-Type` and `Content-Length` but never at `Content-Encoding`. A compressed body is taken as if it were the declared media type. For a non-JSON type the handler silently receives compressed bytes. For JSON the client gets a misleading 400 'is not UTF-8'. The handler is not told about an undeclared header, so it cannot detect the encoding.\n\n**Fails when:** The guide's own `PUT /pets/{id}/photo` operation accepts `image/*` and stores `body`. A client sends `Content-Type: image/png` with `Content-Encoding: gzip`. `to-worker.ts` passes the request body stream through as it is. `matchMedia` accepts `image/png`, and `readBody` returns the gzip bytes as the value with no failures. The handler stores corrupt image data and answers 204. `Content-Encoding` is an undeclared header, so it is dropped and never reported to the handler.\n\nRefuse a body with a `Content-Encoding` other than `identity` with a 415, as RFC 9110 allows for unsupported codings, unless the operation declares that header as a parameter. State the behaviour in the README.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 16d36004ba68 -->\n",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/body.ts",
+        "severity": "AMBER",
+        "start_line": 117
+      },
+      "2f30dfcbe4c1": {
+        "category": "security:denial-of-service",
+        "comment": 5082840472,
+        "fingerprint": "2f30dfcbe4c1",
+        "issue": "**AMBER \u2014 security:denial-of-service**\n\nThe change rewrites the condition of an accepted risk and widens it. At the base, slow `pattern` matching was accepted as long as the HTTP server \"judges no request or response by its schemas\". Now an anonymous request reaches the matcher, and the row accepts what is left over: \"the sum of many strings that are each within their bound\". The start-up check requires only that a maxLength exists, whatever its size, and requires no limit on the number of members in an object. A document that passes the default checks can therefore still be stalled for seconds by one request. During that time the thread answers nobody else. The threat-model review note asks for such a loosening to be raised for the owner to confirm.\n\n**Fails when:** An unsecured operation declares a JSON body `{type: object, additionalProperties: {type: string, maxLength: 2000, pattern: \"a{1000}b\"}}`. check-bounds.ts missingBounds accepts it, because the string has a maxLength and nothing asks for a maxProperties. An anonymous caller POSTs a 1 MiB object with about 500 members, each value 2,000 letters `a`. The body is within maxBodyBytes and every string is within its bound, so evaluate.ts brokenStringAssertion runs the pattern on nearly 1 MiB of text in total. Matching costs the text length times the pattern size, and the guide in this change gives about 13 s for `a{1000}b` on 1 MiB. Judging is synchronous, so the isolate or process answers no other request meanwhile. Repeating the request keeps it stalled. A rounded number placed last in the body, such as 0.10000000000000000001 in a member the schema accepts as a number, makes judgeRounded judge everything a second time.\n\nHave the owner confirm the widened risk. To narrow it where it starts, extend the existing check in check-bounds.ts: have it also require a maxProperties on an object whose additionalProperties, patternProperties or unevaluatedProperties lead to a pattern, or refuse a pattern whose size times its maxLength passes a set budget.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 2f30dfcbe4c1 -->\n",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "severity": "AMBER",
+        "start_line": 172
+      },
+      "cf7eefc8bfec": {
+        "category": "conventions:contract-drift",
+        "comment": 5082840465,
+        "fingerprint": "cf7eefc8bfec",
+        "issue": "**AMBER \u2014 conventions:contract-drift**\n\nThe contract cases are the only check that this server and the Go server behave the same. ADR 0044 says 'The behaviour is one contract with the Go server (vipengele/go), checked by shared cases'. The change edits these cases and the contract README here alone. The document now says both that the copies are 'changed in both repositories together' and that they 'currently differ'. The second sentence also describes a temporary state rather than a rule, which review-notes/comments.md forbids.\n\n**Fails when:** A document with an unbounded `type: string` body builds on the Go server but fails start-up here with `unbounded_schema`. A body with several failures lists all of them there and only the first here. Both repositories' contract suites stay green because each runs its own copy, so the shared contract no longer detects divergence. A maintainer who follows the first sentence and refreshes the copies silently removes the cases for `unbounded_schema`, rounded numbers and the first failure.\n\nLand the same contract change in vipengele/go. Alternatively, move the cases specific to this server into a separate file, so that the shared files stay byte-identical and the 'changed together' rule stays true.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 cf7eefc8bfec -->\n",
+        "origin": "introduced",
+        "path": ".agentic-toolkit/repo.md",
+        "severity": "AMBER",
+        "start_line": 259
+      },
+      "d8001bd429b0": {
+        "category": "security:denial-of-service",
+        "comment": 5082840482,
+        "fingerprint": "d8001bd429b0",
+        "issue": "**AMBER \u2014 security:denial-of-service**\n\nThe change adds a new accepted risk to the threat model: one unauthenticated request body can take over 100 MB while it is checked, on a host with 128 MB. The review note on the threat model requires a newly accepted risk to be raised so the owner confirms it. The row covers only one body at a time. It says nothing about the memory other requests hold in the same Worker isolate. If the isolate runs out of memory, every request in flight in it is lost, other users' included. The caller needs no credentials, since only unsecured operations reach the body check. The performance axis may report the same memory use.\n\n**Fails when:** The server uses the default maxBodyBytes of 1 MiB in a Worker, and an unsecured operation takes a JSON body with a permissive schema. An anonymous caller POSTs about 1 MiB of very small values, such as `[{},{},{},...]`. The body enters at httpserver/src/cloudflare/to-worker.ts:16 and is read in body.ts readBody. readJsonBody then holds the bytes, the decoded text, the node tree and the plain value together. By the row's own figures that peaks at up to 111 MB in Node, and at 80 MB of heap in workerd. The caller first sends several such bodies to a handler that awaits I/O, so their converted values stay alive in the isolate, then sends one more. The peak of that last check comes on top of what the others retain and can pass 128 MB, which ends the isolate and all its requests. I did not run this: the concurrent total is inferred from the code and the row's figures.\n\nHave the owner confirm the risk for concurrent requests too, and state that in the row's conditions. Otherwise lower DEFAULT_MAX_BODY_BYTES in builder.ts so that several bodies fit in 128 MB, and let applications raise it with the existing maxBodyBytes().\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 d8001bd429b0 -->\n",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "severity": "AMBER",
+        "start_line": 173
+      },
+      "dd58a714d55c": {
+        "category": "performance",
+        "comment": 5082840488,
+        "fingerprint": "dd58a714d55c",
+        "issue": "**AMBER \u2014 performance**\n\nReading a request body has a size limit but no time limit. A sender that stalls keeps the request, its buffer and its context pending for as long as the host keeps the connection open. The size limit is documented as the server's protection, but neither the guide nor the threat model says that arrival time is left to the host.\n\n**Fails when:** An anonymous client calls any open operation that declares a body, with `Content-Type: application/json`. It sends one byte and then nothing, keeping the connection open. `HttpServer.handle` reaches `checkRequest`, then `readBody`, and `reader.read()` never settles. The promise from `handle` never resolves, no access record is written because `record(...)` runs only after the answer, and the buffer is held. Repeating this on many connections accumulates pending requests that the server neither ends nor logs.\n\nBound the time a body may take to arrive and answer 408 past it. If this is meant to be the host's job, say so in the threat model's row on request bodies and in the guide.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 dd58a714d55c -->\n",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/body.ts",
+        "severity": "AMBER",
+        "start_line": 96
+      },
+      "fb7afba64934": {
+        "category": "security:threat-model",
+        "comment": 5082840479,
+        "fingerprint": "fb7afba64934",
+        "issue": "**AMBER \u2014 security:threat-model**\n\nThe change adds a new accepted risk, and review-notes/threat-model.md requires that to be filed so the owner confirms it. It accepts that one anonymous request within the default limits can use over 100 MB, close to the whole 128 MB of a Worker isolate that other callers' requests share. The row above it is also loosened. Its base condition was that the HTTP server 'judges no request or response by its schemas'. It now accepts that callers reach pattern matching, with leftovers such as patterns under `not` and the sum of many bounded strings. The sentence 'the owner confirmed the default of 1 MiB' is part of the change under review, so it does not settle the matter.\n\n**Fails when:** An application deploys with the default `maxBodyBytes`. An anonymous caller posts a JSON body of 1 MiB made of very small values to an open operation. `readJsonBytes` builds a node for each value and `judge` runs over them, which the row itself measures at up to 111 MB. An isolate that already holds application state or other requests' data passes its 128 MB limit and is reset, which fails the other callers' requests in flight.\n\nHave the owner confirm both rows explicitly, or lower the default `maxBodyBytes` (for example to 256 KiB) so that the default configuration keeps a clear margin on a Worker.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 fb7afba64934 -->\n",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "severity": "AMBER",
+        "start_line": 173
+      }
+    },
     "head": "187b2d60ed237edaa2393e2b0c40d349cf73db22",
+    "locks": {
+      "16d36004ba68": {
+        "category": "correctness",
+        "finding": "yes",
+        "harm": "data",
+        "needs": "the client sends its body with a content coding (source/core/packages/httpserver/src/body.ts:112)",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "2f30dfcbe4c1": {
+        "category": "security:denial-of-service",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "9cdd1cc769a4": {
+        "category": "correctness:documentation",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      },
+      "cf7eefc8bfec": {
+        "category": "conventions:contract-drift",
+        "finding": "yes",
+        "needs": "",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "d8001bd429b0": {
+        "category": "security:denial-of-service",
+        "finding": "yes",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "dd58a714d55c": {
+        "category": "performance",
+        "finding": "yes",
+        "needs": "",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "fb7afba64934": {
+        "category": "security:threat-model",
+        "finding": "yes",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      }
+    },
     "pass": 2,
     "review_base": "97f09e3b77898b37b4c01b04a40984881c7bd922",
     "started": "2026-12-29T06:55:53Z",
-    "step": "pass"
+    "step": "pass",
+    "violations": [
+      {
+        "at": "2026-12-29T07:05:41Z",
+        "errors": [
+          "other_commits: b59d3b033abe is not in this step's range",
+          "other_commits: 6618af87cef8 is not in this step's range",
+          "other_commits: 187b2d60ed23 is not in this step's range"
+        ],
+        "head": "7347350cdec008b806b588b4358a666de166b942"
+      }
+    ]
   },
   "phase": "pr",
   "steps": [
