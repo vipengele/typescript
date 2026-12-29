@@ -244,11 +244,21 @@ describe("the body of a request", () => {
     await expect(refusalOf(send(planOf(json({})), stream, { max: 1 }))).resolves.toEqual(tooLarge);
   });
 
-  it("fails with what its stream fails with", async () => {
+  it.each<[string, (Uint8Array | undefined)[]]>([
+    ["at once", [undefined]],
+    ["part way", [new Uint8Array([0x5b]), undefined]],
+  ])("is refused as the caller's failure when its stream fails %s", async (_, chunks) => {
     const failure = new Error("connection lost");
-    const stream = new ReadableStream<Uint8Array>({ pull: vi.fn().mockRejectedValue(failure) });
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const chunk = chunks.shift();
+        return chunk === undefined ? Promise.reject(failure) : controller.enqueue(chunk);
+      },
+    });
 
-    await expect(send(planOf(json({})), stream)).rejects.toBe(failure);
+    const refused = send(planOf(json({})), stream);
+    await expect(refused).rejects.toMatchObject({ status: 400, code: "bad_request", cause: failure });
+    await expect(refused).rejects.toSatisfy(isRequestRefusedError);
   });
 
   it.each([

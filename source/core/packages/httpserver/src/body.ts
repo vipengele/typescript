@@ -73,10 +73,11 @@ export function createBodyPlanner(schemas: readonly CompiledSchemas[]): (operati
 
 /**
  * Reads the body of a request: its media type is checked first, then its size as it arrives, then its JSON
- * and its schema, up to the first failure. What the stream of the body fails with is thrown as it is.
+ * and its schema, up to the first failure.
  *
- * @throws RequestRefusedError 415 for a body of a media type that is not taken, and 413 for one of more
- * than `maxBytes` bytes. The rest of the body is then not read.
+ * @throws RequestRefusedError 415 for a body of a media type that is not taken, 413 for one of more than
+ * `maxBytes` bytes, and 400 for one whose stream fails, as it does when the caller disconnects. The rest of
+ * the body is then not read.
  */
 export async function readBody(
   plan: BodyPlan | undefined,
@@ -84,15 +85,16 @@ export async function readBody(
   maxBytes: number,
 ): Promise<ReadBody> {
   const reader = body?.getReader();
-  const refuse = (status: number, code: string, message: string): never => {
+  const refuse = (status: number, code: string, message: string, options?: ErrorOptions): never => {
     // Not awaited, and a failure to cancel changes nothing of the answer.
     reader?.cancel().catch(() => undefined);
-    throw new RequestRefusedError({ status, code, message });
+    throw new RequestRefusedError({ status, code, message }, options);
   };
   const tooLarge = () => refuse(413, "body_too_large", "the body is too large");
   /** The next bytes, or `undefined` at the end of the body. */
   const next = async (): Promise<Uint8Array | undefined> => {
-    for (let read = await reader?.read(); read !== undefined && !read.done; read = await reader?.read()) {
+    const pull = () => reader?.read().catch((cause: unknown) => refuse(400, "bad_request", "the body did not arrive whole", { cause }));
+    for (let read = await pull(); read !== undefined && !read.done; read = await pull()) {
       if (read.value.length > 0) {
         return read.value;
       }

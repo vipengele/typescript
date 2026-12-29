@@ -276,7 +276,7 @@ The server refuses in the same shape, before the handler runs:
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `bad_request` | The parameters or the body do not match the operation. `errors` lists what is wrong. |
+| 400 | `bad_request` | The parameters or the body do not match the operation, and `errors` lists what is wrong. Or the body did not arrive whole, as when the client disconnects. |
 | 413 | `body_too_large` | The body is larger than `maxBodyBytes`. |
 | 415 | `unsupported_media_type` | The operation declares no body of that media type, or no body at all. |
 

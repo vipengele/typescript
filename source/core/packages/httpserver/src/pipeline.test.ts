@@ -699,6 +699,18 @@ describe("HttpServer.handle with a request to check", () => {
     expect([response.status, errors.length]).toEqual([400, 100]);
   });
 
+  it("answers 400 to a body whose stream fails, and writes the access record alone", async () => {
+    const body = new ReadableStream<Uint8Array>({ pull: () => Promise.reject(new Error("connection lost")) });
+
+    const response = await serving(async () => ({})).handle(post("/things/a", body));
+
+    const answer = await response.text();
+    expect([response.status, answer.includes("connection lost")]).toEqual([400, false]);
+    expect(JSON.parse(answer)).toMatchObject({ code: "bad_request" });
+    expect(accessRecords()).toMatchObject([{ attributes: { status: 400 } }]);
+    expect(errorRecords()).toEqual([]);
+  });
+
   it("does not read the body of a refused caller", async () => {
     let pulls = 0;
     const body = new ReadableStream<Uint8Array>(

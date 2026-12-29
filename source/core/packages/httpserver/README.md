@@ -167,7 +167,7 @@ the client. A refusal is not checked against the operation. The server's own ref
 
 | Status | `code` | When |
 |--------|--------|------|
-| 400 | `bad_request` | An escape in the path is broken, or the parameters or the body do not match the operation. For the latter `errors` lists the failures of the parameters and the first one found in a body its schema refuses, at most 100, each with `in`, `path` and `message`, which quotes no value of the request. |
+| 400 | `bad_request` | An escape in the path is broken, the body does not arrive whole, or the parameters or the body do not match the operation. For the last `errors` lists the failures of the parameters and the first one found in a body its schema refuses, at most 100, each with `in`, `path` and `message`, which quotes no value of the request. |
 | 401 | `unauthorized` | The operation is secured, or any is and the path or method is not declared. |
 | 404 | `not_found` | The path is not declared, and no operation is secured. |
 | 405 | `method_not_allowed` | The path does not declare the method, and no operation is secured. `Allow` lists those it does. |
