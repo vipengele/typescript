@@ -6,9 +6,13 @@ response the document does not allow into a 500. The
 [package README](../../source/core/packages/httpserver/README.md) is the reference for every option,
 start-up problem and record.
 
-**The package is private and not ready to be exposed.** It is not published to npm, and only packages of
-`source/core` can depend on it. It has no way to say who a caller is, so an operation with `security` in
-effect answers 401 to everybody. It checks neither the `Host` nor the `Origin` of a request.
+**An application on a named host answers 421 to every request until that host is allowed**, its health probes
+included: `.allowedHosts("pets.example.com")`. Only `localhost` and IP literals are served without it. See
+[Hosts and origins](#hosts-and-origins).
+
+```sh
+pnpm add @vipengele/ts-core-httpserver
+```
 
 ## The document
 
@@ -160,6 +164,7 @@ const server = HttpServer.builder()
   .documents(document)
   .controllers(new Pets())
   .handler("PUT", "/pets/{id}/photo", storePhoto)
+  .allowedHosts("pets.example.com")
   .build();
 
 export default toWorker(server);
@@ -167,6 +172,120 @@ export default toWorker(server);
 
 `build()` throws an `HttpServerStartupError` that lists every problem of the documents and handlers, such as
 an operation without a handler. With several documents, `documents(a, b)` serves the operations of all.
+
+## Hosts and origins
+
+`allowedHosts` names the hosts the Worker is reached by, its `workers.dev` name included:
+
+```ts
+HttpServer.builder().allowedHosts("pets.example.com", "pets.example.workers.dev");
+```
+
+A host without a port is served on every port, and one with a port only when the request names that port, which
+a browser leaves out when it is the default one. There are no wildcards. A request for any other host is a 421
+`misdirected_request`. This keeps a web page from reaching the server through a DNS name of its own.
+
+`allowedOrigins` names the web origins that may send requests:
+
+```ts
+HttpServer.builder().allowedOrigins("https://app.example.com", "https://pets.example.com");
+```
+
+A request with any other `Origin` is a 403 `forbidden_origin`. A browser sends `Origin` with a same-origin
+`POST` too, so list the server's own origin when its own pages call it. A request without an `Origin` is served:
+clients that are no browser send none, or any they like, so the check is no authentication. A browser sends
+none with a plain cross-site `GET`, such as an image or a link, so a `GET` that changes something is open to
+those where the caller is told by a cookie.
+
+## CORS
+
+Pages of another origin than the server's can read an answer only with `cors`, which needs an allowed origin:
+
+```ts
+HttpServer.builder()
+  .allowedOrigins("https://app.example.com")
+  .cors({
+    methods: ["GET", "POST", "PUT"],
+    headers: ["Authorization", "Content-Type"],
+    exposeHeaders: ["X-Request-Id"],
+    maxAgeSeconds: 600,
+  });
+```
+
+A preflight from an allowed origin is a 204 for any path, without credentials. `headers` and `exposeHeaders`
+name those that need a permission, `credentials: true` lets a page send cookies and read the answer, and no
+list takes `*`.
+
+## Authentication
+
+An operation with `security` in effect runs only for a caller the authenticator establishes and the authorizer
+lets through. The document declares it:
+
+```ts
+const secured = {
+  components: { securitySchemes: { google: { type: "http", scheme: "bearer" } } },
+  security: [{ google: [] }], // every operation; `security: []` on one opens it
+};
+```
+
+`bearerAuthenticator` reads the token of `Authorization: Bearer <token>`. With
+[`@vipengele/ts-core-auth`](auth.md), which the application adds as a dependency of its own, the token is a
+Google ID token:
+
+```ts
+import { createGoogleIdTokenVerifier } from "@vipengele/ts-core-auth/google";
+import { userPrincipal } from "@vipengele/ts-core-common/execution-context";
+import { bearerAuthenticator, HttpServer } from "@vipengele/ts-core-httpserver";
+import { Logging } from "@vipengele/ts-core-observability/logger";
+
+const google = createGoogleIdTokenVerifier({
+  audiences: ["1234.apps.googleusercontent.com"],
+  allowedEmails: [/[^@]+@example\.com/],
+});
+const logger = Logging.logger("pets.auth");
+
+const authenticator = bearerAuthenticator(async (ctx, token) => {
+  const result = await google.verify(token);
+  if (!result.ok) {
+    logger.warn(ctx, "token refused", undefined, { reason: result.reason });
+    return undefined;
+  }
+  // `sub` is an opaque ID. It is on every record of the request, so an email address does not belong here.
+  return userPrincipal(result.claims.sub);
+});
+```
+
+A request without a valid token is a 401 `unauthorized` with `WWW-Authenticate: Bearer`, and so is one whose
+verification throws: the caller cannot tell an outage from a refusal. For another scheme, such as an API key,
+give an `Authenticator` of your own: `{ challenge, authenticate(ctx, { method, target, headers, signal }) }`.
+
+An authenticator has 15 seconds. One that has not settled by then is a 401 logged at `warn`, and a principal it
+resolves to later is ignored. `signal` is aborted when the outcome settles, the time limit included. Pass it on,
+as to `fetch`, or the work goes on past the limit. `bearerAuthenticator` hands it to `verify` as the third
+argument.
+
+## Authorization
+
+The authorizer says whether the caller may run the operation. It is given the principal and the operation, with
+the `security` the document declares, of which the server interprets nothing:
+
+```ts
+const editors = new Set(["10769150350006150715113082367"]);
+
+HttpServer.builder()
+  .authenticator(authenticator)
+  .authorizer((_ctx, { id }, { method }) => method === "GET" || editors.has(id));
+```
+
+Only `true` lets the request through. Anything else is a 403 `forbidden`, and a throw a 500. It is asked before
+the parameters and the body are read. A handler reads the caller from `ctx.security`.
+
+An authorizer has 15 seconds. One that has not settled by then counts as a throw, so it is a 500 with an
+`http handler error` record, and an answer it gives later is ignored. Its fourth argument is a `signal`, aborted
+when the outcome settles, the time limit included. Pass it on, or the work goes on past the limit.
+
+Authentication and authorization both have to be given: without either, a secured operation is a 401 to
+everybody. With an authenticator, a caller without valid credentials gets a 401 for an unknown path too.
 
 ## What a handler receives
 
@@ -308,8 +427,8 @@ The server refuses in the same shape, before the handler runs:
 | 413 | `body_too_large` | The body is larger than `maxBodyBytes`. |
 | 415 | `unsupported_media_type` | The operation declares no body of that media type, or no body at all. Or the body has a `Content-Encoding` other than `identity`, and the operation does not declare that header. |
 
-The [README](../../source/core/packages/httpserver/README.md#refusals) lists the others, for an unknown path,
-an undeclared method and a secured operation.
+The [README](../../source/core/packages/httpserver/README.md#refusals) lists the others, for a host or an origin
+that is not allowed, a caller without credentials or permission, an unknown path and an undeclared method.
 
 `POST /pets` with `{"name":"Rex","tags":["Good Dog"]}` is a 400 with these `errors`:
 
@@ -394,6 +513,9 @@ HttpServer.builder().readiness("storage", async (_ctx, signal) => {
 });
 ```
 
+Probes need no credentials, and pass the host and origin checks as any request does: one by IP address or
+`localhost` is served, and one by name needs that name allowed.
+
 A check fails by throwing or by taking more than 2 seconds. A `liveness` check decides both paths, and a
 `readiness` check `/readyz` alone. Pass `signal` on, or the work of a check that timed out goes on. The
 [README](../../source/core/packages/httpserver/README.md#health) describes how probes share a run.
@@ -406,6 +528,8 @@ the logger given to `logger(logger)`:
 | Message | Level | When |
 |---|---|---|
 | `http request` | `info` | Each request: its `method`, `path`, `status` and `duration` in nanoseconds. The default level is `warn`, so set `info` as above. |
+| `http request unauthenticated` | `debug` | The authenticator resolved to `undefined`. |
+| `http request unauthenticated` | `warn` | The authenticator threw, gave an invalid principal or ran out of its 15 seconds. It holds the error. |
 | `http handler error` | `error` | A handler threw something other than a refusal, or refused with a 5xx that has a `cause`. |
 | `http response refused` | `error` | A response did not match its operation. |
 
