@@ -204,12 +204,21 @@ gives `{ tag: ["small", "brown"], limit: 5 }`.
 
 ### Large integers
 
-Send integers beyond 2^53 as strings, and declare them `type: string`. A whole number written with digits
-only that a JavaScript number cannot hold exactly, such as `9007199254740993`, is a 400 in a JSON body, even
-where the schema allows it. A parameter keeps it as a string if its schema allows a string, and is a 400
-otherwise. A number too large to be finite, such as `1e400`, is a 400 in either, unless the schema of the parameter
-has the type `string`. Any other number written with an exponent or a fraction, such as `9007199254740993.0`, is
-rounded.
+Send integers beyond 2^53 as strings, and declare them `type: string`. **Always give an ID parameter
+`type: string`.**
+
+In a JSON body, a whole number written with digits only that a JavaScript number cannot hold exactly, such as
+`9007199254740993`, is a 400, even where the schema allows it. So is a number too large to be finite, such as
+`1e400`.
+
+A parameter with such a number is the string as sent if its schema has the type `string`, or an `enum` or a
+`const` that holds that string. A schema that names no type and implies none, such as `{}` or `{ maxLength: 20 }`,
+gives every number as a string, but only within the signed 64-bit range and with an exponent of at most three
+digits: `9007199254740993` is kept, and `9223372036854775808` and `1e400` are a 400. Under any other schema the
+number is a 400.
+
+Any other number written with an exponent or a fraction, such as `9007199254740993.0`, is rounded where it is
+taken as a number.
 
 ### Rounded numbers
 
