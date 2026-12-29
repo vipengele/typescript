@@ -64,11 +64,14 @@ describe("createRequestCheck", () => {
   });
 
   it("lists at most 100 failures of the parameters and the body together", async () => {
-    const query = Array.from({ length: 60 }, (_, i) => `u${i}`).join("&");
+    const failing = async (parameters: number) => {
+      const query = Array.from({ length: parameters }, (_, i) => `u${i}`).join("&");
+      const { errors } = await refusalOf(ask(query, "[1]"));
+      return [errors.length, errors.at(-1)?.in];
+    };
 
-    const { errors } = await refusalOf(ask(query, JSON.stringify(Array(60).fill(1))));
-
-    expect([errors.length, errors.filter((error) => error.in === "query").length]).toEqual([100, 60]);
+    expect(await failing(99)).toEqual([100, "body"]);
+    expect(await failing(100)).toEqual([100, "query"]);
   });
 
   it("refuses the media type of a body although a parameter fails too", async () => {

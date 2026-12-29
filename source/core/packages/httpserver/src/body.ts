@@ -38,7 +38,7 @@ export type ReadBody = {
    * or it has a failure.
    */
   readonly value: unknown;
-  /** At most 100. No message quotes the body. */
+  /** The first failure of a body its schema refuses, and at most 100 otherwise. No message quotes the body. */
   readonly failures: readonly FieldError[];
 };
 
@@ -73,7 +73,7 @@ export function createBodyPlanner(schemas: readonly CompiledSchemas[]): (operati
 
 /**
  * Reads the body of a request: its media type is checked first, then its size as it arrives, then its JSON
- * and its schema. What the stream of the body fails with is thrown as it is.
+ * and its schema, up to the first failure. What the stream of the body fails with is thrown as it is.
  *
  * @throws RequestRefusedError 415 for a body of a media type that is not taken, and 413 for one of more
  * than `maxBytes` bytes. The rest of the body is then not read.
@@ -154,9 +154,12 @@ function readJsonBody(schema: Schema | undefined, bytes: Uint8Array): ReadBody {
     return failed("", messages[read.reason]);
   }
 
-  const judgement = schema === undefined ? undefined : judge(schema, read.root, { allErrors: true });
-  const failures: FieldError[] =
-    judgement?.valid === false ? judgement.failures.map(({ pointer, message }) => ({ in: "body", path: pointer, message })) : [];
+  // Not with `allErrors`, under which a string over its `maxLength` is still matched by the patterns of the subschemas.
+  const judgement = schema === undefined ? undefined : judge(schema, read.root);
+  if (judgement?.valid === false) {
+    return { value: undefined, failures: judgement.failures.map(({ pointer, message }) => ({ in: "body", path: pointer, message })) };
+  }
+  const failures: FieldError[] = [];
   const pending: JsonNode[] = [read.root];
   // The list grows while it is gone through.
   for (const node of pending) {

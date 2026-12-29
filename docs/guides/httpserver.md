@@ -275,18 +275,18 @@ The server refuses in the same shape, before the handler runs:
 The [README](../../source/core/packages/httpserver/README.md#refusals) lists the others, for an unknown path,
 an undeclared method and a secured operation.
 
-`POST /pets` with `{"name":"","tags":["Good Dog"]}` is a 400 with these `errors`:
+`POST /pets` with `{"name":"Rex","tags":["Good Dog"]}` is a 400 with these `errors`:
 
 ```json
 [
-  { "in": "body", "path": "/name", "message": "does not satisfy \"minLength\"" },
   { "in": "body", "path": "/tags/0", "message": "does not satisfy \"pattern\"" }
 ]
 ```
 
 `in` is `path`, `query`, `header`, `cookie` or `body`. `path` is the name of the parameter, or the JSON Pointer
-of the value in the body, empty for the whole body. A refusal lists at most 100 errors, and no message
-quotes a value the client sent.
+of the value in the body, empty for the whole body. A refusal lists every failure of the parameters, and only the
+first one found in a body its schema refuses, so a client that corrects a body can be refused again for the
+next. It lists at most 100 errors, and no message quotes a value the client sent.
 
 ## Answering
 

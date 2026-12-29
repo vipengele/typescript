@@ -135,6 +135,12 @@ those its `$ref` leads to hold nothing but `"type": "string"`, `"format": "binar
 The number types of a language are its own. A whole number that the schema accepts and the type a handler
 asks for cannot hold may be refused with a 400.
 
+A refusal lists every error of the parameters, and one error of a body its schema refuses: the first one
+found, after which nothing more of the body is judged. A value that breaks a keyword without subschemas, such
+as `type`, `enum`, `required`, `maxLength` or `maxItems`, is refused before the subschemas beside that keyword
+judge it or anything in it, so no `pattern` in them costs time on a string over the `maxLength`. Which error is
+the first is otherwise the server's own.
+
 A server lists at most 100 errors in a refusal, and the JSON Pointer of an error in a body has at most
 1024 bytes: a longer one is that of the innermost enclosing value that fits. Which errors of more than
 100 it lists is its own.
@@ -155,8 +161,8 @@ branches of `anyOf`, `oneOf` or `allOf` at every level, so a server judges a val
 remembers the verdict. It compares the items of `uniqueItems` without comparing every pair, whatever the
 items are.
 
-A body nested within that bound is never refused for its size when it is valid, and has its errors
-listed when it is not.
+A body nested within that bound is never refused for its size when it is valid, and has its error listed
+when it is not.
 
 A response with a status of 400 or above, in a case without `body`, to a method other than `HEAD`, is
 a refusal. The runner checks that it is `application/problem+json` with non-empty `type`, `title`,

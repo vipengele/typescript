@@ -662,7 +662,7 @@ describe("HttpServer.handle with a request to check", () => {
     });
   });
 
-  it("answers one 400 that lists every failure in order, and writes no value of the request to a record", async () => {
+  it("answers one 400 that lists the failures in order, and writes no value of the request to a record", async () => {
     const server = serving(async () => {
       throw new Error("no handler runs");
     });
@@ -692,7 +692,8 @@ describe("HttpServer.handle with a request to check", () => {
   it("lists at most 100 failures", async () => {
     const server = serving(async () => ({}));
 
-    const response = await server.handle(post("/things/a?limit=x", JSON.stringify(Array(200).fill("x"))));
+    const undeclared = Array.from({ length: 200 }, (_, index) => `u${index}`).join("&");
+    const response = await server.handle(post(`/things/a?${undeclared}`, "[]"));
 
     const { errors } = (await response.json()) as { errors: unknown[] };
     expect([response.status, errors.length]).toEqual([400, 100]);

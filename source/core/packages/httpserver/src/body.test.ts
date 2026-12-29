@@ -7,15 +7,32 @@ type Json = { readonly [name: string]: unknown };
 
 const MAX = 1_048_576;
 
-/** The plan of the body of the one operation of a document, whose body is as given. */
-function planOf(requestBody: Json | undefined, schemas: Json = {}) {
+/** What a document says of its one operation, whose body is as given. */
+function documentOf(requestBody: Json | undefined, schemas: Json = {}) {
   const paths = { "/a": { post: { ...(requestBody && { requestBody }) } } };
   const read = readDocuments([{ openapi: "3.1.0", info: { title: "t", version: "1" }, components: { schemas }, paths }]);
   const [operation] = read.operations;
   if (operation === undefined || read.problems.length > 0) {
     throw new Error(`the document of a test is refused: ${read.problems.map(({ message }) => message).join()}`);
   }
-  return createBodyPlanner(read.schemas)(operation);
+  return { operation, schemas: read.schemas };
+}
+
+/** The plan of that body. */
+function planOf(requestBody: Json | undefined, schemas?: Json) {
+  const read = documentOf(requestBody, schemas);
+  return createBodyPlanner(read.schemas)(read.operation);
+}
+
+/** The plan of a JSON body of the schema, and how often a text was matched by a pattern in it, or in one of `schemas`. */
+function countingMatches(schema: Json, schemas?: Json) {
+  const read = documentOf(json(schema), schemas);
+  const patterns = read.schemas.flatMap((compiled) => Array.from(compiled.values(), ({ pattern }) => pattern ?? []).flat());
+  const spies = patterns.map((pattern) => vi.spyOn(pattern, "test"));
+  return {
+    plan: createBodyPlanner(read.schemas)(read.operation),
+    matches: () => spies.reduce((count, { mock }) => count + mock.calls.length, 0),
+  };
 }
 
 const content = (types: Json, required = false) => ({ required, content: types });
@@ -257,19 +274,45 @@ describe("the body of a request", () => {
     expect(Object.entries(value as object)).toEqual([["__proto__", 1]]);
   });
 
-  it("is judged by its schema, each failure at its pointer", async () => {
+  it("is judged by its schema up to the first failure, which is given at its pointer", async () => {
     const plan = planOf(json({ $ref: "#/components/schemas/Pet" }), {
-      Pet: { type: "object", required: ["name"], properties: { "a/b": { type: "integer" } } },
+      Pet: { type: "object", required: ["name"], properties: { "a/b": { type: "integer" }, c: { type: "integer" } } },
     });
 
-    const read = await sendText(plan, '{"a/b": "secret"}');
+    await expect(sendText(plan, '{"name": 1, "a/b": "secret", "c": "secret"}')).resolves.toEqual({
+      value: undefined,
+      failures: [{ in: "body", path: "/a~1b", message: 'does not satisfy "type"' }],
+    });
+    await expect(paths(sendText(plan, '{"a/b": "secret"}'))).resolves.toEqual([""]);
+  });
 
-    expect(read.value).toBeUndefined();
-    expect(read.failures.map(({ in: place, path }) => [place, path])).toEqual([
-      ["body", ""],
-      ["body", "/a~1b"],
+  it("has only the failure of its schema given when it holds inexact whole numbers too", async () => {
+    await expect(paths(sendText(planOf(json({ items: { type: "string" } })), "[9007199254740993, 9007199254740993]"))).resolves.toEqual([
+      "/0",
     ]);
-    expect(read.failures.map(({ message }) => message).join()).not.toContain("secret");
+  });
+
+  it.each<[string, Json]>([
+    ["anyOf", { anyOf: [{ pattern: "a" }, { pattern: "b" }] }],
+    ["allOf", { allOf: [{ pattern: "a" }] }],
+    ["$ref", { $ref: "#/components/schemas/Patterned" }],
+    ["not", { not: { pattern: "b" } }],
+  ])("has a string over its maxLength matched by no pattern under %s", async (_, held) => {
+    const { plan, matches } = countingMatches({ type: "string", maxLength: 3, ...held }, { Patterned: { pattern: "a" } });
+
+    await expect(paths(sendText(plan, '"aaaa"'))).resolves.toEqual([""]);
+    expect(matches()).toBe(0);
+    await expect(paths(sendText(plan, '"aaa"'))).resolves.toEqual([]);
+    expect(matches()).toBeGreaterThan(0);
+  });
+
+  it("has no item of an array its enum refuses matched by a pattern", async () => {
+    const { plan, matches } = countingMatches({ type: "array", enum: [["a"]], items: { type: "string", maxLength: 3, pattern: "a" } });
+
+    await expect(paths(sendText(plan, '["a", "a"]'))).resolves.toEqual([""]);
+    expect(matches()).toBe(0);
+    await expect(paths(sendText(plan, '["a"]'))).resolves.toEqual([]);
+    expect(matches()).toBeGreaterThan(0);
   });
 
   it.each([undefined, true, { type: "object" }, { properties: { id: { type: "integer" } } }])(
@@ -283,10 +326,9 @@ describe("the body of a request", () => {
     },
   );
 
-  it("lists at most 100 failures", async () => {
+  it("lists at most 100 inexact whole numbers", async () => {
     const text = `[${Array(150).fill("9007199254740993").join()}]`;
 
     await expect(paths(sendText(planOf(json()), text))).resolves.toHaveLength(100);
-    await expect(paths(sendText(planOf(json({ items: { type: "string" } })), text))).resolves.toHaveLength(100);
   });
 });

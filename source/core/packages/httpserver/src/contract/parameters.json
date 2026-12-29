@@ -358,7 +358,7 @@
       "expect": {"status": 204, "operation": "GET /required", "catchAll": true}
     },
     {
-      "name": "every failure of a request is listed at once",
+      "name": "every failure of the parameters is listed at once, before the first one of the body",
       "documents": ["values"],
       "catchAll": {"respond": {"status": 204}},
       "request": {
@@ -376,9 +376,7 @@
           {"in": "query", "path": "extra"},
           {"in": "header", "path": "X-Count"},
           {"in": "cookie", "path": "count"},
-          {"in": "body", "path": ""},
-          {"in": "body", "path": "/age"},
-          {"in": "body", "path": "/nick"}
+          {"in": "body", "path": ""}
         ]
       }
     }

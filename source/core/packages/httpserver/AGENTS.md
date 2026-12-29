@@ -30,8 +30,9 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 - `src/parameters/` plans at start-up how each parameter is converted, and converts and judges what a
   request sends. `src/body.ts` reads a request body within `maxBodyBytes`. `src/content.ts` is what both
   sides share of media types and JSON bodies.
-- `src/request-shape.ts` checks a request with those two, and lists every failure of a body (`allErrors`).
-  `src/response-shape.ts` checks a response, and stops at the first.
+- `src/request-shape.ts` checks a request with those two, and lists every failure of the parameters. A body
+  is judged up to its first failure, never with `allErrors`: that would run the patterns of subschemas on a string
+  over its `maxLength`. `src/response-shape.ts` checks a response, and stops at the first failure too.
 - `src/builder.ts`, `src/decorators.ts`, `src/handler.ts` and `src/server.ts` are the public surface.
 - `src/pipeline.ts` runs a request through the stages in their order; the authentication stage passes
   everything through, and authorization refuses every secured operation. `src/routing/`, `src/health/`, `src/problem.ts`,
@@ -46,7 +47,8 @@ The case files and `README.md` in `src/contract/` are copies, byte for byte, of
 `518c7935fe4e75252e0afb898df35ec953b0080c`. They are the contract both servers keep, so a case or the
 README is changed in both repositories together, never in one. These copies differ from that commit in the
 `unbounded_schema` rule: its text in the README, its cases in `startup.json`, and the `maxLength` and
-`maxItems` in the documents. Biome does not format the JSON files.
+`maxItems` in the documents. They differ too in that one failure of a body is listed: its text in the README
+and the cases with several failures in `bodies.json` and `parameters.json`. Biome does not format the JSON files.
 
 - `contract.test.ts` imports each case file by name, so a new one has to be added to its imports and
   its `files` list, or none of its cases runs.

@@ -181,7 +181,7 @@ test("HEAD answers as GET does, without the body", async () => {
   expect(await response.text()).toBe("");
 });
 
-test("a JSON body reaches the handler when its schema accepts it, and is refused with its errors otherwise", async () => {
+test("a JSON body reaches the handler when its schema accepts it, and is refused with its first failure otherwise", async () => {
   const add = (body: string) =>
     fetch(`${worker.url}/pets`, { method: "POST", headers: { "X-Server": "unsecured", "Content-Type": "application/json" }, body });
   const added = await add('{"name":"Rex","age":3}');
@@ -192,10 +192,7 @@ test("a JSON body reaches the handler when its schema accepts it, and is refused
   expect(refused.status).toBe(400);
   expect(await refused.json()).toMatchObject({
     code: "bad_request",
-    errors: [
-      { in: "body", path: "/name", message: 'does not satisfy "pattern"' },
-      { in: "body", path: "/age", message: 'does not satisfy "type"' },
-    ],
+    errors: [{ in: "body", path: "/name", message: 'does not satisfy "pattern"' }],
   });
 });
 
