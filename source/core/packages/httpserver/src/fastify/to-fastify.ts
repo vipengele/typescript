@@ -116,13 +116,19 @@ async function answer(
     outgoing.flushHeaders();
     // Node sends no byte of an answer to HEAD, so its length is not held to the body.
     const streams = length === undefined || method === "HEAD" ? [source, outgoing] : [source, exactly(length), outgoing];
+    // A disconnect closes `outgoing` before it destroys the source. A source that closes short of its end while
+    // `outgoing` is open has failed, and the code of that failure can be the one of a disconnect.
+    let sourceFailed = false;
+    source.once("close", () => {
+      sourceFailed = !outgoing.closed && !source.readableEnded;
+    });
     // A disconnect destroys the source, which cancels the body of the response.
     pipeline(streams, (error) => {
       if (!error) {
         return;
       }
       const context = failureContext(response);
-      if (error.code === "ERR_STREAM_PREMATURE_CLOSE") {
+      if (error.code === "ERR_STREAM_PREMATURE_CLOSE" && !sourceFailed) {
         logger.info(context, "response body not sent whole");
       } else {
         logger.error(context, "response body not sent whole", error);

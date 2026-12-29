@@ -816,6 +816,37 @@ describe("a failure to answer", () => {
     expect(sink.records[0]).toMatchObject({ level: "info", message: "response body not sent whole" });
   });
 
+  test.each([
+    [
+      "a Node stream destroyed without an error",
+      () => {
+        const { process } = globalThis;
+        const { Readable } = process.getBuiltinModule("node:stream");
+        const readable = new Readable({ read() {} });
+        readable.push("part");
+        setImmediate(() => readable.destroy());
+        // The DOM types leave `from` out.
+        return (ReadableStream as unknown as { from(source: AsyncIterable<unknown>): ReadableStream }).from(readable);
+      },
+    ],
+    [
+      "a stream errored with no reason",
+      () =>
+        new ReadableStream({
+          pull(controller) {
+            controller.error();
+          },
+        }),
+    ],
+  ])("a body that is %s, the client still there, is an error record", async (_, body) => {
+    const { port } = await serveLogged(async () => new Response(body()));
+
+    await exchange(port, request("GET /"));
+    await expect.poll(() => sink.records).toHaveLength(1);
+
+    expect(sink.records[0]).toMatchObject({ level: "error", message: "response body not sent whole" });
+  });
+
   test("a client that disconnects with the answer sent and the rest of its body to come leaves no record", async () => {
     const { app, port } = await serveLogged(async () => new Response("refused", { status: 413 }));
     const gone = vi.fn();
