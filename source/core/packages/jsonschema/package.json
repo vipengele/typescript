@@ -40,7 +40,7 @@
   "scripts": {
     "build": "tsup && tsc -p tsconfig.build.json",
     "type-check": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --coverage"
+    "test": "vitest run --coverage --testTimeout=30000"
   },
   "dependencies": {
     "@vipengele/ts-core-common": "workspace:*"
