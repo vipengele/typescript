@@ -1076,11 +1076,119 @@
   ],
   "max": 5,
   "open": {
+    "findings": {
+      "42618f6dc55e": {
+        "category": "correctness",
+        "comment": 5083993104,
+        "fingerprint": "42618f6dc55e",
+        "issue": "**AMBER \u2014 correctness**\n\nThe start-up check for a parameter no text can convert to looks only at the kinds the top-level schema allows. An array whose items allow only objects (or only arrays) passes, although no item text converts to an object or array. The server starts, and every request that sends the parameter is refused. If the parameter is required, the operation can never be served.\n\n**Fails when:** A document declares `{name: 'filter', in: 'query', required: true, schema: {type: 'array', maxItems: 5, items: {type: 'object'}}}`. `survey.allowed` is {array}, so no `unsupported_style` is reported and `build()` succeeds. For `?filter=x`, `readingsOf` gives only the string reading for the item, because the named type is object and there is no literal. `readArray` keeps that reading, and judging the array fails with `type`. Omitting the parameter gives 'is required'. Every request to the operation is therefore a 400. The trigger is the application's document passed to `HttpServer.builder().documents(...)`.\n\nApply the same test to the item schemas of each array plan (`prefix` and `rest`), and report `unsupported_style` when items can only be objects, arrays or null in every array choice and no scalar reading of the parameter is allowed.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 42618f6dc55e -->\n",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/parameters/plan.ts",
+        "severity": "AMBER",
+        "start_line": 75
+      },
+      "44277ea2d866": {
+        "category": "correctness:contract-divergence",
+        "comment": 5083993063,
+        "fingerprint": "44277ea2d866",
+        "issue": "**AMBER \u2014 correctness:contract-divergence**\n\nThe contract case files are documented as shared with the Go server and changed in both repositories together, and ADR-0044 calls the behaviour 'one contract with the Go server, checked by shared cases'. This change edits the cases and contract README here only, and records the divergence in the same sentence as the rule. The shared contract no longer checks parity, and ADR-0044 is left stating something untrue. Which server is right about bounds, content encoding, error listing and rounding is undecided.\n\n**Fails when:** A document with an unbounded `type: string` query parameter starts on the Go server and fails `build()` here with `unbounded_schema`. A body with several schema failures lists them all in Go and only the first here. Both suites stay green because each runs its own version of `startup.json` and `bodies.json`. Someone who refreshes the copies from Go, the documented source, silently drops the bounds, encoding and rounding cases.\n\nLand the matching contract change in the Go repository and re-copy the files. If the divergence is intended, amend ADR-0044 and keep the TypeScript-only cases in a separate file, so the shared files stay byte-identical.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 44277ea2d866 -->\n",
+        "origin": "introduced",
+        "path": ".agentic-toolkit/repo.md",
+        "severity": "AMBER",
+        "start_line": 259
+      },
+      "b0391b3ff489": {
+        "category": "security:denial-of-service",
+        "comment": 5083993076,
+        "fingerprint": "b0391b3ff489",
+        "issue": "**AMBER \u2014 security:denial-of-service**\n\nThe change loosens the condition on the accepted pattern-cost risk. At the base the risk held only as long as the HTTP server judged no request by its schemas. Now an anonymous request reaches the patterns, and the row accepts what the new start-up check leaves open, including the sum of many strings each within its bound. `checkBounds` requires a maxLength per string or name and a maxItems per array, but nothing for the number of members of an object. A document that passes the default start-up check can therefore still let one request block the thread for seconds. The harm falls on every other caller of that isolate, which answers nobody meanwhile. The owner should confirm the wider acceptance.\n\n**Fails when:** The body schema of an unsecured operation is `{\"type\":\"object\",\"propertyNames\":{\"maxLength\":2000},\"patternProperties\":{\"a{1000}b\":{}}}`. build() accepts it: missingBounds in document/check-bounds.ts is satisfied by the propertyNames maxLength and never asks for a maxProperties. An anonymous client posts one 1 MiB object of about 500 distinct names, each close to 2,000 characters and mostly `a`. Every name passes propertyNames, and evaluate.ts line 281 then runs the pattern on each. A name that does not match is not a refusal, so the judging does not stop early. The total text matched is about 1 MiB, for which docs/guides/httpserver.md gives about 13 s for `a{1000}b`. Adding one member such as `\"n\":0.10000000000000000001` makes judgeRounded judge the whole body again, about doubling that. I took the timing from the guide and did not measure it.\n\nHave the owner confirm the widened row. Otherwise close the gap in the existing check: in missingBounds (httpserver/src/document/check-bounds.ts), also report an `unbounded_schema` for an object whose patternProperties, additionalProperties or unevaluatedProperties apply a pattern to its members without a maxProperties in the same schema.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 b0391b3ff489 -->\n",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "severity": "AMBER",
+        "start_line": 172
+      },
+      "d8001bd429b0": {
+        "category": "security:denial-of-service",
+        "comment": 5083993099,
+        "fingerprint": "d8001bd429b0",
+        "issue": "**AMBER \u2014 security:denial-of-service**\n\nThe change adds a new accepted risk for its own behaviour. With the default limit, any anonymous caller of an open operation can make one 1 MiB JSON body cost over 100 MB of a 128 MB Worker isolate. At the base no request body was read, so no caller could cause this. The people harmed are the other callers whose in-flight requests share the isolate. Under the threat-model review note, the edit does not settle the risk for this change; the owner has to confirm it in review. The default itself (DEFAULT_MAX_BODY_BYTES in httpserver/src/builder.ts) leaves almost no headroom. Overlaps with the performance axis.\n\n**Fails when:** An application keeps the default maxBodyBytes and serves an unsecured POST operation with a JSON body, as `addPet` in docs/guides/httpserver.md does. An anonymous client sends a body just under 1 MiB made of very small values, e.g. `{\"a\":[[],[],[],...]}`. It enters at cloudflare/to-worker.ts:16 and reaches readJsonBody in body.ts. There readJsonBytes builds one node per value, and judge and judgeRounded walk them all. The document's own figure is up to 111 MB in Node and an 80 MB heap in workerd for one body. The client repeats this in parallel, so the converted values held by waiting handlers and the application's own heap add to the peak. The isolate passes 128 MB and is terminated, and every other request it was serving fails. The unconfirmed step is the actual termination: I did not run it in workerd.\n\nHave the owner explicitly confirm this row. Otherwise lower DEFAULT_MAX_BODY_BYTES in httpserver/src/builder.ts so the worst-case body leaves real headroom in a 128 MB isolate, and let applications raise it through the existing `maxBodyBytes` option.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 d8001bd429b0 -->\n",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "severity": "AMBER",
+        "start_line": 173
+      },
+      "f65a5d7b8da3": {
+        "category": "security:threat-model-accepted-risk",
+        "comment": 5083993089,
+        "fingerprint": "f65a5d7b8da3",
+        "issue": "**AMBER \u2014 security:threat-model-accepted-risk**\n\nThe change adds a newly accepted risk to the threat model: any untrusted caller may make the server spend over 100 MB on one default-sized JSON body, near a Worker's whole 128 MB. It also rewrites the `pattern` row's condition that the HTTP server judges no request by its schemas, so that cost is now reachable by callers. The review note on threat-model edits asks the owner to confirm any newly accepted risk. The text claims 'the owner confirmed the default of 1 MiB', but that claim is part of the edit under review. The harm is loss of availability: the isolate runs out of memory and other callers' requests in it fail.\n\n**Fails when:** An anonymous client sends two concurrent POSTs of 1 MiB of very small JSON values to any open operation with a JSON body, on a Worker built with defaults (toWorker, httpserver/src/cloudflare/to-worker.ts:14, into readBody). By the row's own figures one body takes up to 111 MB in Node or an 80 MB heap in workerd, and bodies held in one isolate add up. Two together pass 128 MB, the isolate is killed, and every request in it is lost. `DEFAULT_MAX_BODY_BYTES` is 1 MiB, and nothing bounds how many bodies are checked at once.\n\nHave the owner explicitly confirm both this row and the widened `pattern` row. Otherwise lower the default `maxBodyBytes` so that a few concurrent worst-case bodies fit in a 128 MB isolate, and let applications raise it.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 f65a5d7b8da3 -->\n",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "severity": "AMBER",
+        "start_line": 173
+      }
+    },
     "head": "c6e7ed4e75894434406a47fdfe8ed11e2af9c37f",
+    "locks": {
+      "42618f6dc55e": {
+        "category": "correctness",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "44277ea2d866": {
+        "category": "correctness:contract-divergence",
+        "finding": "yes",
+        "needs": "",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "5efe3ef43e0e": {
+        "category": "correctness:documentation",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      },
+      "a5d3c474a591": {
+        "category": "correctness:documentation",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "GREEN"
+      },
+      "b0391b3ff489": {
+        "category": "security:denial-of-service",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "d8001bd429b0": {
+        "category": "security:denial-of-service",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "f65a5d7b8da3": {
+        "category": "security:threat-model-accepted-risk",
+        "finding": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      }
+    },
     "pass": 4,
     "review_base": "7347350cdec008b806b588b4358a666de166b942",
     "started": "2026-12-29T09:16:23Z",
-    "step": "pass"
+    "step": "pass",
+    "violations": [
+      {
+        "at": "2026-12-29T09:18:08Z",
+        "errors": [
+          "d8001bd429b0: dismissed as an accepted risk with no origin_base to compare its evidence against; the phase recorded none",
+          "f65a5d7b8da3: dismissed as an accepted risk with no origin_base to compare its evidence against; the phase recorded none"
+        ],
+        "head": "a637e2a049b27ae101391967adf4284e8dc28f4b"
+      }
+    ]
   },
   "phase": "pr",
   "steps": [
