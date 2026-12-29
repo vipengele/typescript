@@ -786,16 +786,74 @@
       "path": "source/core/packages/httpserver/src/boundary/cors.ts",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:documentation",
+      "commit": "5baa25059d5365d6e71472d438b3d68e177a2aea",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:documentation",
+        "failure_scenario": "An application copies the guide's `bearerAuthenticator` example. A caller sends `Authorization: Bearer <expired token>`, `google.verify` resolves to `{ ok: false, reason }`, and the example calls `logger.warn(ctx, \"token refused\", { reason })`. `warn` forwards its third argument as the error (logger.ts:220-221) and emit.ts:116 runs `serializeError` on it. The record has an `error` made from the plain object and no `reason` attribute.",
+        "fingerprint": "bf913fe8a1a4",
+        "issue": "The authentication example passes the attributes object as the third argument of `logger.warn`, but that parameter is `error`; attributes come fourth (source/core/packages/observability/src/logger/logger.ts:88, `warn(ctx, message, error?, attributes?)`). An application that copies this example records every refused token as a serialized error and has no `reason` attribute, so its logs cannot be filtered by refusal reason and error-based alerts fire on ordinary refusals. The code type-checks because `error` is `unknown`, so nothing tells the author.",
+        "origin": "introduced",
+        "path": "docs/guides/httpserver.md",
+        "reviewed_head": "0f597de1ba45f6cfc10ac59c044273df617e02f8",
+        "roots": [
+          5086563093
+        ],
+        "severity": "AMBER",
+        "start_line": 250
+      },
+      "fingerprint": "bf913fe8a1a4",
+      "fix_files": [
+        "docs/guides/httpserver.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 250,
+      "loses": "Whoever copies the example logs refusals without the reason attribute.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "docs/guides/httpserver.md",
+      "reachable_by": "docs/guides/httpserver.md:250",
+      "reason": "The example passes attributes as the fourth argument.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: a documentation example",
+      "tracked": null
+    },
+    {
+      "category": "correctness:documentation",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "4340c31d0238",
+      "fix_files": [],
+      "line": 13,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 5,
+      "path": "source/core/packages/httpserver/README.md",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "0f597de1ba45f6cfc10ac59c044273df617e02f8",
-    "pass": 5,
-    "review_base": "11484213fef802e0c28ecddfd3d5e3f1ded22020",
-    "started": "2026-12-29T13:47:11Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "81bae0c25dcbad12f0f35abf27a46c4c5e1d7687",
   "phase": "pr",
   "steps": [
@@ -866,6 +924,21 @@
       "head_before": "11484213fef802e0c28ecddfd3d5e3f1ded22020",
       "pass": 4,
       "recorded": "2026-12-29T13:47:03Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "5baa25059d5365d6e71472d438b3d68e177a2aea"
+      ],
+      "fingerprints": [
+        "bf913fe8a1a4"
+      ],
+      "head_after": "5baa25059d5365d6e71472d438b3d68e177a2aea",
+      "head_before": "0f597de1ba45f6cfc10ac59c044273df617e02f8",
+      "pass": 5,
+      "recorded": "2026-12-29T13:51:11Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
