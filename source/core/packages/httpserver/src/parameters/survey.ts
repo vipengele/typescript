@@ -9,7 +9,10 @@ export const MAX_ARRAYS = 16;
 export type ItemSchemas = {
   readonly prefix: readonly ReadonlySet<Schema>[];
   readonly rest: ReadonlySet<Schema>;
-  /** The smallest `maxItems` of the schemas that apply together, infinite without one. */
+  /**
+   * The smallest limit of the schemas that apply together, infinite without one. A schema limits the items by
+   * `maxItems`, by the longest array of its `enum` and by the array of its `const`.
+   */
   readonly maxItems: number;
 };
 
@@ -87,9 +90,10 @@ export class Surveyor {
 
     const written = this.#written.get(schema);
     const constant = own(written, "const");
-    const values = [own(written, "enum") as unknown[] | undefined, constant === undefined ? undefined : [constant]]
-      .filter((list) => list !== undefined)
-      .map((list) => new Set(list.map(typeOfValue)));
+    const listed = [own(written, "enum") as unknown[] | undefined, constant === undefined ? undefined : [constant]].filter(
+      (list) => list !== undefined,
+    );
+    const values = listed.map((list) => new Set(list.map(typeOfValue)));
 
     const allowed = intersection([
       EVERY_KIND,
@@ -102,7 +106,7 @@ export class Surveyor {
       named: union([type ?? NONE, ...parts.map((part) => part.named)]),
       implied: union([...values, hasNumericKeyword(schema) ? NUMBER : NONE, ...parts.map((part) => part.implied)]),
       allowed,
-      arrays: allowed.has("array") ? factors.reduce<Arrays>((all, factor) => this.#both(all, factor), [itemsOf(schema)]) : [],
+      arrays: allowed.has("array") ? factors.reduce<Arrays>((all, factor) => this.#both(all, factor), [itemsOf(schema, listed)]) : [],
     };
   }
 
@@ -162,8 +166,18 @@ function kindsOf(types: ReadonlySet<JsonType>): ReadonlySet<Kind> {
   return new Set(Array.from(types, (type) => (type === "integer" ? "number" : type)));
 }
 
-function itemsOf({ prefixItems = [], items, maxItems = NO_ITEMS.maxItems }: SchemaObject): ItemSchemas {
-  return { prefix: prefixItems.map(only), rest: items === undefined ? NONE : only(items), maxItems };
+/** `listed` holds the values of the schema's `enum` and that of its `const`, each where it has one. */
+function itemsOf(
+  { prefixItems = [], items, maxItems = NO_ITEMS.maxItems }: SchemaObject,
+  listed: readonly (readonly unknown[])[],
+): ItemSchemas {
+  const limit = listed.reduce((smallest, values) => Math.min(smallest, longestArray(values)), maxItems);
+  return { prefix: prefixItems.map(only), rest: items === undefined ? NONE : only(items), maxItems: limit };
+}
+
+/** The length of the longest array among the values. */
+function longestArray(values: readonly unknown[]): number {
+  return values.filter(Array.isArray).reduce((longest, array) => Math.max(longest, array.length), 0);
 }
 
 /** The set of one schema, or of none for `true`. A schema that is but a reference is the one it refers to. */

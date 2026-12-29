@@ -336,6 +336,26 @@ describe("an array over the maxItems of its choice of branches", () => {
     expect(valueBy({ anyOf: [{ type: "array", maxItems: 0 }, { type: "string" }] }, "a,b")).toBe(REFUSED);
     expect(valueBy({ anyOf: [{ type: "array", maxItems: 0 }, { type: "string" }] }, "ab")).toBe("ab");
   });
+
+  it.each<[string, unknown]>([
+    ["an enum beside its items", { type: "array", items, enum: [[], ["a"], "a"] }],
+    ["a const beside its items", { type: "array", items, const: ["a"] }],
+    ["an enum under a larger maxItems", { type: "array", maxItems: 5, items, enum: [["a"]] }],
+    ["a maxItems under an enum of longer arrays", { type: "array", maxItems: 1, items, enum: [["a"], ["a", "a"]] }],
+    ["an enum under allOf", { type: "array", items, allOf: [{ enum: [["a"]] }] }],
+    ["an enum of every branch", { type: "array", items, anyOf: [{ enum: [["a"]] }, { const: ["a"] }] }],
+  ])("is refused without an item being judged, where the longest array is that of %s", (_, schema) => {
+    expect(readHeader(schema, "a", "a")).toEqual({ refusal: expect.any(String), matches: 0 });
+    expect(readHeader(schema, "a")).toEqual({ refusal: undefined, matches: expect.toSatisfy((count: number) => count > 0) });
+  });
+
+  it("is judged up to the longest array of an enum", () => {
+    const schema = { type: "array", items, enum: [["a", "a"], ["a"]] };
+
+    expect(readHeader(schema, "a").refusal).toBeUndefined();
+    expect(readHeader(schema, "a", "a").refusal).toBeUndefined();
+    expect(readHeader(schema, "a", "a", "a")).toEqual({ refusal: expect.any(String), matches: 0 });
+  });
 });
 
 describe("a parameter of the query", () => {

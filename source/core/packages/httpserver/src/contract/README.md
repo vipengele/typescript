@@ -107,7 +107,7 @@ are one, and more than 16 are an `unsupported_style`. The value is the first arr
 text of a single item, read as a value that is no array.
 
 An array with more items than its choice of branches allows is not tried, and none of its items is judged. A
-choice allows as many as the smallest `maxItems` of the schemas that apply together, and choices that are one
+choice allows as many as the smallest `maxItems` (the longest array of an `enum` or a `const` counting as one) of the schemas that apply together, and choices that are one
 as many as the largest of theirs.
 
 Nothing else is tried, so these are refused although the document allows them:
