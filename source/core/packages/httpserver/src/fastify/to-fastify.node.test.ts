@@ -1,8 +1,9 @@
 import type { Socket } from "node:net";
 import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
+import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ServerRequest } from "../pipeline";
-import { toFastify } from "./index";
+import { type ToFastifyOptions, toFastify } from "./index";
 import { selfSigned } from "./tls.test-support";
 
 type Handle = (request: ServerRequest) => Promise<Response>;
@@ -762,11 +763,11 @@ describe("a failure to answer", () => {
   const failure = () => Object.assign(new Error("upstream failed"), { config: { headers: { authorization: secret } } });
 
   /** A served `handle` whose adapter writes to `sink`, and everything Fastify's own logger writes. */
-  async function serveLogged(handle: Handle) {
+  async function serveLogged(handle: Handle, options?: ToFastifyOptions) {
     const written: string[] = [];
     const app = toFastify(
       { handle, definition: { logger } },
-      { logger: { level: "trace", stream: { write: (line: string) => written.push(line) } } },
+      { ...options, logger: { level: "trace", stream: { write: (line: string) => written.push(line) } } },
     );
     apps.push(app);
     await app.listen({ port: 0, host: "127.0.0.1" });
@@ -827,6 +828,28 @@ describe("a failure to answer", () => {
     expect(JSON.stringify(record)).not.toContain("s3cr3t");
     expect(written.join("")).toContain("incoming request");
     expect(written.join("")).not.toMatch(/s3cr3t|upstream failed/);
+  });
+
+  test("an application's clientErrorHandler is not given the error of a body that fails", async () => {
+    const error = failure();
+    const errors: Error[] = [];
+    const { port, written } = await serveLogged(async () => new Response(failing(error)), {
+      clientErrorHandler(this: FastifyInstance, given, socket) {
+        errors.push(given);
+        this.log.info({ err: given }, "client error");
+        socket.destroy();
+      },
+    });
+
+    // Resolves only once the connection is closed.
+    await exchange(port, request("GET /"));
+    await expect.poll(() => sink.records).toHaveLength(1);
+
+    expect(errors).not.toContain(error);
+    expect(written.join("")).not.toMatch(/s3cr3t|upstream failed/);
+    expect(sink.records[0]).toMatchObject({ level: "error", message: "response body not sent whole" });
+    expect(JSON.stringify(sink.records[0])).toContain("upstream failed");
+    expect(JSON.stringify(sink.records[0])).not.toContain("s3cr3t");
   });
 
   test("a rejecting handle is an error record, its secrets redacted and nothing in Fastify's log", async () => {

@@ -124,6 +124,10 @@ async function answer(
     source.once("close", () => {
       sourceFailed = !outgoing.closed && !source.readableEnded;
     });
+    // Node hands an error given to `destroy` to the server's `clientError` listeners, among them an application's
+    // handler, which would log the source's error unredacted.
+    const { destroy } = outgoing;
+    outgoing.destroy = () => destroy.call(outgoing);
     // A disconnect destroys the source, which cancels the body of the response.
     pipeline(streams, (error) => {
       if (!error) {
