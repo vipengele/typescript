@@ -1,6 +1,6 @@
 # Using `@vipengele/ts-core-httpserver`
 
-A guide to serving an OpenAPI 3.1 document from a Worker. The server answers the operations the document
+A guide to serving an OpenAPI 3.1 document from a Cloudflare Worker or a Fastify instance. The server answers the operations the document
 declares and its two health paths, refuses every request the document does not allow, and turns every
 response the document does not allow into a 500. The
 [package README](../../source/core/packages/httpserver/README.md) is the reference for every option,
@@ -139,14 +139,13 @@ and nothing checks the claim against it.
 
 `GET` also answers `HEAD` where the path declares no `HEAD`.
 
-## The Worker
+## The server
 
-`worker.ts` is the entry point of the Worker:
+The server is the same on both hosts. `server.ts`:
 
 ```ts
 import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { type HttpRequest, HttpServer } from "@vipengele/ts-core-httpserver";
-import { toWorker } from "@vipengele/ts-core-httpserver/cloudflare";
 import { createConsoleSink, Logging } from "@vipengele/ts-core-observability/logger";
 import { document } from "./document";
 import { Pets } from "./pets";
@@ -160,22 +159,82 @@ async function storePhoto(_ctx: ExecutionContext, { path, body }: HttpRequest<{ 
   return { status: 204 };
 }
 
-const server = HttpServer.builder()
+export const server = HttpServer.builder()
   .documents(document)
   .controllers(new Pets())
   .handler("PUT", "/pets/{id}/photo", storePhoto)
   .allowedHosts("pets.example.com")
   .build();
-
-export default toWorker(server);
 ```
 
 `build()` throws an `HttpServerStartupError` that lists every problem of the documents and handlers, such as
 an operation without a handler. With several documents, `documents(a, b)` serves the operations of all.
 
+## The Worker
+
+`worker.ts` is the entry point of the Worker:
+
+```ts
+import { toWorker } from "@vipengele/ts-core-httpserver/cloudflare";
+import { server } from "./server";
+
+export default toWorker(server);
+```
+
+## Fastify
+
+`toFastify` needs the optional peer `fastify`, version 5:
+
+```sh
+pnpm add fastify
+```
+
+`main.ts` is the entry point of the process. The application calls `listen` and `close`:
+
+```ts
+import { toFastify } from "@vipengele/ts-core-httpserver/fastify";
+import { server } from "./server";
+
+const app = toFastify(server, { requestTimeout: 60_000, keepAliveTimeout: 10_000 });
+
+process.once("SIGTERM", () => void app.close());
+await app.listen({ port: 3000, host: "0.0.0.0" });
+```
+
+The second argument holds Fastify's options, without `rewriteUrl` and `return503OnClosing`, which the adapter
+sets. Timeouts are among them, and so is TLS: `https` serves HTTP/1.1 over TLS. The adapter does not serve
+HTTP/2.
+
+```ts
+const app = toFastify(server, { https: { key, cert } });
+```
+
+- Every request goes to the server. Routes, hooks and body parsers added to the instance never run, so
+  `maxBodyBytes` limits a body, not Fastify's `bodyLimit`.
+- With Fastify's logger on (`logger: true`), its request log shows every URL as `/`. The server's own
+  [`http request` record](#logs-and-traces) has the path.
+- The URL reaches the server as sent: a path is matched as written, not normalized, so `/a/../b` names no path
+  of a document that declares `/b`. Where a Cloudflare zone's URL normalization applies before a Worker runs,
+  the Worker may see another URL (not verified).
+
+### What the host answers itself
+
+Node and Fastify answer some requests before the adapter sees them. Such an answer is not problem details,
+carries no Request ID and leaves no access record:
+
+| Request | Status | Body |
+|---|---|---|
+| A method the parser does not know, or one in lower case | 400 | `{"error":"Bad Request","message":"Client Error","statusCode":400}` |
+| A space in the target | 400 | The same. |
+| Both `Content-Length` and `Transfer-Encoding: chunked` | 400 | The same. |
+| Headers over 16 KiB | 431 | `{"error":"Request Header Fields Too Large","message":"Exceeded maximum allowed HTTP header size","statusCode":431}` |
+| No `Host` | 400 | Empty. |
+| An `Expect` other than `100-continue` | 417 | Empty. |
+| `CONNECT` | none | The connection closes with no answer. |
+
 ## Hosts and origins
 
-`allowedHosts` names the hosts the Worker is reached by, its `workers.dev` name included:
+`allowedHosts` names the hosts the server is reached by, a Worker's `workers.dev` name included:
 
 ```ts
 HttpServer.builder().allowedHosts("pets.example.com", "pets.example.workers.dev");

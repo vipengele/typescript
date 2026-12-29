@@ -1,8 +1,8 @@
 # @vipengele/ts-core-httpserver
 
 An HTTP server that binds OpenAPI 3.1 documents to handlers. Entry points: `.` (`HttpServer`, the
-decorators, types and errors), `./cloudflare` (`toWorker`) and `./otel` (`serverTracing`). The package
-is published to npm. Run commands from `source/core`
+decorators, types and errors), `./cloudflare` (`toWorker`), `./fastify` (`toFastify`) and `./otel`
+(`serverTracing`). The package is published to npm. Run commands from `source/core`
 (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`, `pnpm format:check`). ADR-0044,
 ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 
@@ -21,6 +21,7 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 - The handler of a secured operation runs only after the authenticator establishes a caller and the
   authorizer answers `true`.
 - `@opentelemetry/api` is imported only under `src/otel/`, and the root does not re-export it.
+- `fastify` is an optional peer, imported only under `src/fastify/`, and the root does not re-export it.
 - The only dependencies are `@vipengele/ts-core-common`, `-jsonschema`, `-observability` and `-redaction`,
   resolved through their built `dist/`. Tests also use `-http`.
 
@@ -43,6 +44,7 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
   origin checks and CORS; `src/security/` the authentication and authorization stages, `Authenticator`,
   `Authorizer`, `bearerAuthenticator` and the query keys of `apiKey` schemes. `src/routing/`, `src/health/`,
   `src/problem.ts`, `src/request-context.ts` and `src/access-log.ts` are the rest it calls.
+- `src/cloudflare/` and `src/fastify/` are the host adapters.
 - `tsup.config.ts` has one entry per export and `package-exports.test.ts` fails when an `exports` key
   and a tsup entry disagree.
 
@@ -61,8 +63,11 @@ and the documents `numbers` and their cases in `bodies.json` and `parameters.jso
 - `files.test-support.ts` imports each case file by name, so a new one has to be added to its imports and
   its `contents`, or none of its cases runs.
 - `cases.test-support.ts` rejects a member the README does not name.
-- Every case has to pass, in the runtime of the tests (`contract.test.ts`) and in workerd
-  (`src/cloudflare/workerd.node.test.ts`), which run it through `runCase` with a different `Send`.
+- Every case has to pass in the runtime of the tests (`contract.test.ts`), in workerd
+  (`src/cloudflare/workerd.node.test.ts`) and over a socket through the Fastify adapter
+  (`src/fastify/contract.node.test.ts`), which run it through `runCase`, each with its own `Send`.
+- `wire.test-support.ts` holds the cases of what a host does to a request before the server reads it. Every
+  host adapter answers them alike: they run in workerd and over a socket, and each has to pass in both.
 - `server.test-support.ts` builds the server of a case. The Worker bundles it and `files.test-support.ts`,
   so neither imports a test library or a value of this package's sources.
 - `SUPPORTED_SERVER_MEMBERS` in `runner.test-support.ts` names the `server` members the builder is
@@ -74,6 +79,6 @@ and the documents `numbers` and their cases in `bodies.json` and `parameters.jso
   untouched.
 - `src/cloudflare/workerd.node.test.ts` runs the built package in the `workerd` binary without
   compatibility flags, and `src/otel/isolation.node.test.ts` bundles the built entry points without
-  `@opentelemetry/api`. Both need `dist/`: `turbo.json` makes `test` depend on `build`.
+  `@opentelemetry/api`, as `src/fastify/isolation.node.test.ts` does without `fastify`. All three need `dist/`: `turbo.json` makes `test` depend on `build`.
   `src/workerd.test-support.ts` starts `workerd`, and sends it a request with its target and `Host` as
   written, which `fetch` does not.

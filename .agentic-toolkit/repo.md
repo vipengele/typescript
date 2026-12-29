@@ -258,7 +258,9 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     where either is missing, and a 403 `forbidden` otherwise. With an authenticator or any secured operation,
     unknown paths and undeclared methods are 401 to a caller without credentials. `/livez` and `/readyz` need no credentials. Each request has a Unit of Work continuing the
     three inbound correlation headers, a Request ID and one `info` access record. `./cloudflare`'s
-    `toWorker(server)` returns `{ fetch }`; `./otel`'s `serverTracing()` opens one server span per
+    `toWorker(server)` returns `{ fetch }`; `./fastify`'s `toFastify(server, options?)` returns a Fastify instance
+    that hands every request, its URL as sent, to the server, so a route, hook or body parser added to it never
+    runs, and the application calls `listen` and `close`; `fastify` (^5) is an optional peer; `./otel`'s `serverTracing()` opens one server span per
     request, in a new trace linked to the caller's unless `continueTrace` is set, with
     `@opentelemetry/api` an optional peer. Its contract cases in `src/contract/` are
     copied from the Go server and changed in both repositories together. The copies currently differ from the Go
