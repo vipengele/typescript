@@ -1,0 +1,57 @@
+{
+  "core-auth": {
+    "covered": 128,
+    "total": 128,
+    "producer": "vitest 5.0.0, @vitest/coverage-v8 5.0.0"
+  },
+  "core-common": {
+    "covered": 1264,
+    "total": 1264,
+    "producer": "vitest 5.0.0, @vitest/coverage-v8 5.0.0"
+  },
+  "core-config": {
+    "covered": 301,
+    "total": 301,
+    "producer": "vitest 5.0.0, @vitest/coverage-v8 5.0.0"
+  },
+  "core-host": {
+    "covered": 191,
+    "total": 191,
+    "producer": "vitest 5.0.0, @vitest/coverage-v8 5.0.0"
+  },
+  "core-http": {
+    "covered": 1620,
+    "total": 1620,
+    "producer": "vitest 5.0.0, @vitest/coverage-v8 5.0.0"
+  },
+  "core-httpserver": {
+    "covered": 1215,
+    "total": 1215,
+    "producer": "vitest 5.0.0, @vitest/coverage-v8 5.0.0"
+  },
+  "core-jsonschema": {
+    "covered": 1047,
+    "total": 1047,
+    "producer": "vitest 5.0.0, @vitest/coverage-v8 5.0.0"
+  },
+  "core-observability": {
+    "covered": 3282,
+    "total": 3282,
+    "producer": "vitest 5.0.0, @vitest/coverage-v8 5.0.0"
+  },
+  "core-openapi-client": {
+    "covered": 227,
+    "total": 227,
+    "producer": "vitest 5.0.0, @vitest/coverage-v8 5.0.0"
+  },
+  "core-redaction": {
+    "covered": 519,
+    "total": 519,
+    "producer": "vitest 5.0.0, @vitest/coverage-v8 5.0.0"
+  },
+  "core-resilience": {
+    "covered": 704,
+    "total": 704,
+    "producer": "vitest 5.0.0, @vitest/coverage-v8 5.0.0"
+  }
+}
