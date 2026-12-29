@@ -204,7 +204,7 @@ gives `{ tag: ["small", "brown"], limit: 5 }`.
 
 ### Large integers
 
-Send integers beyond 2^53 as strings, and declare them `type: string`. **Always give an ID parameter
+Send integers beyond 2^53 as strings, and declare them `type: string`. **Always give an ID parameter whose values can exceed 2^53
 `type: string`.**
 
 In a JSON body, a whole number written with digits only that a JavaScript number cannot hold exactly, such as

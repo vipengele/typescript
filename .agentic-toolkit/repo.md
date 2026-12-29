@@ -235,7 +235,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     (ADR-0044, ADR-0047). It is `"private": true`, so the release workflow does not publish it.
     `HttpServer.builder()` takes already parsed `documents`, decorated `controllers` (`GET` through
     `OPTIONS`, both decorator dialects), `handler(method, path, fn)`, `catchAll`, `liveness` and
-    `readiness` checks, `maxBodyBytes`, `bodyTimeoutMs` (30 s by default) (1 MiB by default), `logger` and `tracing`; `build()` throws `HttpServerStartupError`
+    `readiness` checks, `maxBodyBytes` (1 MiB by default), `bodyTimeoutMs` (30 s by default), `logger` and `tracing`; `build()` throws `HttpServerStartupError`
     (`httpserver.startup`) listing every problem of the documents and handlers, among them an `unbounded_schema`
     for each schema of a parameter or a JSON request body with the type `string` or a `pattern`
     and no `maxLength`, with the type `array`, or no type and a keyword for items, and no `maxItems`, or with a
