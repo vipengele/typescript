@@ -553,9 +553,8 @@ instance, is a 500 whose record has the keyword `utf-8`, whatever its `Content-E
 host.
 
 `fetch` decodes a compressed body but keeps the headers that describe the compressed one. A handler that passes
-such a `Response` on has to remove `Content-Encoding` and `Content-Length`, in a copy of its headers. The
-[Fastify adapter](#fastify) leaves out `Content-Length` itself, but in an answer to `HEAD` and in a 304.
-Over HTTP/1.0 it leaves it out beside a `Content-Encoding`.
+such a `Response` on has to remove `Content-Encoding` and `Content-Length`, in a copy of its headers: a
+`Content-Length` left in is [sent over HTTP/1.0](#fastify), and the body is cut off at it.
 
 A JSON body is held in memory to be checked, a `Response` that streams one included. Other media types stream
 through unread.
