@@ -348,6 +348,10 @@ as [below](#logs-and-traces). These are easy to miss:
 - An operation without `responses` answers 500 to everything but problem details.
 - A redirect or a 304 needs its status in the document too.
 
+The server decodes no response, so a JSON body has to be uncompressed: one the handler compressed, with gzip for
+instance, is a 500 whose record has the keyword `utf-8`, whatever its `Content-Encoding`. Leave compression to the
+host.
+
 A JSON body is held in memory to be checked, a `Response` that streams one included. Other media types stream
 through unread.
 

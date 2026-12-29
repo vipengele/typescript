@@ -101,6 +101,14 @@ describe("createResponseCheck", () => {
     expect(await refusal(response)).toEqual(expected);
   });
 
+  it("refuses a JSON body the handler compressed, whatever its Content-Encoding", async () => {
+    const compressed = () => new Blob(['{"id":1}']).stream().pipeThrough(new CompressionStream("gzip"));
+    const encoded = new Response(compressed(), { headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" } });
+
+    expect(await refusal(encoded)).toEqual(["utf-8", ""]);
+    expect(await refusal(answer(200, "application/json", compressed()))).toEqual(["utf-8", ""]);
+  });
+
   it.each<[string, Response, [string, string] | undefined]>([
     ["takes headers with a declared type", answer(200, "application/json"), undefined],
     ["takes headers without a type", answer(200, undefined), undefined],

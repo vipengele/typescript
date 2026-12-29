@@ -19,7 +19,7 @@ const RESPONSE_REFUSED_CODE = "httpserver.response";
  * - `content`: a body where the response declares no content.
  * - `content-type`: a media type the response does not declare.
  * - `utf-8`, `json`, `repeated-name`, `depth`: a JSON body that is not UTF-8, not JSON, repeats a name,
- *   or nests more than 1000 levels.
+ *   or nests more than 1000 levels. No response is decoded, so a JSON body the handler compressed is `utf-8`.
  *
  * `location` is the JSON Pointer in the body of what is refused, and empty for the whole of it. A member
  * name the schemas of the document do not declare is `*` in it, since a name of the response can be data, as
