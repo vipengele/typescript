@@ -208,6 +208,9 @@ otherwise.
 `maxBodyBytes(bytes)` sets the largest request body, 1 MiB by default. The body is held in memory whole
 before the handler runs, so a handler cannot stream it.
 
+Checking a JSON body takes far more memory than its bytes: one of 1 MiB made of very small values can take
+over 100 MB, close to the 128 MB of a Worker. Set a lower limit where the bodies are small.
+
 ```ts
 HttpServer.builder().maxBodyBytes(5 * 1024 * 1024);
 ```
