@@ -204,7 +204,7 @@ builder
   response examples. The body is the value of a JSON one, and the bytes of any other.
 - A request that does not match its operation is refused before the handler runs. A JSON body is checked
   against its schema, of any other only the media type. The body of a request to a secured operation is
-  not read.
+  read only after the authorizer lets the caller through.
 - No body is decoded. One with a `Content-Encoding` other than `identity` is refused, unless the operation
   declares `Content-Encoding` as a header parameter; the handler then gets the bytes as they were sent.
 - A body is held in memory whole, up to `maxBodyBytes`. The query and the headers are bounded by the host
