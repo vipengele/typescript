@@ -247,7 +247,7 @@ const logger = Logging.logger("pets.auth");
 const authenticator = bearerAuthenticator(async (ctx, token) => {
   const result = await google.verify(token);
   if (!result.ok) {
-    logger.warn(ctx, "token refused", { reason: result.reason });
+    logger.warn(ctx, "token refused", undefined, { reason: result.reason });
     return undefined;
   }
   // `sub` is an opaque ID. It is on every record of the request, so an email address does not belong here.
