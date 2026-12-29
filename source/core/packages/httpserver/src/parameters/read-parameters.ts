@@ -133,13 +133,15 @@ function convert(plan: ParameterPlan, sent: readonly string[]): JsonNode | strin
     }
     refusal ??= judgement.failures[0]?.message;
   }
-  return refusal ?? "is a number out of the range that is read";
+  const crowded = arrays.some(({ maxItems }) => texts.length > maxItems);
+  return refusal ?? (crowded ? 'does not satisfy "maxItems"' : "is a number out of the range that is read");
 }
 
 /** The values to judge, in their order: the arrays, then what a single text is by itself. */
 function* candidatesOf(value: TextPlan, arrays: readonly ArrayPlan[], texts: readonly string[]): Iterable<JsonNode> {
   for (const plan of arrays) {
-    const array = readArray(plan, texts);
+    // Ahead of its items, each of which costs the time its patterns take.
+    const array = texts.length > plan.maxItems ? undefined : readArray(plan, texts);
     if (array !== undefined) {
       yield array;
     }

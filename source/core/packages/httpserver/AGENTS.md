@@ -48,7 +48,8 @@ The case files and `README.md` in `src/contract/` are copies, byte for byte, of
 README is changed in both repositories together, never in one. These copies differ from that commit in the
 `unbounded_schema` rule: its text in the README, its cases in `startup.json`, and the `maxLength` and
 `maxItems` in the documents. They differ too in that one failure of a body is listed: its text in the README
-and the cases with several failures in `bodies.json` and `parameters.json`. Biome does not format the JSON files.
+and the cases with several failures in `bodies.json` and `parameters.json`; and in the text of the README on a
+parameter with more items than a `maxItems`, of which no array is tried. Biome does not format the JSON files.
 
 - `contract.test.ts` imports each case file by name, so a new one has to be added to its imports and
   its `files` list, or none of its cases runs.

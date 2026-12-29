@@ -188,7 +188,8 @@ gives `{ tag: ["small", "brown"], limit: 5 }`.
   Another style fails start-up, as does a parameter described by `content` or one whose schema allows only
   objects.
 - An array in a cookie needs `explode: false`.
-- The `anyOf` and `oneOf` of one parameter can allow at most 16 arrays with different items.
+- The `anyOf` and `oneOf` of one parameter can allow at most 16 arrays with different items. One with more items
+  than its `maxItems` is passed over before an item is checked.
 - A query parameter the operation does not declare is a 400.
 - Where commas separate the items of an array, write a comma inside an item as `%2C` in the path or the
   query. In a header or a cookie an item cannot hold one.

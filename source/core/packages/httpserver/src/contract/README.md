@@ -106,6 +106,10 @@ branches that allows an array, in the order of the document; choices with the sa
 are one, and more than 16 are an `unsupported_style`. The value is the first array accepted, or else the
 text of a single item, read as a value that is no array.
 
+An array with more items than its choice of branches allows is not tried, and none of its items is judged. A
+choice allows as many as the smallest `maxItems` of the schemas that apply together, and choices that are one
+as many as the largest of theirs.
+
 Nothing else is tried, so these are refused although the document allows them:
 
 - an array valid only with an item that is not the first reading its position accepts, as `uniqueItems`,

@@ -6,7 +6,12 @@ import type { TextPlan } from "./readings";
 import { type ItemSchemas, MAX_ARRAYS, Surveyor } from "./survey";
 
 /** How each item of an array is read: by the plan of its position, or by `rest` past those. */
-export type ArrayPlan = { readonly prefix: readonly TextPlan[]; readonly rest: TextPlan };
+export type ArrayPlan = {
+  readonly prefix: readonly TextPlan[];
+  readonly rest: TextPlan;
+  /** The most items its schemas allow, infinite without a `maxItems`. */
+  readonly maxItems: number;
+};
 
 /** How what a request sends of one parameter is converted. */
 export type ParameterPlan = {
@@ -41,7 +46,11 @@ export function createPlanner(
     return { schema, named, implied };
   };
   const planItem = (itemSchemas: ReadonlySet<Schema>): TextPlan => planText({ allOf: [...itemSchemas] });
-  const planArray = ({ prefix, rest }: ItemSchemas): ArrayPlan => ({ prefix: prefix.map(planItem), rest: planItem(rest) });
+  const planArray = ({ prefix, rest, maxItems }: ItemSchemas): ArrayPlan => ({
+    prefix: prefix.map(planItem),
+    rest: planItem(rest),
+    maxItems,
+  });
 
   const plan = (parameter: DeclaredParameter): ParameterPlan | undefined => {
     const { name, in: place, required, schema: declared, pointer } = parameter;

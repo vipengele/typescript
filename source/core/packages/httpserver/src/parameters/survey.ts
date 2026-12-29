@@ -6,7 +6,12 @@ import { type TextPlan, typeOfValue } from "./readings";
 export const MAX_ARRAYS = 16;
 
 /** The schemas for the items of an array: those of each first position, and those of every position after. */
-export type ItemSchemas = { readonly prefix: readonly ReadonlySet<Schema>[]; readonly rest: ReadonlySet<Schema> };
+export type ItemSchemas = {
+  readonly prefix: readonly ReadonlySet<Schema>[];
+  readonly rest: ReadonlySet<Schema>;
+  /** The smallest `maxItems` of the schemas that apply together, infinite without one. */
+  readonly maxItems: number;
+};
 
 /** One for each choice of branches that allows an array, or `undefined` when they are more than {@link MAX_ARRAYS}. */
 type Arrays = readonly ItemSchemas[] | undefined;
@@ -22,7 +27,7 @@ export type Survey = Pick<TextPlan, "named" | "implied"> & {
 
 const NONE: ReadonlySet<never> = new Set();
 const NUMBER: ReadonlySet<JsonType> = new Set(["number"]);
-const NO_ITEMS: ItemSchemas = { prefix: [], rest: NONE };
+const NO_ITEMS: ItemSchemas = { prefix: [], rest: NONE, maxItems: Number.POSITIVE_INFINITY };
 const EVERY_KIND: ReadonlySet<Kind> = new Set(["null", "boolean", "number", "string", "array", "object"]);
 const ANYTHING: Survey = { named: NONE, implied: NONE, allowed: EVERY_KIND, arrays: [NO_ITEMS] };
 const NOTHING: Survey = { named: NONE, implied: NONE, allowed: NONE, arrays: [] };
@@ -110,11 +115,13 @@ export class Surveyor {
     return a && b && this.#distinct(a.flatMap((first) => b.map((second) => join(first, second))));
   }
 
+  /** Of arrays with the same schemas at every position, the one that can hold the most items stands for all. */
   #distinct(arrays: readonly ItemSchemas[]): Arrays {
     const distinct = new Map<string, ItemSchemas>();
     for (const array of arrays) {
       const key = this.#keyOf(array);
-      if (!distinct.has(key)) {
+      if (array.maxItems > (distinct.get(key)?.maxItems ?? -1)) {
+        // The place in the order stays that of the first.
         distinct.set(key, array);
       }
     }
@@ -155,8 +162,8 @@ function kindsOf(types: ReadonlySet<JsonType>): ReadonlySet<Kind> {
   return new Set(Array.from(types, (type) => (type === "integer" ? "number" : type)));
 }
 
-function itemsOf({ prefixItems = [], items }: SchemaObject): ItemSchemas {
-  return { prefix: prefixItems.map(only), rest: items === undefined ? NONE : only(items) };
+function itemsOf({ prefixItems = [], items, maxItems = NO_ITEMS.maxItems }: SchemaObject): ItemSchemas {
+  return { prefix: prefixItems.map(only), rest: items === undefined ? NONE : only(items), maxItems };
 }
 
 /** The set of one schema, or of none for `true`. A schema that is but a reference is the one it refers to. */
@@ -176,7 +183,7 @@ function join(a: ItemSchemas, b: ItemSchemas): ItemSchemas {
   const prefix = Array.from({ length: Math.max(a.prefix.length, b.prefix.length) }, (_, index) =>
     union([a.prefix[index] ?? a.rest, b.prefix[index] ?? b.rest]),
   );
-  return { prefix, rest: union([a.rest, b.rest]) };
+  return { prefix, rest: union([a.rest, b.rest]), maxItems: Math.min(a.maxItems, b.maxItems) };
 }
 
 /** Shares a set that has it all, so that a chain of schemas that add nothing copies none. */

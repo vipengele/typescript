@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { readerOf } from "./parameters.test-support";
+import { describe, expect, it, vi } from "vitest";
+import { readParameters } from "./index";
+import { readerOf, readOperation } from "./parameters.test-support";
 
 const REFUSED = Symbol("refused");
 
@@ -278,6 +279,62 @@ describe("an array", () => {
     ["unevaluatedItems", { type: "array", unevaluatedItems: { type: "integer" } }],
   ])("is refused where the type of an item is given only by %s", (_, schema) => {
     expect(valueBy(schema, "1")).toBe(REFUSED);
+  });
+});
+
+describe("an array over the maxItems of its choice of branches", () => {
+  const item = { type: "string", maxLength: 40, pattern: "a" };
+  const schemas = { Item: item, Few: { maxItems: 1 } };
+  const items = { $ref: "#/components/schemas/Item" };
+  const tooMany = 'does not satisfy "maxItems"';
+
+  /** Why the texts are refused in a header of the schema, if they are, and how often one was matched by the pattern. */
+  function readHeader(schema: unknown, ...texts: string[]) {
+    const read = readOperation([{ name: "X-A", in: "header", schema }], schemas);
+    const patterns = read.schemas.flatMap((compiled) => Array.from(compiled.values(), ({ pattern }) => pattern ?? []).flat());
+    const spies = patterns.map((pattern) => vi.spyOn(pattern, "test"));
+    const headers = new Headers({ "X-A": texts.join() });
+    const { failures } = readParameters(read.operations[0]?.plans ?? [], { path: {}, query: "", headers });
+    return { refusal: failures[0]?.message, matches: spies.reduce((count, { mock }) => count + mock.calls.length, 0) };
+  }
+
+  it.each<[string, unknown]>([
+    ["beside its items", { type: "array", maxItems: 1, items }],
+    ["under $ref", { type: "array", maxItems: 5, items, $ref: "#/components/schemas/Few" }],
+    ["under allOf", { type: "array", maxItems: 5, items, allOf: [{ maxItems: 3 }, { maxItems: 1 }] }],
+    ["of every branch", { type: "array", maxItems: 5, items, anyOf: [{ maxItems: 1 }, { maxItems: 1, items: { type: "integer" } }] }],
+    ["around the items", { type: "array", maxItems: 1, allOf: [{ items }] }],
+  ])("is refused without an item being judged: %s", (_, schema) => {
+    expect(readHeader(schema, "a", "a")).toEqual({ refusal: tooMany, matches: 0 });
+    expect(readHeader(schema, "a")).toEqual({ refusal: undefined, matches: expect.toSatisfy((count: number) => count > 0) });
+  });
+
+  it("is judged up to the larger maxItems of two choices with the same items", () => {
+    const either = [
+      { type: "array", maxItems: 1, items },
+      { type: "array", maxItems: 2, items },
+    ];
+
+    for (const anyOf of [either, [...either].reverse()]) {
+      expect(readHeader({ anyOf }, "a", "a").refusal).toBeUndefined();
+      expect(readHeader({ anyOf }, "a", "a", "a")).toEqual({ refusal: tooMany, matches: 0 });
+    }
+  });
+
+  it("is judged where a choice sets no maxItems", () => {
+    expect(readHeader({ type: "array", items, anyOf: [{ maxItems: 1 }, {}] }, "a", "a").refusal).toBeUndefined();
+  });
+
+  it("gives way to the next choice, which gives the reason when it refuses too", () => {
+    const schema = { type: "array", anyOf: [{ items: { type: "integer" }, maxItems: 1 }, { items: { type: "string", maxLength: 1 } }] };
+
+    expect(valueBy(schema, "1", "2")).toEqual(["1", "2"]);
+    expect(readHeader(schema, "1", "22").refusal).toBe('does not satisfy "anyOf"');
+  });
+
+  it("leaves a text with a comma an array", () => {
+    expect(valueBy({ anyOf: [{ type: "array", maxItems: 0 }, { type: "string" }] }, "a,b")).toBe(REFUSED);
+    expect(valueBy({ anyOf: [{ type: "array", maxItems: 0 }, { type: "string" }] }, "ab")).toBe("ab");
   });
 });
 
