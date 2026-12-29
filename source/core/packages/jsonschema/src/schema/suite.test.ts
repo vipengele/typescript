@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
-import bodies from "../contract/bodies.json";
-import { readDocuments } from "../document";
+import { isJsonSchemaError, type SchemaProblemKind } from "../errors";
 import type { JsonNode } from "../json/reader";
+import { compileSchema } from "./compile-schema";
 import { judge } from "./evaluate";
-import type { Schema } from "./schema";
 import { read } from "./schema.test-support";
 
-// The JSON-Schema-Test-Suite in `fixtures/`, and the recursive cases of the contract, judged by schemas compiled
-// as those of a server's documents are.
+// The JSON-Schema-Test-Suite in `fixtures/`.
 
 // `vite` is not a direct dependency, so `import.meta.glob` is typed by the one call shape this
 // file uses. Vite rewrites the literal `import.meta.glob(` call into the matched files' inlined
@@ -88,8 +86,8 @@ function groups(file: string, reason: Reason, ...names: string[]): Omission[] {
   return names.map((group) => ({ file, group, reason }));
 }
 
-/** The kind of start-up problem by which a group that is omitted for the reason does not compile. */
-const PROBLEM: Partial<Record<Reason, string>> = { $dynamicRef: "dynamic_ref", "another document": "external_ref" };
+/** The kind of problem by which a group that is omitted for the reason does not compile. */
+const PROBLEM: Partial<Record<Reason, SchemaProblemKind>> = { $dynamicRef: "dynamic_ref", "another document": "external_ref" };
 
 type Group = {
   readonly description: string;
@@ -104,7 +102,18 @@ const fixtures = (import.meta as ImportMeta & GlobMeta).glob("./fixtures/draft20
 });
 const files = Object.entries(fixtures).map(([path, text]) => [path.replace("./fixtures/draft2020-12/", ""), text] as const);
 
-const document = (schema: unknown) => ({ openapi: "3.1.0", info: { title: "t", version: "1" }, components: { schemas: { S: schema } } });
+/** The kinds of the problems that keep a schema from compiling. */
+function problemsOf(schema: unknown): SchemaProblemKind[] {
+  try {
+    compileSchema(schema);
+    return [];
+  } catch (error) {
+    if (!isJsonSchemaError(error)) {
+      throw error;
+    }
+    return error.problems.map(({ kind }) => kind);
+  }
+}
 
 /** The member or element of a node, which has to be there. */
 function at(node: JsonNode, token: string | number): JsonNode {
@@ -143,54 +152,30 @@ describe.each(files)("suite: %s", (file, text) => {
     const whole = omitted.find((omission) => omission.test === undefined);
 
     it(`${group.description}${whole === undefined ? "" : ` (omitted: ${whole.reason})`}`, () => {
-      // A `#` in the suite means the root of the schema, which an `$id` makes it.
-      const schema = typeof group.schema === "object" ? { $id: "https://suite.invalid/schema", ...(group.schema as object) } : group.schema;
-      const { problems, schemas } = readDocuments([document(schema)]);
       if (whole !== undefined) {
-        expect(problems.map(({ kind }) => kind)).toContain(PROBLEM[whole.reason]);
+        expect(problemsOf(group.schema)).toContain(PROBLEM[whole.reason]);
         return;
       }
-      expect(problems).toEqual([]);
-      const compiled = typeof schema === "boolean" ? schema : (schemas[0]?.get(schema as Record<string, unknown>) as Schema);
+      const schema = compileSchema(group.schema);
       const data = at(at(tree, index), "tests");
       // An omitted test has to be judged wrong.
       const expected = group.tests.map(({ description, valid }) => ({
         description,
         valid: omitted.some((omission) => omission.test === description) ? !valid : valid,
       }));
-      const judged = group.tests.map(({ description }, test) => ({
-        description,
-        valid: judge(compiled, at(at(data, test), "data")).valid,
-      }));
+      const judged = group.tests.map(({ description }, test) => {
+        const value = at(at(data, test), "data");
+        const [one, all] = [judge(schema, value), judge(schema, value, { allErrors: true })];
+        // The verdict does not depend on what is listed, and the one failure is among all of them.
+        expect(one.valid).toBe(all.valid);
+        if (!one.valid && !all.valid) {
+          expect(one.failures).toHaveLength(1);
+          expect(all.failures.map(({ pointer }) => pointer)).toContain(one.failures[0]?.pointer);
+        }
+        return { description, valid: one.valid };
+      });
 
       expect(judged).toEqual(expected);
     });
   }
-});
-
-describe("a recursive body of the contract", () => {
-  it.each([
-    "a body refused by both branches of anyOf at every level is judged",
-    "a body whose members two branches of anyOf lead to is served",
-    "a wrong value that two branches of allOf lead to at every level is listed",
-  ])("%s", (name) => {
-    const found = bodies.cases.find((testCase) => testCase.name === name);
-    const {
-      documents,
-      request,
-      expect: expected,
-    } = found as unknown as {
-      documents: ["branches"];
-      request: { target: "/any" | "/all"; body: string };
-      expect: { errors?: readonly { path: string }[] };
-    };
-    const contract = bodies.documents[documents[0]];
-    const { problems, schemas } = readDocuments([contract]);
-    expect(problems).toEqual([]);
-    const schema = contract.paths[request.target].post.requestBody.content["application/json"].schema;
-
-    const judgement = judge(schemas[0]?.get(schema) as Schema, read(request.body));
-
-    expect(judgement.valid ? [] : judgement.failures.map(({ pointer }) => pointer)).toEqual(expected.errors?.map(({ path }) => path) ?? []);
-  });
 });

@@ -259,6 +259,9 @@ importers:
       '@vipengele/ts-core-common':
         specifier: workspace:*
         version: link:../common
+      '@vipengele/ts-core-jsonschema':
+        specifier: workspace:*
+        version: link:../jsonschema
       '@vipengele/ts-core-observability':
         specifier: workspace:*
         version: link:../observability
@@ -272,6 +275,12 @@ importers:
       '@vipengele/ts-core-http':
         specifier: workspace:*
         version: link:../http
+
+  packages/jsonschema:
+    dependencies:
+      '@vipengele/ts-core-common':
+        specifier: workspace:*
+        version: link:../common
 
   packages/observability:
     dependencies:

@@ -1,7 +1,7 @@
 import { child, decodeFragment, type JsonObject, type Located, own, pointerTokens, resolveTokens } from "./json";
 
 /** A schema with an `$id` and what is within it up to the next one, or the document, whose own schemas have none around them. */
-export type Resource = Located<JsonObject> & {
+export type Resource = Located & {
   readonly uri: string;
   /** The schemas that `#name` refers to within the resource. */
   readonly anchors: Map<string, Located<JsonObject>>;
@@ -21,7 +21,7 @@ const ANCHOR = /^[A-Za-z_][\w.-]*$/;
  * What `$id`, `$anchor` and `$dynamicAnchor` name in one document, and the one place that resolves the `$ref`
  * of a schema. Every schema has to be {@link SchemaResources.add | added} before the first is resolved.
  *
- * They name something only in a schema that OpenAPI and the keywords lead to. In a value that is a schema only
+ * They name something only in a schema that the places given for the document and the keywords lead to. In a value that is a schema only
  * because a `$ref` points into plain data they are data. A parsed object that stands in several places, as a
  * YAML alias does, is in the resource of the first.
  */
@@ -30,7 +30,7 @@ export class SchemaResources {
   readonly #resources: Map<string, Resource>;
   readonly #resourceOf = new Map<unknown, Resource>();
 
-  constructor(root: JsonObject) {
+  constructor(root: unknown) {
     this.document = { value: root, pointer: "", uri: DOCUMENT_URI, anchors: new Map() };
     this.#resources = new Map([[DOCUMENT_URI, this.document]]);
   }
@@ -101,8 +101,11 @@ export class SchemaResources {
     const target = resolveTokens(start, pointerTokens(fragment), (value) => {
       resource = this.#resourceOf.get(value) ?? resource;
     });
-    // The document itself is no schema.
-    return target === undefined || target.value === this.document.value ? "nothing" : { ...target, resource };
+    // The document itself is a schema only where it was added as one.
+    if (target === undefined || (target.value === this.document.value && !this.#resourceOf.has(target.value))) {
+      return "nothing";
+    }
+    return { ...target, resource };
   }
 }
 

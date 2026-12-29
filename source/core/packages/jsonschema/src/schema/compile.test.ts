@@ -1,24 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { readDocuments } from "../document";
 import { judge } from "./evaluate";
-import { read } from "./schema.test-support";
+import { compileDocument, read } from "./schema.test-support";
 
 type Json = { [name: string]: unknown };
 
-const doc = (schemas: Json) => ({ openapi: "3.1.0", info: { title: "t", version: "1" }, components: { schemas } });
-
 /** Where the problems of a document whose schema `S` is `schema` are, from `S`. All have to be of its schemas. */
 function problemsOf(schema: unknown, others: Json = {}): string[] {
-  const { problems } = readDocuments([doc({ S: schema, ...others })]);
+  const { problems } = compileDocument({ S: schema, ...others });
   expect(problems.filter(({ kind }) => kind !== "invalid_schema")).toEqual([]);
   return problems.map(({ pointer }) => pointer.replace("/components/schemas/S", ""));
 }
 
 /** Whether `schema`, in a document without a problem, accepts the value of a JSON text. */
 function accepts(schema: Json, text: string): boolean {
-  const { problems, schemas } = readDocuments([doc({ S: schema, Integer: { type: "integer" } })]);
+  const { problems, compiled } = compileDocument({ S: schema, Integer: { type: "integer" } });
   expect(problems).toEqual([]);
-  return judge(schemas[0]?.get(schema) as object, read(text)).valid;
+  return judge(compiled.get(schema) as object, read(text)).valid;
 }
 
 const integer = { type: "integer" };
@@ -105,7 +102,7 @@ describe("a value of the wrong kind is reported at its place", () => {
       (name) => [name, [-1, 1.5, "1", Number.POSITIVE_INFINITY, null]] as [string, unknown[]],
     ),
     ["uniqueItems", [1, null]],
-    ["pattern", ["(", "\\a", "(a+)+", 7, null]],
+    ["pattern", ["(", "\\a", "(?=a)", "a{1001}", 7, null]],
     ["format", [7, null]],
     ["required", ["a", [1], ["a", "a"], new Array(1), {}, null]],
     ["dependentRequired", [7, [], null]],
@@ -114,7 +111,7 @@ describe("a value of the wrong kind is reported at its place", () => {
     ...["not", "if", "then", "else", "contains", "additionalProperties", "propertyNames", "unevaluatedItems", "unevaluatedProperties"].map(
       (name) => [name, [7, "a", null, [{}]]] as [string, unknown[]],
     ),
-    ["items", [7, null]],
+    ["items", [7, null, [{}]]],
     ["contentSchema", [7, null]],
   ])("%s", (name, values) => {
     for (const value of values) {
@@ -126,7 +123,7 @@ describe("a value of the wrong kind is reported at its place", () => {
     [{ properties: { "a/b": 7 } }, "/properties/a~1b"],
     [{ properties: { a: new Date(0) } }, "/properties/a"],
     [{ patternProperties: { "(": {} } }, "/patternProperties/("],
-    [{ patternProperties: { "(a|aa)*": {} } }, "/patternProperties/(a|aa)*"],
+    [{ patternProperties: { "(a)\\1": {} } }, "/patternProperties/(a)\\1"],
     [{ patternProperties: { a: 7 } }, "/patternProperties/a"],
     [{ dependentRequired: { a: ["b", "b"] } }, "/dependentRequired/a"],
     [{ $defs: { a: 7 } }, "/$defs/a"],
@@ -142,10 +139,10 @@ describe("a value of the wrong kind is reported at its place", () => {
       type: "secret",
       minLength: -1,
       enum: "secret",
-      properties: { a: { pattern: "(secret" }, b: { pattern: "(secret|s)+" }, c: { pattern: "(secret)\\1" } },
+      properties: { a: { pattern: "(secret" }, b: { pattern: "secret{1001}" }, c: { pattern: "(secret)\\1" } },
       $dynamicRef: "#secret",
     };
-    const { problems } = readDocuments([doc({ S: schema })]);
+    const { problems } = compileDocument({ S: schema });
     expect(problems.map(({ kind, pointer }) => `${kind} ${pointer}`).sort()).toEqual([
       "dynamic_ref /components/schemas/S/$dynamicRef",
       "invalid_schema /components/schemas/S/enum",
@@ -196,7 +193,7 @@ describe("a schema that leads back to itself", () => {
 
   it("is reported once for each cycle, and not where one only leads to a cycle", () => {
     const to = (name: string) => ({ $ref: `#/components/schemas/${name}` });
-    const { problems } = readDocuments([doc({ A: { allOf: [to("B"), to("C")] }, B: { not: to("B") }, C: to("D"), D: to("C") })]);
+    const { problems } = compileDocument({ A: { allOf: [to("B"), to("C")] }, B: { not: to("B") }, C: to("D"), D: to("C") });
     expect(problems.map(({ kind, pointer }) => `${kind} ${pointer}`).sort()).toEqual([
       "invalid_schema /components/schemas/B",
       "invalid_schema /components/schemas/C",
@@ -221,9 +218,9 @@ describe("the work", () => {
       const below = { $ref: `#/components/schemas/L${level - 1}` };
       schemas[`L${level}`] = { allOf: [below, { ...below }], properties: { a: { ...below }, b: { ...below } } };
     }
-    const { problems, schemas: compiled } = readDocuments([doc(schemas)]);
+    const { problems, compiled } = compileDocument(schemas);
     expect(problems).toEqual([]);
-    expect(judge(compiled[0]?.get(schemas.L499 as Json) as object, read("1")).valid).toBe(true);
+    expect(judge(compiled.get(schemas.L499 as Json) as object, read("1")).valid).toBe(true);
   });
 
   it("does not use the stack for the nesting of schemas", () => {

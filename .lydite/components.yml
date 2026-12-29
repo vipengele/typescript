@@ -106,16 +106,27 @@ components:
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-observability run build'
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-http run build'
 
+  - name: core-jsonschema
+    dir: source/core/packages/jsonschema
+    runner: vitest
+    # jsonschema imports @vipengele/ts-core-common through its package.json `exports`, which point
+    # at dist/; lydite's vitest runner has no build graph, so the build runs here.
+    depends_on: [core-common]
+    setup:
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-common run build'
+
   - name: core-httpserver
     dir: source/core/packages/httpserver
     runner: vitest
-    # httpserver imports @vipengele/ts-core-common, @vipengele/ts-core-redaction and
-    # @vipengele/ts-core-observability, and its tests @vipengele/ts-core-http, through their
-    # package.json `exports`, which point at dist/ — lydite's vitest runner has no build graph, so
-    # the builds run here, each after everything it is built against.
-    depends_on: [core-common, core-redaction, core-resilience, core-observability, core-http]
+    # httpserver imports @vipengele/ts-core-common, @vipengele/ts-core-jsonschema,
+    # @vipengele/ts-core-redaction and @vipengele/ts-core-observability, and its tests
+    # @vipengele/ts-core-http, through their package.json `exports`, which point at dist/ — lydite's
+    # vitest runner has no build graph, so the builds run here, each after everything it is built
+    # against.
+    depends_on: [core-common, core-jsonschema, core-redaction, core-resilience, core-observability, core-http]
     setup:
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-common run build'
+      - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-jsonschema run build'
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-redaction run build'
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-resilience run build'
       - sh -c 'cd "$(git rev-parse --show-toplevel)/source/core" && pnpm --filter @vipengele/ts-core-observability run build'
