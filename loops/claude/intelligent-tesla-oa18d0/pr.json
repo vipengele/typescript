@@ -1198,6 +1198,14 @@
     ]
   },
   "phase": "pr",
+  "refused_acceptances": [
+    {
+      "fingerprint": "d8001bd429b0",
+      "head": "a637e2a049b27ae101391967adf4284e8dc28f4b",
+      "pass": 4,
+      "time": "2026-12-29T09:28:21Z"
+    }
+  ],
   "steps": [
     {
       "commits": [
