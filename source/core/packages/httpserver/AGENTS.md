@@ -48,7 +48,7 @@ The case files and `README.md` in `src/contract/` are copies, byte for byte, of
 `518c7935fe4e75252e0afb898df35ec953b0080c`. They are the contract both servers keep, so a case or the
 README is changed in both repositories together, never in one. These copies differ from that commit in the
 `unbounded_schema` rule: its text in the README, its cases in `startup.json`, and the `maxLength` and
-`maxItems` in the documents. They differ too in that one failure of a body is listed: its text in the README
+`maxItems` in the documents. They differ in the refusal of an undeclared `Content-Encoding`: its README text, the `/encoded` path and its cases in `bodies.json`. They differ too in that one failure of a body is listed: its text in the README
 and the cases with several failures in `bodies.json` and `parameters.json`; and in the text of the README on a
 parameter with more items than a `maxItems`, of which no array is tried. They differ also in that a number is judged as rounded too: its text in the README
 and the documents `numbers` and their cases in `bodies.json` and `parameters.json`. Biome does not format the JSON files.
