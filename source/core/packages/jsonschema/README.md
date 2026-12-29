@@ -1,8 +1,10 @@
 # @vipengele/ts-core-jsonschema
 
-A JSON Schema 2020-12 validator for values that a caller you do not trust can choose. The work of
-judging a value grows with its size times that of the schema, whatever the two hold, and generates no
-code, so it runs in Workers.
+A JSON Schema 2020-12 validator for values that a caller you do not trust can choose. It generates no
+code, so it runs in Workers. The work of judging a value grows with its size times that of the schema for
+the arrays and objects that hold something. On strings, numbers, booleans, `null` and empty arrays and
+objects it can grow with the square of the schema's size. It grows no faster than linearly with the value,
+and never exponentially.
 
 ```sh
 pnpm add @vipengele/ts-core-jsonschema

@@ -1,7 +1,7 @@
 {
   "name": "@vipengele/ts-core-jsonschema",
   "version": "0.3.0",
-  "description": "A JSON Schema 2020-12 validator whose work grows with the size of the value times that of the schema.",
+  "description": "A JSON Schema 2020-12 validator whose work grows no faster than linearly with the value, never exponentially.",
   "keywords": [
     "vipengele",
     "typescript",

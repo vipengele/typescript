@@ -87,8 +87,10 @@ with security in effect.
 - **Invariant:** `auth` depends only on `common`, and the umbrella does not re-export it. (ADR 0042)
 - **Invariant:** `jsonschema` depends only on `common` and holds nothing of OpenAPI, and the umbrella does
   not re-export it. (ADR 0050)
-- **Invariant:** the work of `judge` grows with the size of the value times that of the schema, and the call
-  stack with neither. (ADR 0050, `jsonschema/src/schema/evaluate.test.ts`)
+- **Invariant:** the work of `judge` grows no faster than linearly with the size of the value, and never
+  exponentially: with the value's size times the schema's for arrays and objects that hold something, and at
+  most with the square of the schema's for other values. The call stack grows with neither size. (ADR 0050,
+  `jsonschema/src/schema/evaluate.test.ts`)
 - **Invariant:** `config` never reads `process.env` or `process.argv`, and only its `./file` imports
   `yaml`. (ADR 0047, `config/src/file/isolation.node.test.ts` holds the second half)
 - **Invariant:** `host` depends on no server and no **Server Adapter**. An adapter that runs a server

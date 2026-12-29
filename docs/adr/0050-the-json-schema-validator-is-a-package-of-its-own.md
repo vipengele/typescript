@@ -36,3 +36,5 @@ A library that passes the shared cases and bounds its work is a reason to revisi
 ## What it costs
 
 The engine is ours to maintain, against the official suite less the omissions `suite.test.ts` lists, and against the shared cases, which run in the tests of the server.
+
+Verdicts on a string, number, boolean, `null` or empty array or object are kept only while it is judged, since a large value holds many of them. So work on such values can grow with the square of the schema's size, though no faster than linearly with the value and never exponentially.

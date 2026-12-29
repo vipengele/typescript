@@ -6,8 +6,9 @@ decisions.
 
 ## Invariants
 
-- The work of judging grows with the size of the value times that of the schema, and memory with it. No
-  value and no schema makes it grow faster.
+- The work of judging grows no faster than linearly with the size of the value, and never exponentially. For
+  arrays and objects that hold something, work and memory grow with the value's size times the schema's. On any
+  other value the work can grow with the square of the schema's size.
 - The verdict on an array or object that holds something is remembered with what it evaluated, for each
   schema that more than one place leads to. Without that a recursive schema takes time exponential in the
   depth of a value. `subschemasOf` in `evaluate.ts` has to name every keyword that holds a schema, or such a

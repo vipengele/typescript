@@ -225,7 +225,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `resolveSchemas(document, places, report)` and `compileSchemas(found, report)` do so for the schemas
     at several places of a document. `readJson(text, maxDepth)` reads a text into a `JsonNode`, refusing a
     repeated name, and `judge(schema, node, { allErrors })` gives the first failure found, or up to 100,
-    each with a JSON Pointer. The work grows with the size of the value times that of the schema:
+    each with a JSON Pointer. The work grows no faster than linearly with the value and never exponentially:
     verdicts are remembered, and a `pattern` is matched by the package's own linear-time matcher, which
     takes no lookaround, backreferences, inline modifiers or more than 1,000 copies by counted repeats.
     `$dynamicRef` and references to other documents are refused. It depends on `@vipengele/ts-core-common`

@@ -59,10 +59,12 @@ const REFUSED: Verdict = { valid: false, found: new Map() };
  *   limit are judged.
  *
  * A verdict and what it evaluated depend on the schema and the value alone. So an array or object that holds
- * something is judged by a schema at most twice, first without the reasons and then with them, and work and memory
- * grow with the size of the value times that of the schema. The call stack grows with neither. Any other value leads
- * to no further one, and a large one holds many of them, so the verdicts on it are remembered only until the next
- * one is judged: each schema that the value around it applies to it can judge it anew.
+ * something is judged by a schema at most twice, first without the reasons and then with them. Any other value leads
+ * to no further one, and a large value holds many of them, so the verdicts on it are remembered only until the next
+ * one is judged: each schema that the value around it applies to it can judge it anew. Work and memory on the arrays
+ * and objects that hold something grow with the size of the value times that of the schema, and work on the others
+ * can grow with the square of the schema's size: linearly with the value at most, never exponentially. The call
+ * stack grows with neither size.
  *
  * No schema may lead back to itself at the same value, as `{"$ref": "#"}` does: judging by one never ends.
  */

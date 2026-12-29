@@ -121,8 +121,10 @@ are problems there.
 
 ## Bound what a stranger can cost you
 
-The work grows with the size of the value times that of the schema and no faster, so what is left to bound is
-the size:
+The work grows no faster than linearly with the size of the value, and never exponentially, so what is left to
+bound is that size. For arrays and objects that hold something it grows with the value's size times the
+schema's. On strings, numbers, booleans, `null` and empty arrays and objects it can grow with the square of the
+schema's size:
 
 - Limit the length of a text before `readJson`. The package has no limit of its own.
 - Put a `maxLength` beside a `pattern`. It is checked first, so a longer text is not matched. It has to be in
