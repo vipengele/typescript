@@ -1,7 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ServerOptions as HttpsServerOptions } from "node:https";
-import { type FastifyBaseLogger, type FastifyInstance, type FastifyServerOptions, fastify } from "fastify";
-import type { HttpServer } from "../server";
+import { ExecutionContext, REQUEST_ID_HEADER, requestIdKey } from "@vipengele/ts-core-common/execution-context";
+import { type Logger, Logging } from "@vipengele/ts-core-observability/logger";
+import { type FastifyInstance, type FastifyServerOptions, fastify } from "fastify";
+import type { HttpServer, ServerDefinition } from "../server";
 
 /** The options of the Fastify instance, without those the adapter sets itself. HTTP/2 is not served. */
 export type ToFastifyOptions = Omit<FastifyServerOptions, "rewriteUrl" | "return503OnClosing"> & {
@@ -13,9 +15,14 @@ export type ToFastifyOptions = Omit<FastifyServerOptions, "rewriteUrl" | "return
  * A Fastify instance that serves `server`: every request goes to `server.handle`, so a route, a hook or a
  * body parser added to the instance serves nothing. The application calls `listen` and `close`.
  *
- * Fastify's own logger, when `options` turns it on, names every request's URL `/`.
+ * A failure to answer is written through the server's logger, never Fastify's, which would copy the error's
+ * properties unredacted. Fastify's own logger, when `options` turns it on, names every request's URL `/`.
  */
-export function toFastify(server: Pick<HttpServer, "handle">, options?: ToFastifyOptions): FastifyInstance {
+export function toFastify(
+  server: Pick<HttpServer, "handle"> & { readonly definition?: Pick<ServerDefinition, "logger"> },
+  options?: ToFastifyOptions,
+): FastifyInstance {
+  const logger = server.definition?.logger ?? Logging.logger("vipengele.httpserver");
   const app = fastify({
     ...options,
     // Routing sees this, so no check of Fastify's on a URL applies; the hook reads `originalUrl`.
@@ -27,7 +34,7 @@ export function toFastify(server: Pick<HttpServer, "handle">, options?: ToFastif
   // is given the URL as sent: a path is matched as written.
   app.addHook("onRequest", (request, reply, _done) => {
     reply.hijack();
-    void answer(server, request.originalUrl, request.raw, reply.raw, request.log);
+    void answer(server, request.originalUrl, request.raw, reply.raw, logger);
   });
   return app;
 }
@@ -37,7 +44,7 @@ async function answer(
   url: string,
   incoming: IncomingMessage,
   outgoing: ServerResponse,
-  log: FastifyBaseLogger,
+  logger: Logger,
 ): Promise<void> {
   let response: Response | undefined;
   try {
@@ -83,12 +90,18 @@ async function answer(
     outgoing.flushHeaders();
     // A disconnect destroys the source, which cancels the body of the response.
     pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), outgoing, (error) => {
-      if (error) {
-        log.info({ err: error }, "response body not sent whole");
+      if (!error) {
+        return;
+      }
+      const context = failureContext(response);
+      if (error.code === "ERR_STREAM_PREMATURE_CLOSE") {
+        logger.info(context, "response body not sent whole");
+      } else {
+        logger.error(context, "response body not sent whole", error);
       }
     });
   } catch (error) {
-    log.error({ err: error }, "request not answered");
+    logger.error(failureContext(response), "request not answered", error);
     // Not awaited, and a failure to cancel changes nothing of the answer.
     response?.body?.cancel().catch(() => undefined);
     if (outgoing.headersSent) {
@@ -101,6 +114,16 @@ async function answer(
       outgoing.writeHead(500, { Connection: "close" }).end();
     }
   }
+}
+
+/** What a failure to send `response` is written under: the Root Context, with the answer's Request ID. */
+function failureContext(response: Response | undefined): ExecutionContext {
+  const context = ExecutionContext.root().child("http.fastify");
+  const requestId = response?.headers.get(REQUEST_ID_HEADER);
+  if (requestId) {
+    context.set(requestIdKey, requestId);
+  }
+  return context;
 }
 
 /**

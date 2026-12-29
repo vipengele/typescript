@@ -212,7 +212,8 @@ const app = toFastify(server, { https: { key, cert } });
 - Every request goes to the server. Routes, hooks and body parsers added to the instance never run, so
   `maxBodyBytes` limits a body, not Fastify's `bodyLimit`.
 - With Fastify's logger on (`logger: true`), its request log shows every URL as `/`. The server's own
-  [`http request` record](#logs-and-traces) has the path.
+  [`http request` record](#logs-and-traces) has the path. A failure to send an answer goes to the server's
+  logger too, not Fastify's.
 - The URL reaches the server as sent: a path is matched as written, not normalized, so `/a/../b` names no path
   of a document that declares `/b`. Where a Cloudflare zone's URL normalization applies before a Worker runs,
   the Worker may see another URL (not verified).
@@ -594,8 +595,13 @@ the logger given to `logger(logger)`:
 | `http request unauthenticated` | `warn` | The authenticator threw, gave an invalid principal or ran out of its 15 seconds. It holds the error. |
 | `http handler error` | `error` | A handler threw something other than a refusal, or refused with a 5xx that has a `cause`. |
 | `http response refused` | `error` | A response did not match its operation. |
+| `response body not sent whole` | `error` | Fastify only. The body of a response failed part way. It holds the error. |
+| `response body not sent whole` | `info` | Fastify only. The connection closed before the body was sent, as when a client disconnects. |
+| `request not answered` | `error` | Fastify only. `handle` rejected, or its response could not be sent. It holds the error. |
 
-The last one says what to fix:
+The Fastify records are written under the Root Context, with the answer's `request_id` when there is one.
+
+`http response refused` says what to fix:
 
 ```json
 { "method": "GET", "path": "/pets/1", "operation_id": "getPet", "keyword": "type", "location": "/name" }

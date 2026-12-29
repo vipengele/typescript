@@ -1,10 +1,14 @@
 import type { Socket } from "node:net";
+import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ServerRequest } from "../pipeline";
 import { toFastify } from "./index";
 import { selfSigned } from "./tls.test-support";
 
 type Handle = (request: ServerRequest) => Promise<Response>;
+
+const sink = createTestSink();
+const logger = Logging.createProvider((b) => b.ignoreEnvironment().addLevels({ "*": "info" }).addSink(sink)).logger("test");
 
 const net = () => {
   const { process } = globalThis;
@@ -15,6 +19,7 @@ const apps: ReturnType<typeof toFastify>[] = [];
 
 afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
+  sink.clear();
 });
 
 async function serve(handle: Handle, prepare?: (app: ReturnType<typeof toFastify>) => void) {
@@ -399,5 +404,72 @@ describe("the answer", () => {
     await closed;
 
     expect(connection.received).toMatch(/^HTTP\/1.1 200 /);
+  });
+});
+
+describe("a failure to answer", () => {
+  const secret = "Bearer s3cr3t-token";
+  const failure = () => Object.assign(new Error("upstream failed"), { config: { headers: { authorization: secret } } });
+
+  /** A served `handle` whose adapter writes to `sink`, and everything Fastify's own logger writes. */
+  async function serveLogged(handle: Handle) {
+    const written: string[] = [];
+    const app = toFastify(
+      { handle, definition: { logger } },
+      { logger: { level: "trace", stream: { write: (line: string) => written.push(line) } } },
+    );
+    apps.push(app);
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const { port } = app.server.address() as { port: number };
+    return { port, written };
+  }
+
+  const failing = (error: Error) =>
+    new ReadableStream({
+      pull(controller) {
+        controller.error(error);
+      },
+    });
+
+  test("a body that fails is an error record with the Request ID, its secrets redacted and nothing in Fastify's log", async () => {
+    const { port, written } = await serveLogged(async () => new Response(failing(failure()), { headers: { "X-Request-Id": "request-1" } }));
+
+    await exchange(port, request("GET /"));
+    await expect.poll(() => sink.records).toHaveLength(1);
+
+    const [record] = sink.records;
+    expect(record).toMatchObject({ level: "error", message: "response body not sent whole" });
+    expect(JSON.stringify(record)).toContain("request-1");
+    expect(JSON.stringify(record)).toContain("upstream failed");
+    expect(JSON.stringify(record)).not.toContain("s3cr3t");
+    expect(written.join("")).toContain("incoming request");
+    expect(written.join("")).not.toMatch(/s3cr3t|upstream failed/);
+  });
+
+  test("a rejecting handle is an error record, its secrets redacted and nothing in Fastify's log", async () => {
+    const { port, written } = await serveLogged(async () => {
+      throw Object.assign(new Error("rejected"), { authorization: secret });
+    });
+
+    await exchange(port, request("GET /"));
+    await expect.poll(() => sink.records).toHaveLength(1);
+
+    const [record] = sink.records;
+    expect(record).toMatchObject({ level: "error", message: "request not answered" });
+    expect(JSON.stringify(record)).toContain("rejected");
+    expect(JSON.stringify(record)).not.toContain("s3cr3t");
+    expect(written.join("")).not.toMatch(/s3cr3t|rejected/);
+  });
+
+  test("a client that disconnects is an info record", async () => {
+    const { port } = await serveLogged(async () => new Response(new ReadableStream()));
+    const connection = connect(port);
+    connection.socket.write(request("GET /"));
+    await expect.poll(() => connection.received).toContain("\r\n\r\n");
+
+    connection.socket.destroy();
+
+    await expect.poll(() => sink.records).toHaveLength(1);
+    expect(sink.records[0]).toMatchObject({ level: "info", message: "response body not sent whole" });
   });
 });
