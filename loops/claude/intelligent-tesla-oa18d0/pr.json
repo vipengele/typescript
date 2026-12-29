@@ -1,0 +1,17 @@
+{
+  "branch": "claude/intelligent-tesla-oa18d0",
+  "created": "2026-12-29T05:21:18Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "97f09e3b77898b37b4c01b04a40984881c7bd922",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-29T05:21:18Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
