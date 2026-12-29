@@ -145,21 +145,24 @@ export async function readBody(
     return tooLarge();
   }
 
-  const chunks: Uint8Array[] = [];
+  // Each chunk is copied as it arrives: a chunk kept costs far more than its bytes, and a sender may reuse its buffer.
+  let buffer = new Uint8Array(0);
   let size = 0;
   for (; chunk !== undefined; chunk = await next()) {
-    size += chunk.length;
-    if (size > maxBytes) {
+    const end = size + chunk.length;
+    if (end > maxBytes) {
       return tooLarge();
     }
-    chunks.push(chunk);
+    if (end > buffer.length) {
+      const grown = new Uint8Array(Math.min(maxBytes, Math.max(end, buffer.length * 2)));
+      grown.set(buffer);
+      buffer = grown;
+    }
+    buffer.set(chunk, size);
+    size = end;
   }
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for (const part of chunks) {
-    bytes.set(part, at);
-    at += part.length;
-  }
+  // A copy, so that the handler gets no room of the buffer beyond the body.
+  const bytes = buffer.slice(0, size);
   return json ? readJsonBody(media.schema, bytes) : { value: bytes, failures: [] };
 }
 

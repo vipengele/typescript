@@ -130,6 +130,30 @@ describe("the body of a request", () => {
     });
   });
 
+  it("is put together from many chunks of one buffer the sender overwrites, in a buffer of its exact size", async () => {
+    const sent = Uint8Array.from({ length: 1000 }, (_, at) => at % 251);
+    const chunk = new Uint8Array(1);
+    let at = 0;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (at === sent.length) {
+            controller.close();
+            return;
+          }
+          chunk.set(sent.subarray(at, ++at));
+          controller.enqueue(chunk);
+        },
+      },
+      { highWaterMark: 0 },
+    );
+
+    const { value } = await send(planOf(content({ "text/plain": {} })), stream, { type: "text/plain" });
+
+    expect(value).toEqual(sent);
+    expect((value as Uint8Array).buffer.byteLength).toBe(sent.length);
+  });
+
   it.each([
     undefined,
     true,
