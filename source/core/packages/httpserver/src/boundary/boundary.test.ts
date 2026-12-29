@@ -283,6 +283,33 @@ describe("the headers of every response", () => {
     ]);
   });
 
+  it("take the Cache-Control of the builder on an open operation alone", async () => {
+    const authorized = (handler?: Handler) =>
+      builderOf(handler)
+        .cacheControl("public, max-age=300")
+        .authenticator(bearerAuthenticator(async () => userPrincipal("ann")))
+        .authorizer(() => true);
+    const bearer = { Authorization: "Bearer t" };
+    const own = async () => ({ headers: { "Cache-Control": "private, max-age=60" } });
+    const answer = async (builder: HttpServerBuilder, target: string) => {
+      const response = await send(builder, "GET", target, bearer);
+      return [response.status, response.headers.get("Cache-Control")];
+    };
+
+    expect(await answer(authorized(), "/secret")).toEqual([200, "no-store"]);
+    expect(await answer(authorized(), "/open")).toEqual([200, "public, max-age=300"]);
+    expect(await answer(authorized(own), "/secret")).toEqual([200, "private, max-age=60"]);
+  });
+
+  it("keep no-store on a preflight, whatever the builder sets", async () => {
+    const builder = builderOf()
+      .allowedOrigins(APP)
+      .cors({ methods: ["PUT"] })
+      .cacheControl("max-age=60");
+
+    expect(secure(await send(builder, "OPTIONS", "/open", preflight))).toEqual(["no-store", "nosniff"]);
+  });
+
   it("keep no-store on a refusal and a health answer, whatever the builder sets", async () => {
     const refusing = builderOf(async () => {
       throw new RequestRefusedError({ status: 409, code: "taken", message: "taken" });

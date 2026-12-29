@@ -296,9 +296,10 @@ export class HttpServerBuilder {
   }
 
   /**
-   * Sets the `Cache-Control` of the responses a handler gives none: `no-store` unless set. It applies to neither
-   * refusals nor the health endpoints: these keep `no-store`, a refusal unless its own `headers` give a
-   * `Cache-Control`, which a refusal with a 3xx status does not send.
+   * Sets the `Cache-Control` of the responses an open operation's handler gives none: `no-store` unless set. A
+   * secured operation's get `no-store` unless its handler gives one, since a shared cache could give one caller's
+   * answer to another. It applies to neither refusals, preflights nor the health endpoints: these have `no-store`, a
+   * refusal unless its own `headers` give a `Cache-Control`, which a refusal with a 3xx status does not send.
    *
    * @throws HttpServerConfigError when `value` is blank or no header value.
    */
