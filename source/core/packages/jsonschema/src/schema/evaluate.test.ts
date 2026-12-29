@@ -399,16 +399,24 @@ describe("the bound on work", () => {
     expect(locations(any, `${level.repeat(1000)}{"b":1}${"}".repeat(1000)}`)).toEqual([]);
   });
 
-  // Carrying every failure up from each level holds entries in the square of the depth, here some 50 million.
+  // Carrying every failure up from each level holds entries in the square of the depth. What each level holds is read
+  // where it is put in order, which counts it whatever the speed of the machine.
   it("keeps no more failures at a level than it lists, where every level of a recursive schema has many", () => {
     const tree: SchemaObject = { type: new Set(["object"]) };
     tree.additionalProperties = { $ref: tree };
     const names = Array.from({ length: 99 }, (_, index) => `k${index}`);
     const level = `{${names.map((name) => `"${name}":0`).join()},"":`;
     const outermost = [...names.map((name) => `/${name}`), "//k0"];
+    const node = read(`${level.repeat(100)}{}${"}".repeat(100)}`);
+    const ordered = vi.spyOn(Array, "from");
 
-    expect(locations(tree, `${level.repeat(1000)}{}${"}".repeat(1000)}`)).toEqual(outermost.sort());
-  }, 10_000);
+    const listed = locations(tree, node);
+    const held = ordered.mock.calls.map(([from]) => (from instanceof Map ? from.size : 0));
+    ordered.mockRestore();
+
+    expect(listed).toEqual(outermost.sort());
+    expect(Math.max(...held)).toBeLessThan(200);
+  });
 
   it("lists the innermost value that two branches of allOf lead to at every level", () => {
     const all: SchemaObject = { type: new Set(["object"]) };
