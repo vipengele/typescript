@@ -12,7 +12,7 @@ import { createRequestCheck } from "./request-shape";
 import { createResponseCheck, isResponseRefusedError } from "./response-shape";
 import { createMatcher, type Match } from "./routing/matcher";
 import { decodePath, isEscapedWell, pathOfTarget, queryOfTarget } from "./routing/target";
-import { createAccess, isOpen } from "./security/access";
+import { createAccess } from "./security";
 import type { ServerDefinition } from "./server";
 
 /** A request as a host received it. */
@@ -45,8 +45,6 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
   const checkHost = createHostCheck(definition.allowedHosts);
   const checkOrigin = createOriginCheck(definition.allowedOrigins);
   const cors = createCors(definition.cors, definition.allowedOrigins);
-  /** What answers a request, and whether it gets the server's `Cache-Control` when it has none of its own. */
-  type Answer = { readonly response: Response; readonly shareable: boolean };
   // Said by the first request: building a server draws no ID, which a record needs.
   let unsaid = access.closed;
 
@@ -56,18 +54,18 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     path: string,
     found: Match | undefined,
     { target, headers, body, waitUntil }: ServerRequest,
-  ): Promise<Answer> {
+  ): Promise<Response> {
     checkHost({ target, headers });
     checkOrigin(headers);
     // Ahead of everything that reads the path or asks for credentials, which a preflight never carries.
     const preflight = cors.preflight({ method, headers });
     if (preflight !== undefined) {
-      return { response: preflight, shareable: false };
+      return preflight;
     }
     harden(path);
     // The health stage, ahead of authentication: a probe needs no credentials.
     if (HEALTH_PATHS.has(path)) {
-      return { response: await health({ context, method, path, waitUntil }), shareable: false };
+      return health({ context, method, path, waitUntil });
     }
     // Ahead of routing, so that only an authenticated caller learns that a path or method is undeclared.
     const principal = await access.authenticate(context, found?.operation, { method, target, headers });
@@ -84,20 +82,17 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     const values = await checkRequest(operation, { path: params, query: queryOfTarget(target), headers, body });
     const handler = definition.handlers.get(operationKey(operation.method, operation.template.path)) ?? definition.catchAll;
     // `build` has seen to it that an operation without a handler has a catchAll.
-    const result = toResponse(await (handler as NonNullable<typeof handler>)(context, { ...values, operation: matched }));
-    const response = await checkResponse(operation, result);
-    // A shared cache may give a stored response to any caller, and go on serving a stored error after its cause has
-    // passed, so only an open operation's answer with a status below 400 gets the server's value.
-    return { response, shareable: isOpen(operation) && response.status < 400 };
+    return checkResponse(operation, toResponse(await (handler as NonNullable<typeof handler>)(context, { ...values, operation: matched })));
   }
 
   /**
    * `response` as it is sent: carrying the Request ID and the headers every response has, and without its body for
-   * a HEAD request. One without a `Cache-Control` gets `cacheControl`. It is a copy, since the headers of a Response can be immutable and one Response can answer many
-   * requests. It throws for a Response that cannot be copied: of a status no response is built with, such as that
+   * a HEAD request. One without a `Cache-Control` gets `no-store`: only what made the response knows whether another
+   * caller may be given it. It is a copy, since the headers of a Response can be immutable and one Response can answer
+   * many requests. It throws for a Response that cannot be copied: of a status no response is built with, such as that
    * of `Response.error()`, or with a body already read.
    */
-  function outgoing(response: Response, { method, headers }: ServerRequest, requestId: string, cacheControl = "no-store"): Response {
+  function outgoing(response: Response, { method, headers }: ServerRequest, requestId: string): Response {
     let { body } = response;
     if (method === "HEAD") {
       // A body a handler has locked cannot be cancelled, and is the handler's to end.
@@ -108,7 +103,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     sent.headers.set(REQUEST_ID_HEADER, requestId);
     sent.headers.set("X-Content-Type-Options", "nosniff");
     if (!sent.headers.has("Cache-Control")) {
-      sent.headers.set("Cache-Control", cacheControl);
+      sent.headers.set("Cache-Control", "no-store");
     }
     cors.mark(sent.headers, headers);
     return sent;
@@ -135,8 +130,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     let response: Response;
     let failure: unknown;
     try {
-      const answered = await (span === undefined ? answer() : span.run(answer));
-      response = outgoing(answered.response, sent, requestId, answered.shareable ? definition.cacheControl : undefined);
+      response = outgoing(await (span === undefined ? answer() : span.run(answer)), sent, requestId);
     } catch (thrown) {
       const refused = isRequestRefusedError(thrown);
       const refusal = refused ? thrown : new RequestRefusedError({ status: 500, code: "internal_error", message: "internal server error" });

@@ -170,13 +170,6 @@ describe("HttpServer.builder", () => {
     expect(() => builder.allowedOrigins("https://app.example").build()).not.toThrow();
   });
 
-  it.each(["", " ", "a\nb", "é", 1])("refuses the cacheControl %j and keeps the one it has", (value) => {
-    const builder = HttpServer.builder();
-
-    expect(() => builder.cacheControl(value as string)).toThrow(configError);
-    expect(builder.build().definition.cacheControl).toBe("no-store");
-  });
-
   it("refuses a string and an array of a request without a bound, unless they are allowed", () => {
     const schema = { type: "array", items: { type: "string" } };
     const paths = { "/a": { get: { parameters: [{ name: "q", in: "query", schema }] } } };

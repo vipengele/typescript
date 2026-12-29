@@ -87,7 +87,6 @@ export class HttpServerBuilder {
   readonly #allowedHosts = new Set<string>();
   readonly #allowedOrigins = new Set<string>();
   #cors: CorsPolicy | undefined;
-  #cacheControl = "no-store";
 
   /** Adds OpenAPI 3.1 documents, each an already parsed object. They are read by `build`. */
   documents(...parsed: unknown[]): this {
@@ -295,24 +294,6 @@ export class HttpServerBuilder {
     return this;
   }
 
-  /**
-   * Sets the `Cache-Control` of the responses with a status below 400 that an open operation's handler gives none:
-   * `no-store` unless set. An error the handler answers gets `no-store`, since a shared cache could go on serving
-   * it, and so does a secured operation's response, since a shared cache could give one caller's answer to another.
-   * A `Cache-Control` of the handler's own wins over both. The value applies to neither refusals, preflights nor the
-   * health endpoints: these have `no-store`, a refusal unless its own `headers` give a `Cache-Control`, which a
-   * refusal with a 3xx status does not send.
-   *
-   * @throws HttpServerConfigError when `value` is blank or no header value.
-   */
-  cacheControl(value: string): this {
-    if (typeof value !== "string" || !HEADER_VALUE.test(value)) {
-      throw new HttpServerConfigError("cacheControl must be the value of a Cache-Control header");
-    }
-    this.#cacheControl = value;
-    return this;
-  }
-
   /** Sets the logger the server writes its records to. */
   logger(logger: Logger): this {
     this.#logger = logger;
@@ -355,7 +336,6 @@ export class HttpServerBuilder {
       allowedHosts: new Set(this.#allowedHosts),
       allowedOrigins: new Set(this.#allowedOrigins),
       cors: this.#cors,
-      cacheControl: this.#cacheControl,
     };
     return new HttpServer(definition);
   }

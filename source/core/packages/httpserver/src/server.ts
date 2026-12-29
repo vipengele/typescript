@@ -33,8 +33,6 @@ export type ServerDefinition = {
   readonly allowedOrigins: ReadonlySet<string>;
   /** What CORS grants the allowed origins, of which there is one at least, or `undefined` when it is off. */
   readonly cors: CorsPolicy | undefined;
-  /** The `Cache-Control` of an open operation's response with a status below 400 that has none of its own. */
-  readonly cacheControl: string;
 };
 
 /** Serves the operations of OpenAPI 3.1 documents. */

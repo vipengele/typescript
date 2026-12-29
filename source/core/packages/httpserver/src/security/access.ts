@@ -103,6 +103,6 @@ export function createAccess(
 }
 
 /** Whether anybody may run the operation. An empty requirement in the list still asks for credentials. */
-export function isOpen({ security }: Pick<DeclaredOperation, "security">): boolean {
+function isOpen({ security }: Pick<DeclaredOperation, "security">): boolean {
   return security.length === 0;
 }

@@ -273,65 +273,56 @@ describe("the headers of every response", () => {
     expect([response.status, ...secure(response)]).toEqual([status, "no-store", "nosniff"]);
   });
 
-  it("take the Cache-Control of the builder, and that of a handler over it", async () => {
+  it("take the Cache-Control of a handler, and not its X-Content-Type-Options", async () => {
     const own = { "Cache-Control": "max-age=60", "X-Content-Type-Options": "other" };
+    const response = await send(
+      builderOf(async () => ({ headers: own })),
+      "GET",
+      "/open",
+    );
 
-    expect(secure(await send(builderOf().cacheControl("private"), "GET", "/open"))).toEqual(["private", "nosniff"]);
-    expect(secure(await send(builderOf(async () => ({ headers: own })).cacheControl("private"), "GET", "/open"))).toEqual([
-      "max-age=60",
-      "nosniff",
-    ]);
+    expect(secure(response)).toEqual(["max-age=60", "nosniff"]);
   });
 
-  it("take the Cache-Control of the builder on an open operation alone", async () => {
-    const authorized = (handler?: Handler) =>
-      builderOf(handler)
-        .cacheControl("public, max-age=300")
+  it("have no-store on the answer of a secured operation, unless its handler gives another", async () => {
+    const answer = async (headers?: Record<string, string>) => {
+      const builder = builderOf(async () => ({ headers }))
         .authenticator(bearerAuthenticator(async () => userPrincipal("ann")))
         .authorizer(() => true);
-    const bearer = { Authorization: "Bearer t" };
-    const own = async () => ({ headers: { "Cache-Control": "private, max-age=60" } });
-    const answer = async (builder: HttpServerBuilder, target: string) => {
-      const response = await send(builder, "GET", target, bearer);
+      const response = await send(builder, "GET", "/secret", { Authorization: "Bearer t" });
       return [response.status, response.headers.get("Cache-Control")];
     };
 
-    expect(await answer(authorized(), "/secret")).toEqual([200, "no-store"]);
-    expect(await answer(authorized(), "/open")).toEqual([200, "public, max-age=300"]);
-    expect(await answer(authorized(own), "/secret")).toEqual([200, "private, max-age=60"]);
+    expect(await answer()).toEqual([200, "no-store"]);
+    expect(await answer({ "Cache-Control": "private, max-age=60" })).toEqual([200, "private, max-age=60"]);
   });
 
-  it("take the Cache-Control of the builder on no error a handler answers", async () => {
-    const unavailable = (headers?: Record<string, string>) =>
-      builderOf(async () => ({
+  it("have no-store on an error a handler returns, unless the handler gives another", async () => {
+    const answer = async (headers?: Record<string, string>) => {
+      const builder = builderOf(async () => ({
         status: 503,
         headers: { "Content-Type": "application/problem+json", ...headers },
         body: { title: "unavailable", status: 503 },
-      })).cacheControl("public, max-age=300");
-    const answer = async (builder: HttpServerBuilder) => {
+      }));
       const response = await send(builder, "GET", "/open");
       return [response.status, response.headers.get("Cache-Control")];
     };
 
-    expect(await answer(unavailable())).toEqual([503, "no-store"]);
-    expect(await answer(unavailable({ "Cache-Control": "max-age=5" }))).toEqual([503, "max-age=5"]);
+    expect(await answer()).toEqual([503, "no-store"]);
+    expect(await answer({ "Cache-Control": "max-age=5" })).toEqual([503, "max-age=5"]);
   });
 
-  it("keep no-store on a preflight, whatever the builder sets", async () => {
-    const builder = builderOf()
-      .allowedOrigins(APP)
-      .cors({ methods: ["PUT"] })
-      .cacheControl("max-age=60");
-
-    expect(secure(await send(builder, "OPTIONS", "/open", preflight))).toEqual(["no-store", "nosniff"]);
-  });
-
-  it("keep no-store on a refusal and a health answer, whatever the builder sets", async () => {
+  it.each([
+    [409, undefined, "no-store"],
+    [409, { "Cache-Control": "max-age=60" }, "max-age=60"],
+    [302, { "Cache-Control": "max-age=60" }, "no-store"],
+  ])("on a refusal with the status %i and the headers %j have the Cache-Control %s", async (status, headers, expected) => {
     const refusing = builderOf(async () => {
-      throw new RequestRefusedError({ status: 409, code: "taken", message: "taken" });
-    }).cacheControl("max-age=60");
+      throw new RequestRefusedError({ status, code: "c", message: "m", headers });
+    });
 
-    expect(secure(await send(refusing, "GET", "/open"))).toEqual(["no-store", "nosniff"]);
-    expect(secure(await send(refusing, "GET", "/livez"))).toEqual(["no-store", "nosniff"]);
+    const response = await send(refusing, "GET", "/open");
+
+    expect([response.status, ...secure(response)]).toEqual([status, expected, "nosniff"]);
   });
 });
