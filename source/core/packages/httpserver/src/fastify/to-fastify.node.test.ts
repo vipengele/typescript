@@ -1,0 +1,319 @@
+import type { Socket } from "node:net";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { ServerRequest } from "../pipeline";
+import { toFastify } from "./index";
+
+type Handle = (request: ServerRequest) => Promise<Response>;
+
+const net = () => {
+  const { process } = globalThis;
+  return process.getBuiltinModule("node:net");
+};
+
+const apps: ReturnType<typeof toFastify>[] = [];
+
+afterEach(async () => {
+  await Promise.all(apps.splice(0).map((app) => app.close()));
+});
+
+async function serve(handle: Handle, prepare?: (app: ReturnType<typeof toFastify>) => void) {
+  const app = toFastify({ handle });
+  apps.push(app);
+  prepare?.(app);
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  const { port } = app.server.address() as { port: number };
+  return { app, port };
+}
+
+/** A connection that sends what is written as it is written, and keeps what arrives. */
+function connect(port: number) {
+  const socket: Socket = net().connect(port, "127.0.0.1");
+  const connection = { socket, received: "", closed: false };
+  socket.setEncoding("latin1");
+  socket.on("data", (chunk) => {
+    connection.received += chunk;
+  });
+  socket.on("error", () => {});
+  socket.on("close", () => {
+    connection.closed = true;
+  });
+  return connection;
+}
+
+const request = (line: string, ...headers: string[]) => `${line} HTTP/1.1\r\n${["Host: localhost", ...headers].join("\r\n")}\r\n\r\n`;
+
+/** Sends `text` and gives what arrives until the server closes the connection. */
+async function exchange(port: number, text: string): Promise<string> {
+  const connection = connect(port);
+  connection.socket.write(text);
+  await expect.poll(() => connection.closed).toBe(true);
+  return connection.received;
+}
+
+const recorder = () => {
+  const requests: ServerRequest[] = [];
+  const handle: Handle = async (received) => {
+    requests.push(received);
+    return new Response("answer");
+  };
+  return { requests, handle };
+};
+
+describe("what reaches the server", () => {
+  test.each([
+    ["/a%2Fb?q=%20", "/a%2Fb?q=%20"],
+    ["/a/../b/%2e%2e/c", "/c"],
+    ["/a\\b", "/a/b"],
+    ["//other.example/x?", "//other.example/x?"],
+    ["/%zz", "/%zz"],
+    [`/${"long".repeat(100)}`, `/${"long".repeat(100)}`],
+    ["*", "*"],
+    ["http://acme.example/a/../b", "http://acme.example/b"],
+    ["http://[bad", "http://[bad"],
+  ])("the target %s is given as %s", async (sent, target) => {
+    const { requests, handle } = recorder();
+    const { port } = await serve(handle);
+
+    const answered = await exchange(port, request(`GET ${sent}`, "Connection: close"));
+
+    expect(answered).toMatch(/^HTTP\/1.1 200 /);
+    expect(requests.map((received) => received.target)).toEqual([target]);
+  });
+
+  test.each(["GET", "HEAD", "OPTIONS", "DELETE", "PROPFIND", "QUERY"])("the method %s", async (method) => {
+    const { requests, handle } = recorder();
+    const { port } = await serve(handle);
+
+    await exchange(port, request(`${method} /`, "Connection: close"));
+
+    expect(requests.map((received) => received.method)).toEqual([method]);
+  });
+
+  test("repeated header lines are seen as repeated", async () => {
+    const { requests, handle } = recorder();
+    const { port } = await serve(handle);
+
+    await exchange(port, request("GET /", "Authorization: a", "Authorization: b", "Connection: close"));
+
+    expect(requests[0]?.headers.get("authorization")).toBe("a, b");
+    expect(requests[0]?.body).toBeNull();
+  });
+
+  test.each([
+    ["Content-Type: ;;;", "Content-Length: 5", "hello"],
+    ["Content-Type: application/json", "Content-Length: 5", "{bad}"],
+    ["Content-Type: text/plain", "Transfer-Encoding: chunked", "5\r\nhello\r\n0\r\n\r\n"],
+  ])("a body with %s and %s is given unparsed, and the connection is kept", async (type, framing, body) => {
+    const { handle } = recorder();
+    const texts: string[] = [];
+    const { port } = await serve(async (received) => {
+      texts.push(await new Response(received.body).text());
+      return handle(received);
+    });
+    const connection = connect(port);
+
+    connection.socket.write(`${request("POST /", type, framing)}${body}`);
+    await expect.poll(() => connection.received).toContain("answer");
+    connection.socket.write(request("GET /", "Connection: close"));
+    await expect.poll(() => connection.closed).toBe(true);
+
+    expect(texts[0]).toBe(framing.startsWith("Transfer") ? "hello" : body);
+    expect(connection.received.match(/HTTP\/1.1 200/g)).toHaveLength(2);
+  });
+
+  test("hooks and routes added to the instance serve nothing", async () => {
+    const { handle } = recorder();
+    const hook = vi.fn(async () => {});
+    const app = toFastify({ handle });
+    apps.push(app);
+    app.addHook("onRequest", hook);
+    app.get("/", async () => "route");
+
+    const response = await app.inject({ method: "GET", url: "/" });
+
+    expect(response.body).toBe("answer");
+    expect(hook).not.toHaveBeenCalled();
+  });
+});
+
+describe("the answer", () => {
+  test("carries the status and every header line of the response", async () => {
+    const { port } = await serve(async () => {
+      const headers = new Headers({ "X-One": "1" });
+      headers.append("Set-Cookie", "a=1");
+      headers.append("Set-Cookie", "b=2");
+      return new Response(null, { status: 201, headers });
+    });
+
+    const answered = await exchange(port, request("GET /", "Connection: close"));
+
+    expect(answered).toMatch(/^HTTP\/1.1 201 Created\r\n/);
+    expect(answered).toContain("x-one: 1\r\n");
+    expect(answered).toContain("set-cookie: a=1\r\n");
+    expect(answered).toContain("set-cookie: b=2\r\n");
+  });
+
+  test("streams its body, the headers first", async () => {
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const { port } = await serve(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              body = controller;
+            },
+          }),
+        ),
+    );
+    const connection = connect(port);
+    connection.socket.write(request("GET /", "Connection: close"));
+
+    await expect.poll(() => connection.received).toContain("\r\n\r\n");
+    body.enqueue(new TextEncoder().encode("first"));
+    await expect.poll(() => connection.received).toContain("first");
+    body.enqueue(new TextEncoder().encode("second"));
+    body.close();
+    await expect.poll(() => connection.closed).toBe(true);
+
+    expect(connection.received).toContain("second");
+  });
+
+  test("a client that disconnects cancels the body", async () => {
+    const cancel = vi.fn();
+    const { port } = await serve(async () => new Response(new ReadableStream({ cancel })));
+    const connection = connect(port);
+    connection.socket.write(request("GET /"));
+    await expect.poll(() => connection.received).toContain("\r\n\r\n");
+
+    connection.socket.destroy();
+
+    await expect.poll(() => cancel.mock.calls.length).toBe(1);
+  });
+
+  test("a client gone before the answer has its body cancelled", async () => {
+    const cancel = vi.fn();
+    const handled = vi.fn();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { app, port } = await serve(async () => {
+      handled();
+      await held;
+      return new Response(new ReadableStream({ cancel }));
+    });
+    const gone = vi.fn();
+    app.server.on("connection", (socket) => socket.on("close", gone));
+    const connection = connect(port);
+    connection.socket.write(request("GET /"));
+    await expect.poll(() => handled.mock.calls.length).toBe(1);
+
+    connection.socket.destroy();
+    await expect.poll(() => gone.mock.calls.length).toBe(1);
+    release();
+
+    await expect.poll(() => cancel.mock.calls.length).toBe(1);
+  });
+
+  test("a body that fails part way closes the connection", async () => {
+    const { port } = await serve(
+      async () =>
+        new Response(
+          new ReadableStream({
+            pull(controller) {
+              controller.error(new Error("broken"));
+            },
+          }),
+        ),
+    );
+
+    const answered = await exchange(port, request("GET /"));
+
+    expect(answered).toMatch(/^HTTP\/1.1 200 /);
+    expect(answered).not.toContain("0\r\n\r\n");
+  });
+
+  test.each([
+    ["left unread", async () => {}],
+    [
+      "cancelled after its first bytes",
+      async ({ body }: ServerRequest) => {
+        const reader = body?.getReader();
+        await reader?.read();
+        await reader?.cancel();
+      },
+    ],
+  ])("a request body %s closes the connection once the answer is sent", async (_, read) => {
+    const { port } = await serve(async (received) => {
+      await read(received);
+      return new Response("refused", { status: 415 });
+    });
+
+    const answered = await exchange(port, `${request("POST /", "Content-Length: 1000")}part`);
+
+    expect(answered).toMatch(/^HTTP\/1.1 415 /);
+    expect(answered).toContain("Connection: close\r\n");
+    expect(answered).toContain("refused");
+  });
+
+  test("a client that disconnects in mid-body fails the read", async () => {
+    const failed = vi.fn();
+    const started = vi.fn();
+    const { port } = await serve(async (received) => {
+      started();
+      await new Response(received.body).text().catch(failed);
+      return new Response();
+    });
+    const connection = connect(port);
+    connection.socket.write(`${request("POST /", "Content-Length: 1000")}part`);
+    await expect.poll(() => started.mock.calls.length).toBe(1);
+
+    connection.socket.destroy();
+
+    await expect.poll(() => failed.mock.calls.length).toBe(1);
+  });
+
+  test("a server that rejects is answered 500 without its error", async () => {
+    const { port } = await serve(async () => {
+      throw new Error("secret");
+    });
+
+    const answered = await exchange(port, request("GET /"));
+
+    expect(answered).toMatch(/^HTTP\/1.1 500 /);
+    expect(answered).not.toContain("secret");
+  });
+
+  test("a response that fails once its headers are sent closes the connection", async () => {
+    const response = new Response("locked");
+    response.body?.getReader();
+    const { port } = await serve(async () => response);
+    const early = await exchange(port, request("GET /"));
+
+    expect(early).not.toContain("locked");
+  });
+
+  test("a request that arrives while the instance closes is the server's", async () => {
+    const { handle } = recorder();
+    let release!: () => void;
+    const { app, port } = await serve(handle, (created) => {
+      created.addHook(
+        "preClose",
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+    });
+    const connection = connect(port);
+    const closed = app.close();
+    await expect.poll(() => release).toBeDefined();
+
+    connection.socket.write(request("GET /"));
+    await expect.poll(() => connection.received).toContain("answer");
+    release();
+    await closed;
+
+    expect(connection.received).toMatch(/^HTTP\/1.1 200 /);
+  });
+});
