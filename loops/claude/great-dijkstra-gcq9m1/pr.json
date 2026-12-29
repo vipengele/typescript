@@ -1104,17 +1104,299 @@
     }
   ],
   "created": "2026-12-29T17:09:35Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:documentation",
+      "commit": "f452547a2f978d6888683ac1ef9a80e5ef617eeb",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/guides/httpserver.md:555-557",
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:161-165"
+      ],
+      "finding": {
+        "category": "correctness:documentation",
+        "comment": "**AMBER \u2014 correctness:documentation**\n\nThe guide still tells handler authors that the Fastify adapter drops `Content-Length` itself except for HEAD and 304. The change makes that untrue over HTTP/1.0: without a `Content-Encoding`, `headOf` now sends the declared length and `exactly` cuts the body off at it. The added sentence only names the case where the length is left out, not that it is otherwise sent and enforced. An author who relies on line 557 and strips only `Content-Encoding` from a decoded `fetch` response gets truncated answers for HTTP/1.0 clients, while HTTP/1.1 tests pass. The Fastify section higher up states the behaviour correctly, so the two passages of the guide disagree.\n\n**Fails when:** A handler passes on a gzip-encoded upstream `fetch` response of a non-JSON media type. Following 'The Fastify adapter leaves out `Content-Length` itself', it deletes only `Content-Encoding` from the copied headers and keeps the compressed `Content-Length: 300`, with a decoded body of 1000 bytes. An HTTP/1.0 client, such as a reverse proxy that speaks HTTP/1.0 upstream, requests it. In to-fastify.ts:155 `needsLength` is true because the version is not 1.1 and there is no content-encoding, so `content-length: 300` is sent. `exactly(300)` then errors on the chunk that passes 300 bytes, and the client gets a truncated answer and a closed connection. Over HTTP/1.1 the same handler works. The trigger is the documented use of a returned `Response`; no handler in the tree does this.\n\nState the HTTP/1.0 rule outright, for example: \"Over HTTP/1.1 the Fastify adapter leaves out `Content-Length` itself, but in an answer to `HEAD` and in a 304. Over HTTP/1.0 it sends the length, and cuts the body off at it, unless a `Content-Encoding` is beside it. So remove both.\"\n\n**Carried from the review before this pull request:** a redesign of its fix did not close it. It lands on a chain that has had its redesign.\n\nIts chain of fixes, `fc7d1acce22c`, was redesigned once. It gets one more redesign here, together with every other finding carried from that chain, and then its owner is asked.\n\nThe rest of the chain:\n\n- pass 1, `source/core/packages/httpserver/src/fastify/to-fastify.ts:65`, fixed in `fc7d1acce22c`: When a request body is refused unread, the adapter sets `Connection: close`, and Node destroys the socket as soon as the answer is written, while the client may still be uploading. Closing a TCP socket with unread received data sends a reset, which can discard the answer before the client reads it (RFC 9112 section 9.6 describes this). The documented 413, 415, 401 or 403 is then seen as a connection reset. The adapter's tests send at most a few body bytes, so they cannot show this.\n- pass 1, `source/core/packages/httpserver/src/fastify/to-fastify.ts:61`, fixed in `a4535166a9cd`: The adapter copies a handler response's `Content-Length` to the socket without holding the body to it. Node's `strictContentLength` is off by default, so a body longer than the declared length is written whole on a kept-alive connection. The excess bytes are read by the client or a pooling reverse proxy as the start of the next response. Whoever controls the body content can then supply the response another user receives.\n- pass 1, `source/core/packages/httpserver/src/fastify/to-fastify.ts:61`, fixed in `a4535166a9cd`: Every header of the response is copied to Node as is, including the framing header `Content-Length`, which nothing checks against the body actually sent. Node does not enforce it by default. A `Response` whose `Content-Length` differs from its body goes out with broken framing on a kept-alive connection.\n- pass 1, `source/core/packages/httpserver/src/fastify/to-fastify.ts:83`, fixed in `a4535166a9cd`: The catch block's own `writeHead(500)` can throw, and nothing handles that rejection because the caller does `void answer(...)`. The response headers were already copied onto `outgoing` and are not cleared, so a header set that made the first `writeHead` throw makes the second throw too. The result is an unhandled rejection, which by default terminates the Node process and drops every other user's request. For a response carrying a `Trailer` header, the remote client triggers this just by choosing HEAD or HTTP/1.0.\n- pass 1, `source/core/packages/httpserver/src/fastify/to-fastify.ts:84`, fixed in `a4535166a9cd`: The error path neither clears the response headers already appended nor cancels the response body. If copying the headers throws part way, the 500 is sent with the leading headers of the failed response, and its body stream is never cancelled, so whatever it holds stays open.\n- pass 2, `source/core/packages/httpserver/src/fastify/to-fastify.ts:86`, fixed in `179b1189c4fe`: The protection of an answer sent while the upload is still arriving only overrides 'outgoing.shouldKeepAlive'. Node decides to close from its '_last' flag, which it also sets for an HTTP/1.0 request (chunked encoding is off, so the answer never keeps the connection) and for any 'Connection: close' header already on the response. In those cases Node destroys the socket right after 'finish', the unread upload resets the connection, and the client loses the refusal, which is the failure this code exists to prevent. The guide promises the rest of the body is read 'so that the client gets the answe\u2026\n- pass 2, `source/core/packages/httpserver/src/fastify/to-fastify.ts:154`, dismissed: discardRest reads from the same iterator that backs the `body` stream given to `server.handle`, without ending that stream. If something still reads the body after the answer has been sent, the two readers take alternate chunks, and the other reader gets a stream that ends normally with chunks missing: silent data corruption instead of an error.\n- pass 2, `source/core/packages/httpserver/src/fastify/to-fastify.ts:80`, fixed in `318e333bde18`: The adapter drops a handler-supplied 'Content-Length' only when 'response.body !== null'. A null-body answer to a GET or POST keeps it, and 'outgoing.end()' then sends no bytes on a connection that stays alive. HTTP lets a declared length without a body stand only for HEAD and 304. For any other method the peer takes the next answer on the connection as the missing body. That is the desync the comment above the line says the filter prevents. On a connection a reverse proxy shares between callers, one caller gets the start of another caller's response (up to the declared length), and every late\u2026\n- pass 2, `source/core/packages/httpserver/src/fastify/to-fastify.ts:76`, fixed in `318e333bde18`: The adapter takes over framing by dropping `Content-Length` and `Trailer`, but still copies the other connection-level headers of the response: `Transfer-Encoding`, `Connection` and `Keep-Alive`. A `Transfer-Encoding` header makes Node take the framing from the handler, so the corrupted next answer that the comment guards against is still reachable, and an upstream's `Connection` header controls this connection.\n- pass 2, `source/core/packages/httpserver/src/fastify/to-fastify.ts:77`, fixed in `318e333bde18`: Every `Content-Length` is dropped when the response has a body, correct ones included, to stop a wrong one from corrupting the connection. This removes behaviour instead of rejecting the bad case: a streamed download always goes out chunked, with no size for the client. The guide's Fastify section does not say so; it only tells handlers to remove the header when they pass on a decoded `fetch` response.\n- pass 2, `source/core/packages/httpserver/src/fastify/to-fastify.ts:121`, dismissed: The 500 written in the catch block bypasses the discard of an unread request body. It sends `Connection: close` with no discardRest registered, so Node closes the socket as soon as the 500 is written. With more of the upload arriving, that resets the connection and the client can lose the 500. The guide states that what is left of a body after the answer is read and discarded.\n- pass 3, `source/core/packages/httpserver/src/fastify/to-fastify.ts:82`, fixed by a redesign in `e9aa36f79318`: A correct `Content-Length` is dropped from every answer with a body. Over HTTP/1.0 the body is then ended only by the close of the connection, so a client cannot tell a truncated answer from a whole one. A body that fails part way is delivered as a complete 200, and the client or a caching proxy keeps corrupt data without an error. Over HTTP/1.1 the missing last chunk reveals the failure; over HTTP/1.0 nothing does.\n- pass 3, `source/core/packages/httpserver/src/fastify/to-fastify.ts:101`, fixed by a redesign in `e9aa36f79318`: The `finish` listener is an async function whose promise nobody handles, and it calls `socket.destroySoon()`, a method of real `net.Socket`s only. Under `app.inject`, Fastify's documented way to test an instance, the request's socket is a light-my-request mock that, as far as I recall, is a bare EventEmitter without `destroySoon`. The TypeError becomes an unhandled rejection, which ends the Node process by default. The harm is limited to an application's test process. The mock's source could not be read here, hence the low confidence.\n- pass 3, `source/core/packages/httpserver/src/fastify/to-fastify.ts:22`, dismissed: `Upgrade` is stripped from every response, including a 426. RFC 9110 section 15.5.22 requires a server to send `Upgrade` in a 426 to name the protocol the client must switch to. Without it the client cannot act on the refusal. `Upgrade` does not take part in the framing or keep-alive that the comment gives as the reason for the set, so the behaviour is lost for no gain. The core supports 426 answers with headers of the refusal.\n- pass 3, `source/core/packages/httpserver/src/fastify/to-fastify.ts:94`, dismissed: While the instance closes, Fastify sets `Connection: close` on the raw answer. This branch removes that header and sets `shouldKeepAlive = true`, so the answer tells the client that the connection is kept, although the adapter destroys the socket as soon as the request body is drained. The client is never told not to reuse the connection. Its next request on it is reset, or is run by the server with its answer lost. That is a silent loss for a non-idempotent request during every graceful shutdown or rolling deploy that meets an unread upload.\n- pass 3, `source/core/packages/httpserver/src/fastify/to-fastify.ts:101`, dismissed: The unread request body is drained only after the whole answer has been flushed (`finish`), and over HTTP/1.0 only after the answer's body has been read to its end (`flush`). A client that sends its whole request before reading then deadlocks with an answer larger than the socket buffers. The 16 MiB and 5 second limits start only once the answer is out, so they do not end the stall. With `requestTimeout` at Fastify's default of 0, the connection, the response stream and what it holds stay open until the client gives up.\n- pass 3, `source/core/packages/httpserver/src/fastify/to-fastify.ts:147`, dismissed: The fallback 500 is sent with `Connection: close` and without discarding the unread request body, which is the case the rest of this function protects against. Node closes the socket as soon as the 500 is written, the upload still arriving causes a reset, and the client can lose the answer. The guide says that what is left of a request body after the answer is discarded so that the client gets it; this answer breaks that.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:carried v1 outcome=carried redesigned=fc7d1acce22c -->\n<!-- agtk:finding v1 86e9cc0bca40 -->\n",
+        "failure_scenario": "** A handler passes on a gzip-encoded upstream `fetch` response of a non-JSON media type. Following 'The Fastify adapter leaves out `Content-Length` itself', it deletes only `Content-Encoding` from the copied headers and keeps the compressed `Content-Length: 300`, with a decoded body of 1000 bytes. An HTTP/1.0 client, such as a reverse proxy that speaks HTTP/1.0 upstream, requests it. In to-fastify.ts:155 `needsLength` is true because the version is not 1.1 and there is no content-encoding, so `content-length: 300` is sent. `exactly(300)` then errors on the chunk that passes 300 bytes, and the client gets a truncated answer and a closed connection. Over HTTP/1.1 the same handler works. The trigger is the documented use of a returned `Response`; no handler in the tree does this.",
+        "fingerprint": "86e9cc0bca40",
+        "issue": "The guide still tells handler authors that the Fastify adapter drops `Content-Length` itself except for HEAD and 304. The change makes that untrue over HTTP/1.0: without a `Content-Encoding`, `headOf` now sends the declared length and `exactly` cuts the body off at it. The added sentence only names the case where the length is left out, not that it is otherwise sent and enforced. An author who relies on line 557 and strips only `Content-Encoding` from a decoded `fetch` response gets truncated answers for HTTP/1.0 clients, while HTTP/1.1 tests pass. The Fastify section higher up states the behaviour correctly, so the two passages of the guide disagree.\n\n**",
+        "origin": "introduced",
+        "path": "docs/guides/httpserver.md",
+        "reviewed_head": "b7fae9d5cd494c3cf7ec7c247f098c5723124284",
+        "roots": [
+          5088728853
+        ],
+        "severity": "AMBER",
+        "start_line": 558
+      },
+      "fingerprint": "86e9cc0bca40",
+      "fix_files": [
+        "docs/guides/httpserver.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 558,
+      "loses": "A handler author who removes only Content-Encoding gets truncated answers for HTTP/1.0 clients.",
+      "needs": [
+        {
+          "condition": "The author removes only Content-Encoding",
+          "line": "docs/guides/httpserver.md:556"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "docs/guides/httpserver.md",
+      "reachable_by": "docs/guides/httpserver.md:556",
+      "reason": "The guide contradicts the code over HTTP/1.0; the rule is now stated in the Fastify section only.",
+      "redesign": true,
+      "redesigned_chain": "fc7d1acce22c",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/to-fastify.node.test.ts: the HTTP/1.0 Content-Length tests hold the behaviour the guide states",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:credential-logging",
+      "commit": "0b48b5dbbed37324858ffd3819c28182df0c562d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:54-59",
+        "docs/THREAT_MODEL.md:95-98"
+      ],
+      "finding": {
+        "category": "security:credential-logging",
+        "comment": "**AMBER \u2014 security:credential-logging**\n\nThe adapter passes the application's `logger` option to Fastify but leaves Fastify's default `clientErrorHandler` in place. That handler logs Node's parser error as `{ err }` at `trace`. For a parse failure or a header overflow, Node attaches the received bytes to the error as the enumerable property `rawPacket`, and pino's error serializer copies enumerable properties. The raw request bytes, including `Authorization` and `Cookie`, are therefore written unredacted to Fastify's log. This breaks the rule in docs/THREAT_MODEL.md, \"Logs, errors and telemetry\", that credentials are never logged. It is also the leak that the package's new AGENTS.md invariant exists to prevent: the host framework's logger \"would copy an error's properties unredacted\". The guide and the doc comment discuss Fastify's logger only as showing the URL `/`, so an operator is not warned. Only the operator can enable `trace`, but the exposed credentials belong to other callers and reach anyone who can read the logs. The Fastify, pino and Node behaviour is from knowledge of those libraries; their sources were not available here to confirm it.\n\n**Fails when:** An application calls `toFastify(server, { logger: { level: \"trace\" } })`; the package's own test, `serveLogged` in to-fastify.node.test.ts, uses this configuration. A legitimate client sends `Authorization: Bearer <token>` or a session cookie in a request that Node's parser rejects, for example because its cookies push the headers over 16 KiB (431) or because the target contains a space (400). Node emits `clientError` with `err.rawPacket` holding the request bytes. Fastify's default handler calls `log.trace({ err }, ...)`, and pino serializes the Buffer as a `data` array of byte values. The token can be read back from the log by decoding those bytes. No server redaction applies, because `server.handle` never sees the request.\n\nRoute client errors through the server's logger, as the adapter does for its other failures. For example, set a `clientErrorHandler`, unless the application supplies one, that writes the same 400/408/431 answers and logs only `err.code`, never the error object or `rawPacket`. Add a test that sends a malformed request carrying an `Authorization` header with Fastify's logger at `trace`, and asserts that neither the token nor `rawPacket` is written.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 bb29fc75f4c2 -->\n",
+        "failure_scenario": "** An application calls `toFastify(server, { logger: { level: \"trace\" } })`; the package's own test, `serveLogged` in to-fastify.node.test.ts, uses this configuration. A legitimate client sends `Authorization: Bearer <token>` or a session cookie in a request that Node's parser rejects, for example because its cookies push the headers over 16 KiB (431) or because the target contains a space (400). Node emits `clientError` with `err.rawPacket` holding the request bytes. Fastify's default handler calls `log.trace({ err }, ...)`, and pino serializes the Buffer as a `data` array of byte values. The token can be read back from the log by decoding those bytes. No server redaction applies, because `server.handle` never sees the request.",
+        "fingerprint": "bb29fc75f4c2",
+        "issue": "The adapter passes the application's `logger` option to Fastify but leaves Fastify's default `clientErrorHandler` in place. That handler logs Node's parser error as `{ err }` at `trace`. For a parse failure or a header overflow, Node attaches the received bytes to the error as the enumerable property `rawPacket`, and pino's error serializer copies enumerable properties. The raw request bytes, including `Authorization` and `Cookie`, are therefore written unredacted to Fastify's log. This breaks the rule in docs/THREAT_MODEL.md, \"Logs, errors and telemetry\", that credentials are never logged. It is also the leak that the package's new AGENTS.md invariant exists to prevent: the host framework's logger \"would copy an error's properties unredacted\". The guide and the doc comment discuss Fastify's logger only as showing the URL `/`, so an operator is not warned. Only the operator can enable `trace`, but the exposed credentials belong to other callers and reach anyone who can read the logs. The Fastify, pino and Node behaviour is from knowledge of those libraries; their sources were not available here to confirm it.\n\n**",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "reviewed_head": "b7fae9d5cd494c3cf7ec7c247f098c5723124284",
+        "roots": [
+          5088728864
+        ],
+        "severity": "AMBER",
+        "start_line": 46
+      },
+      "fingerprint": "bb29fc75f4c2",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "source/core/packages/httpserver/src/fastify/to-fastify.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 46,
+      "loses": "Callers' bearer tokens and cookies are readable in the log.",
+      "needs": [
+        {
+          "condition": "A request carrying credentials is refused by Node's parser at level trace",
+          "line": "docs/guides/httpserver.md:246"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+      "reachable_by": "docs/guides/httpserver.md:217",
+      "reason": "Fastify's default clientErrorHandler logged the parser error with its raw packet at trace.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/to-fastify.node.test.ts: Fastify's %s record holds nothing of the request's bytes",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "5cd7e307fba84df0674f595370ae5f7837729a8d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:125",
+        "docs/guides/httpserver.md:620-621"
+      ],
+      "finding": {
+        "category": "correctness",
+        "comment": "**AMBER \u2014 correctness**\n\nA failed response body is classified only by the error code ERR_STREAM_PREMATURE_CLOSE. That code does not prove the client disconnected. A response source that ends prematurely can carry the same code, and it is then logged at info with the error dropped. The guide says info means the connection closed and that a body failing part way is an `error` record holding the error. A truncated download caused by the server's own upstream or file stream is therefore reported as a client disconnect. With the default level of `warn` it is not logged at all, although the access record says 200.\n\n**Fails when:** A handler of an operation with a non-JSON response returns `new Response(ReadableStream.from(nodeReadable))`, where nodeReadable is a file or upstream stream. The pipeline streams that body through unread. Part way through, nodeReadable is destroyed without an error, for example by an upstream library's cleanup or timeout. Node's async iteration of a destroyed, un-ended Readable throws ERR_STREAM_PREMATURE_CLOSE. `Readable.fromWeb` destroys the source with that error, and `pipeline` hands it to this callback while the client is still connected. The client gets a truncated body, and the server writes `logger.info(context, \"response body not sent whole\")` with no error. Traced by reading, not run.\n\nDecide from the side that failed, not the code. For example, record whether `source` emitted `error` before `outgoing` closed, and log at info only when `outgoing` or its socket closed first. Otherwise log at error with the error. Add a test with a body whose own error has the code ERR_STREAM_PREMATURE_CLOSE.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 772a640c5a99 -->\n",
+        "failure_scenario": "** A handler of an operation with a non-JSON response returns `new Response(ReadableStream.from(nodeReadable))`, where nodeReadable is a file or upstream stream. The pipeline streams that body through unread. Part way through, nodeReadable is destroyed without an error, for example by an upstream library's cleanup or timeout. Node's async iteration of a destroyed, un-ended Readable throws ERR_STREAM_PREMATURE_CLOSE. `Readable.fromWeb` destroys the source with that error, and `pipeline` hands it to this callback while the client is still connected. The client gets a truncated body, and the server writes `logger.info(context, \"response body not sent whole\")` with no error. Traced by reading, not run.",
+        "fingerprint": "772a640c5a99",
+        "issue": "A failed response body is classified only by the error code ERR_STREAM_PREMATURE_CLOSE. That code does not prove the client disconnected. A response source that ends prematurely can carry the same code, and it is then logged at info with the error dropped. The guide says info means the connection closed and that a body failing part way is an `error` record holding the error. A truncated download caused by the server's own upstream or file stream is therefore reported as a client disconnect. With the default level of `warn` it is not logged at all, although the access record says 200.\n\n**",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "reviewed_head": "b7fae9d5cd494c3cf7ec7c247f098c5723124284",
+        "roots": [
+          5088728888
+        ],
+        "severity": "AMBER",
+        "start_line": 122
+      },
+      "fingerprint": "772a640c5a99",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "source/core/packages/httpserver/src/fastify/to-fastify.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 122,
+      "loses": "A truncated answer is recorded as a disconnect, or not at all at warn.",
+      "needs": [
+        {
+          "condition": "The source of a streamed body ends early without an error while the client is connected",
+          "line": "source/core/packages/httpserver/src/fastify/to-fastify.ts:125"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+      "reachable_by": "docs/guides/httpserver.md:560",
+      "reason": "A body source ending early without an error was logged as a client disconnect with its error dropped.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/to-fastify.node.test.ts: the two early-ending source cases, each expecting an error record",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:78-85",
+        "source/core/packages/httpserver/src/body.ts:101-105",
+        "source/core/packages/httpserver/src/boundary/origins.ts:34"
+      ],
+      "finding": {
+        "category": "correctness",
+        "comment": "**AMBER \u2014 correctness**\n\nNode keeps at most 2,000 header pairs entries (1,000 header lines) by default and silently drops the rest from both `rawHeaders` and `headers`. The adapter treats these as the complete request and decides from them whether there is a body. A Content-Length or Transfer-Encoding past the cap makes the server see a request without a body although one was sent, and an Origin past it is not checked. The writer is the caller, who already controls the whole request and could simply omit those headers, so nobody gains access. The failure is silent, though, and the guide's list of what the host does itself does not mention it. Is the gap worth closing where it starts, in the server's header limit?\n\n**Fails when:** An HTTP client sends `POST /x` with Host, then 1,100 lines of `a:` (about 4.4 KB, well under the 16 KiB limit), then `Content-Length: 5` and a body. Node's parser frames the body but leaves Content-Length out of `incoming.headers`. `hasBody` is then false and `server.handle` gets `body: null`. An operation with an optional body runs its handler as if none was sent and answers 200. Traced from Node's default header-count cap, not run.\n\nSet `app.server.maxHeadersCount = 0` so that only the 16 KiB size limit applies and every header sent reaches the server, or document the cap in the guide.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 2e24c2edb4dc -->\n",
+        "failure_scenario": "** An HTTP client sends `POST /x` with Host, then 1,100 lines of `a:` (about 4.4 KB, well under the 16 KiB limit), then `Content-Length: 5` and a body. Node's parser frames the body but leaves Content-Length out of `incoming.headers`. `hasBody` is then false and `server.handle` gets `body: null`. An operation with an optional body runs its handler as if none was sent and answers 200. Traced from Node's default header-count cap, not run.",
+        "fingerprint": "2e24c2edb4dc",
+        "issue": "Node keeps at most 2,000 header pairs entries (1,000 header lines) by default and silently drops the rest from both `rawHeaders` and `headers`. The adapter treats these as the complete request and decides from them whether there is a body. A Content-Length or Transfer-Encoding past the cap makes the server see a request without a body although one was sent, and an Origin past it is not checked. The writer is the caller, who already controls the whole request and could simply omit those headers, so nobody gains access. The failure is silent, though, and the guide's list of what the host does itself does not mention it. Is the gap worth closing where it starts, in the server's header limit?\n\n**",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "reviewed_head": "b7fae9d5cd494c3cf7ec7c247f098c5723124284",
+        "roots": [
+          5088728877
+        ],
+        "severity": "AMBER",
+        "start_line": 80
+      },
+      "fingerprint": "2e24c2edb4dc",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 80,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Only the sender of about 1,000 header lines is affected, and could have sent the request without a body directly: a required body is refused, an optional one absent, a missing Origin is served anyway.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+      "reachable_by": null,
+      "reason": "The dropped headers affect only the request of the client that sent them.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness:documentation",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "fcecf53d52dd",
+      "fix_files": [],
+      "line": 239,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "docs/guides/httpserver.md",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "conventions:comment-accuracy",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "929799948966",
+      "fix_files": [],
+      "line": 10,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/fastify/isolation.node.test.ts",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "b7fae9d5cd494c3cf7ec7c247f098c5723124284",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-29T17:09:35Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "649d260ded82489dcb8563577c0ddaed34dd721e",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "f452547a2f978d6888683ac1ef9a80e5ef617eeb",
+        "0b48b5dbbed37324858ffd3819c28182df0c562d",
+        "5cd7e307fba84df0674f595370ae5f7837729a8d",
+        "4192a2713c982c10891d53f4c7c5f52fb37cb771"
+      ],
+      "fingerprints": [
+        "2e24c2edb4dc",
+        "772a640c5a99",
+        "86e9cc0bca40",
+        "bb29fc75f4c2"
+      ],
+      "head_after": "4192a2713c982c10891d53f4c7c5f52fb37cb771",
+      "head_before": "b7fae9d5cd494c3cf7ec7c247f098c5723124284",
+      "other_commits": [
+        {
+          "commit": "4192a2713c982c10891d53f4c7c5f52fb37cb771",
+          "reason": "covers an application's own clientErrorHandler, a branch the bb29fc75f4c2 fix added"
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-29T17:15:43Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
