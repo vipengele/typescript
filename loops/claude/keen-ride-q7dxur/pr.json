@@ -85,9 +85,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-scope",
+      "check_reason": "The cause is in the generator and predates the change.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         ".github/workflows/toleo.yml:1",
@@ -134,9 +135,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model",
+      "check_reason": "Verified against the code: nothing shipped or documented reaches it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/observability/README.md:265-267",
@@ -393,9 +395,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Verified against the code: nothing shipped or documented reaches it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "docs/guides/execution-context.md:229-232",
@@ -443,9 +446,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-scope",
+      "check_reason": "The cause is in the generator and predates the change.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         ".github/workflows/toleo.yml:1",
@@ -492,9 +496,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model",
+      "check_reason": "Verified against the code: nothing shipped or documented reaches it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/boundary/origins.ts:34-37",
@@ -543,9 +548,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model-edit",
+      "check_reason": "Verified against the code: nothing shipped or documented reaches it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/security/authenticator.ts:46-52",
@@ -655,9 +661,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:threat-model-change",
+      "check_reason": "Verified against the code: nothing shipped or documented reaches it.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/observability/README.md:267",
@@ -853,13 +860,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "5baa25059d5365d6e71472d438b3d68e177a2aea",
-    "pass": 5,
-    "review_base": null,
-    "started": "2026-12-29T13:51:22Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "81bae0c25dcbad12f0f35abf27a46c4c5e1d7687",
   "phase": "pr",
   "steps": [
@@ -946,6 +947,24 @@
       "pass": 5,
       "recorded": "2026-12-29T13:51:11Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "121ebdd8f272",
+        "70a87d8497e4",
+        "728385bfd501",
+        "81eb5044f449",
+        "bbfae416dd42",
+        "f61cc776ecfe"
+      ],
+      "head_after": "5baa25059d5365d6e71472d438b3d68e177a2aea",
+      "head_before": "5baa25059d5365d6e71472d438b3d68e177a2aea",
+      "pass": 5,
+      "recorded": "2026-12-29T13:52:24Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
