@@ -22,13 +22,15 @@ const document = {
         },
       },
       put: { responses: { "200": content("*/*") } },
+      head: { responses: { "200": content("application/json", { type: "object" }) } },
     },
   },
 };
 
 const { operations, schemas } = readDocuments([document]);
 const check = createResponseCheck({ operations, schemas });
-const [get, put] = ["GET", "PUT"].map((method) => operations.find((operation) => operation.method === method)) as [
+const [get, put, head] = ["GET", "PUT", "HEAD"].map((method) => operations.find((operation) => operation.method === method)) as [
+  DeclaredOperation,
   DeclaredOperation,
   DeclaredOperation,
 ];
@@ -97,6 +99,16 @@ describe("createResponseCheck", () => {
     ["a body where no content is declared", answer(404, "text/plain", "x"), ["content", ""]],
   ])("refuses %s", async (_, response, expected) => {
     expect(await refusal(response)).toEqual(expected);
+  });
+
+  it.each<[string, Response, [string, string] | undefined]>([
+    ["takes headers with a declared type", answer(200, "application/json"), undefined],
+    ["takes headers without a type", answer(200, undefined), undefined],
+    ["refuses headers with an undeclared type", answer(200, "text/plain"), ["content-type", ""]],
+    ["refuses headers of an undeclared status", answer(201, "application/json"), ["status", ""]],
+    ["judges a body that is given", answer(200, "application/json", "[]"), ["type", ""]],
+  ])("of a declared HEAD %s", async (_, response, expected) => {
+    expect(await refusal(response, head)).toEqual(expected);
   });
 
   it("refuses an undeclared status, unless it is a 4xx or 5xx in problem+json", async () => {

@@ -269,6 +269,9 @@ A handler returns `{ status, headers, body }`, with `status` 200 unless given an
 A returned `application/problem+json` answer with a status of 400 or above also passes where the operation
 does not declare that status, or declares no content for it.
 
+An answer of a declared `HEAD` operation may have no body and no `Content-Type`; a `Content-Type` it gives
+still has to be a declared one.
+
 A response that does not match is not sent. The client gets a 500 `internal_error`, and the log one record,
 as [below](#logs-and-traces). These are easy to miss:
 

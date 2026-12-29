@@ -89,6 +89,10 @@ export function createResponseCheck({
     if (forbidsBody(status)) {
       return response;
     }
+    // An answer to HEAD carries no body, so one without it may leave out the Content-Type too.
+    if (operation.method === "HEAD" && response.body === null) {
+      return headers.has("content-type") && matchMedia(content, type) === undefined ? refuse("content-type") : response;
+    }
     const media = matchMedia(content, type) ?? refuse("content-type");
     if (!isJsonType(type)) {
       return response;

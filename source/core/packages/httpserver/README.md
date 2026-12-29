@@ -152,6 +152,8 @@ A handler returns `{ status?, headers?, body? }`, with status 200 by default and
 or a `Response`. Either has to match the operation: a declared status, a declared `Content-Type`, and a JSON
 body valid by its schema. Problem details with a status of 400 or above pass undeclared. Anything else is
 answered 500 `internal_error`. A JSON body is held in memory to be checked, and any other streams through.
+An answer of a declared `HEAD` operation may have no body and no `Content-Type`; a `Content-Type` it gives
+still has to be a declared one.
 
 ## Refusals
 
