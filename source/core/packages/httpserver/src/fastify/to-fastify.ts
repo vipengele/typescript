@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ServerOptions as HttpsServerOptions } from "node:https";
-import type { Socket } from "node:net";
 import { ExecutionContext, REQUEST_ID_HEADER, requestIdKey } from "@vipengele/ts-core-common/execution-context";
 import { type Logger, Logging } from "@vipengele/ts-core-observability/logger";
 import { type FastifyInstance, type FastifyServerOptions, fastify } from "fastify";
@@ -15,7 +14,7 @@ export type ToFastifyOptions = Omit<FastifyServerOptions, "rewriteUrl" | "return
   readonly https?: HttpsServerOptions | null;
 };
 
-/** How much of a request body left unread is discarded after the answer, and for how long, before the connection is closed. */
+/** How much of a request body left unread is discarded, and for how long, before the connection is closed. */
 const DISCARD_BYTES = 16 * 1024 * 1024;
 const DISCARD_MS = 5_000;
 
@@ -85,16 +84,38 @@ async function answer(
       }
       outgoing.appendHeader(name, value);
     }
+    let { body } = response;
     if (chunks && !incoming.readableEnded) {
-      const { shouldKeepAlive } = outgoing;
-      // Node closes the connection as soon as an answer that does not keep it is written. With more of the body
-      // arriving, that resets the connection, and the client can lose the answer.
-      outgoing.shouldKeepAlive = true;
-      // Not before the answer is written, which may be made of the body. Ahead of Node's own listener, which
-      // discards without a limit a body nothing has started to read.
-      outgoing.prependOnceListener("finish", () => discardRest(chunks, incoming.socket, shouldKeepAlive));
+      // Node closes a connection that is not kept as soon as the answer has ended. With more of the request body
+      // arriving, that resets the connection, and the client can lose the answer. What is left is discarded first,
+      // but not before the answer's body has been read to its end, which may be made of the request's.
+      if (incoming.httpVersion === "1.1") {
+        const { socket } = incoming;
+        const close = !outgoing.shouldKeepAlive || outgoing.hasHeader("connection");
+        if (close) {
+          // Node is to leave the connection open, and `Connection: close` would have it closed.
+          outgoing.removeHeader("connection");
+          outgoing.shouldKeepAlive = true;
+        }
+        // Ahead of Node's own listener, which discards without a limit a body nothing has started to read.
+        outgoing.prependOnceListener("finish", async () => {
+          if (!(await discardRest(chunks)) || close) {
+            socket.destroySoon();
+          }
+        });
+      } else {
+        // Nothing keeps Node from closing after an answer to HTTP/1.0, so the answer's end waits instead.
+        outgoing.shouldKeepAlive = false;
+        body = (body ?? new Blob().stream()).pipeThrough(
+          new TransformStream({
+            async flush() {
+              await discardRest(chunks);
+            },
+          }),
+        );
+      }
     }
-    if (response.body === null) {
+    if (body === null) {
       // `writeHead` here would send an empty answer chunked: `end` alone gives it `Content-Length: 0`.
       outgoing.statusCode = response.status;
       outgoing.end();
@@ -106,7 +127,7 @@ async function answer(
     // The headers go out now, not with the first chunk of a stream that may be long in coming.
     outgoing.flushHeaders();
     // A disconnect destroys the source, which cancels the body of the response.
-    pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), outgoing, (error) => {
+    pipeline(Readable.fromWeb(body as Parameters<typeof Readable.fromWeb>[0]), outgoing, (error) => {
       if (!error) {
         return;
       }
@@ -143,32 +164,31 @@ function failureContext(response: Response | undefined): ExecutionContext {
   return context;
 }
 
-/**
- * Reads what is left of a request body, then closes the connection unless it is to be kept. A body over either
- * limit closes it at once.
- */
-function discardRest(chunks: AsyncIterator<Uint8Array>, socket: Socket, keep: boolean): void {
-  const close = () => {
-    socket.destroy();
-  };
-  const timer = setTimeout(close, DISCARD_MS);
-  // A client that disconnects leaves the read pending, and the timer is not to hold the process.
-  timer.unref();
+/** Reads what is left of a request body, and gives whether it ended within both limits. */
+async function discardRest(chunks: AsyncIterator<Uint8Array>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // A client that disconnects can leave the read pending, and the timer is not to hold the process.
+  const expired = new Promise<boolean>((resolve) => {
+    timer = setTimeout(resolve, DISCARD_MS, false);
+    timer.unref();
+  });
   const discard = async () => {
     let size = 0;
     for (let next = await chunks.next(); !next.done; next = await chunks.next()) {
       size += next.value.length;
       if (size > DISCARD_BYTES) {
-        close();
-        break;
+        return false;
       }
     }
-    clearTimeout(timer);
-    if (!keep) {
-      socket.destroySoon();
-    }
+    return true;
   };
-  discard().catch(close);
+  try {
+    return await Promise.race([discard(), expired]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** The body whose chunks are `chunks`, read as it is asked for. */

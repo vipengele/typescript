@@ -46,7 +46,8 @@ function connect(port: number) {
   return connection;
 }
 
-const request = (line: string, ...headers: string[]) => `${line} HTTP/1.1\r\n${["Host: localhost", ...headers].join("\r\n")}\r\n\r\n`;
+const request = (line: string, ...headers: string[]) =>
+  `${/ HTTP\/1\.\d$/.test(line) ? line : `${line} HTTP/1.1`}\r\n${["Host: localhost", ...headers].join("\r\n")}\r\n\r\n`;
 
 /** Sends `text` and gives what arrives until the server closes the connection. */
 async function exchange(port: number, text: string): Promise<string> {
@@ -393,10 +394,10 @@ describe("the answer", () => {
     const size = 8 * 1024 * 1024;
 
     /** Sends a body of `size` bytes whole before it reads anything, the last of it well after the answer. */
-    async function upload(port: number, ...headers: string[]) {
+    async function upload(port: number, line = "POST /", ...headers: string[]) {
       const connection = connect(port);
       connection.socket.pause();
-      connection.socket.write(`${request("POST /", `Content-Length: ${size}`, ...headers)}part`);
+      connection.socket.write(`${request(line, `Content-Length: ${size}`, ...headers)}part`);
       await new Promise((resolve) => setTimeout(resolve, 100));
       await new Promise((resolve) => connection.socket.write("x".repeat(size - 4), resolve));
       connection.socket.resume();
@@ -417,8 +418,51 @@ describe("the answer", () => {
     test("arrives whole after a long upload that asks to close the connection, which is then closed", async () => {
       const { port } = await serve(refuse);
 
-      const connection = await upload(port, "Connection: close");
+      const connection = await upload(port, "POST /", "Connection: close");
       await expect.poll(() => connection.closed).toBe(true);
+
+      expect(connection.received).toMatch(/^HTTP\/1.1 413 [\s\S]*refused\r\n0\r\n\r\n$/);
+    });
+
+    test("arrives whole after a long upload over HTTP/1.0, and the connection is then closed", async () => {
+      const { port } = await serve(refuse);
+
+      const connection = await upload(port, "POST / HTTP/1.0");
+      await expect.poll(() => connection.closed).toBe(true);
+
+      expect(connection.received).toMatch(/^HTTP\/1.1 413 [\s\S]*\r\n\r\nrefused$/);
+    });
+
+    test("without a body arrives whole after a long upload over HTTP/1.0, and the connection is then closed", async () => {
+      const { port } = await serve(async (received) => {
+        await read(received);
+        return new Response(null, { status: 401 });
+      });
+
+      const connection = await upload(port, "POST / HTTP/1.0", "Connection: keep-alive");
+      await expect.poll(() => connection.closed).toBe(true);
+
+      expect(connection.received).toMatch(/^HTTP\/1.1 401 [\s\S]*\r\n\r\n$/);
+    });
+
+    test("arrives whole after a long upload while the instance closes, and the connection is then closed", async () => {
+      let release!: () => void;
+      const { app, port } = await serve(refuse, (created) => {
+        created.addHook(
+          "preClose",
+          () =>
+            new Promise<void>((resolve) => {
+              release = resolve;
+            }),
+        );
+      });
+      const closed = app.close();
+      await expect.poll(() => release).toBeDefined();
+
+      const connection = await upload(port);
+      await expect.poll(() => connection.closed).toBe(true);
+      release();
+      await closed;
 
       expect(connection.received).toMatch(/^HTTP\/1.1 413 [\s\S]*refused\r\n0\r\n\r\n$/);
     });
@@ -462,16 +506,19 @@ describe("the answer", () => {
     });
   });
 
-  test("streams the request body it is made of whole", async () => {
+  test.each([
+    ["HTTP/1.1", "second\r\n0\r\n\r\n"],
+    ["HTTP/1.0", "\r\n\r\nfirstsecond"],
+  ])("streams the request body it is made of whole over %s", async (version, end) => {
     const { port } = await serve(async ({ body }) => new Response(body));
     const connection = connect(port);
 
-    connection.socket.write(`${request("POST /", "Content-Length: 11", "Connection: close")}first`);
+    connection.socket.write(`${request(`POST / ${version}`, "Content-Length: 11", "Connection: close")}first`);
     await expect.poll(() => connection.received).toContain("first");
     connection.socket.write("second");
     await expect.poll(() => connection.closed).toBe(true);
 
-    expect(connection.received).toContain("second\r\n0\r\n\r\n");
+    expect(connection.received).toContain(end);
   });
 
   test("a client that disconnects in mid-body fails the read", async () => {
@@ -595,6 +642,18 @@ describe("a failure to answer", () => {
     const connection = connect(port);
     connection.socket.write(request("GET /"));
     await expect.poll(() => connection.received).toContain("\r\n\r\n");
+
+    connection.socket.destroy();
+
+    await expect.poll(() => sink.records).toHaveLength(1);
+    expect(sink.records[0]).toMatchObject({ level: "info", message: "response body not sent whole" });
+  });
+
+  test("a client that disconnects while the answer to HTTP/1.0 waits for the rest of its body is an info record", async () => {
+    const { port } = await serveLogged(async () => new Response("refused", { status: 413 }));
+    const connection = connect(port);
+    connection.socket.write(`${request("POST / HTTP/1.0", "Content-Length: 1000")}part`);
+    await expect.poll(() => connection.received).toContain("refused");
 
     connection.socket.destroy();
 

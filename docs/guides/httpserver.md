@@ -221,7 +221,8 @@ const app = toFastify(server, { https: { key, cert } });
   of a document that declares `/b`. Where a Cloudflare zone's URL normalization applies before a Worker runs,
   the Worker may see another URL (not verified).
 - What is left of a request body after the answer, as when a body is refused as too large, is read and discarded
-  so that the client gets the answer. The connection closes when that takes over 16 MiB or 5 seconds.
+  so that the client gets the answer. The connection closes when that takes over 16 MiB or 5 seconds. Over
+  HTTP/1.0, where the close of the connection ends the answer, the answer ends only then.
 - The adapter frames the answer itself. A handler's `Content-Length` is not sent, but in an answer to `HEAD` and
   in a 304, and a body goes out chunked (to an HTTP/1.0 client, ended by the close of the connection), so the
   client of a streamed download is not told its size. The connection-level headers `Connection`, `Keep-Alive`,
