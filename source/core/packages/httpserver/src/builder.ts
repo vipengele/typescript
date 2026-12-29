@@ -4,7 +4,8 @@ import { decoratedOperations } from "./decorators";
 import { checkHandlers, operationKey, readDocuments } from "./document";
 import { HttpServerConfigError, HttpServerStartupError } from "./errors";
 import type { Handler, HttpResponse, RequestShape } from "./handler";
-import { HttpServer } from "./server";
+import { type Authenticator, type Authorizer, readQueryKeys, type SecurityDefinition } from "./security";
+import { HttpServer, type ServerDefinition } from "./server";
 
 /**
  * A health check of the application: it fails by throwing or rejecting. `signal` is aborted once the
@@ -28,6 +29,9 @@ const DEFAULT_BODY_TIMEOUT_MS = 30_000;
 
 /** The longest delay of a timer: a longer one fires at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** Text of visible ASCII and spaces that does not begin with one, which every runtime takes as a header. */
+const CHALLENGE = /^[!-~][ -~]*$/;
 
 /** What of a request is known when its span opens. */
 export type TracedRequest = {
@@ -70,6 +74,8 @@ export class HttpServerBuilder {
   readonly #documents: unknown[] = [];
   readonly #handlers: Registration[] = [];
   #catchAll: Handler | undefined;
+  #authenticator: Authenticator | undefined;
+  #authorizer: Authorizer | undefined;
   readonly #liveness = new Map<string, RegisteredHealthCheck>();
   readonly #readiness = new Map<string, RegisteredHealthCheck>();
   #logger: Logger | undefined;
@@ -127,6 +133,41 @@ export class HttpServerBuilder {
       throw new HttpServerConfigError("there is a catchAll already");
     }
     this.#catchAll = fn;
+    return this;
+  }
+
+  /**
+   * Has `authenticator` say who the caller of a request is. With one, an undeclared path or method is a 401 to
+   * a caller without valid credentials, whether or not an operation is secured. Without one, every operation
+   * with security in effect answers 401.
+   *
+   * @throws HttpServerConfigError when `authenticator` has no `authenticate` function, its `challenge` is
+   * blank or no header value, or there is an authenticator already.
+   */
+  authenticator(authenticator: Authenticator): this {
+    requireFunction(authenticator?.authenticate, "the authenticate of an authenticator");
+    if (typeof authenticator.challenge !== "string" || !CHALLENGE.test(authenticator.challenge)) {
+      throw new HttpServerConfigError("the challenge of an authenticator must be the value of a WWW-Authenticate header");
+    }
+    if (this.#authenticator !== undefined) {
+      throw new HttpServerConfigError("there is an authenticator already");
+    }
+    this.#authenticator = authenticator;
+    return this;
+  }
+
+  /**
+   * Has `fn` say whether an authenticated caller may run an operation with security in effect. Without one,
+   * every such operation answers 401.
+   *
+   * @throws HttpServerConfigError when `fn` is not a function or there is an authorizer already.
+   */
+  authorizer(fn: Authorizer): this {
+    requireFunction(fn, "authorizer");
+    if (this.#authorizer !== undefined) {
+      throw new HttpServerConfigError("there is an authorizer already");
+    }
+    this.#authorizer = fn;
     return this;
   }
 
@@ -226,7 +267,7 @@ export class HttpServerBuilder {
     if (problems.length > 0) {
       throw new HttpServerStartupError(problems);
     }
-    return new HttpServer({
+    const definition: ServerDefinition & SecurityDefinition = {
       operations: read.operations,
       handlers: new Map(this.#handlers.map(({ method, path, handler }) => [operationKey(method, path), handler])),
       catchAll: this.#catchAll,
@@ -237,7 +278,11 @@ export class HttpServerBuilder {
       schemas: read.schemas,
       maxBodyBytes: this.#maxBodyBytes,
       bodyTimeoutMs: this.#bodyTimeoutMs,
-    });
+      authenticator: this.#authenticator,
+      authorizer: this.#authorizer,
+      queryKeys: readQueryKeys(this.#documents, read.operations),
+    };
+    return new HttpServer(definition);
   }
 }
 

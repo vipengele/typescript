@@ -5,4 +5,5 @@ export type { DeclaredExample, SecurityRequirement } from "./document";
 export * from "./errors";
 export type * from "./handler";
 export type { ServerRequest } from "./pipeline";
+export { type AuthenticationRequest, type Authenticator, type Authorizer, bearerAuthenticator } from "./security";
 export { HttpServer } from "./server";

@@ -1,5 +1,6 @@
+import { userPrincipal } from "@vipengele/ts-core-common/execution-context";
 import { expect } from "vitest";
-import { type Handler, HttpServer, isHttpServerStartupError, RequestRefusedError } from "../index";
+import { bearerAuthenticator, type Handler, HttpServer, isHttpServerStartupError, RequestRefusedError } from "../index";
 import type { Behaviour, CaseFile, CaseRequest, ContractCase } from "./cases.test-support";
 import { compare, type Outcome } from "./compare.test-support";
 
@@ -19,7 +20,7 @@ export const sendToHandle: Send = (server, { method, target, headers, body }) =>
 };
 
 /** The members of a case's `server` that the builder is configured with. A case with another cannot run. */
-const SUPPORTED_SERVER_MEMBERS: ReadonlySet<string> = new Set(["maxBodyBytes"]);
+const SUPPORTED_SERVER_MEMBERS: ReadonlySet<string> = new Set(["authenticator", "authorizer", "maxBodyBytes"]);
 
 export function unsupportedServerMembers({ server = {} }: ContractCase): string[] {
   return Object.keys(server).filter((name) => !SUPPORTED_SERVER_MEMBERS.has(name));
@@ -43,6 +44,8 @@ export async function runCase({ documents }: CaseFile, testCase: ContractCase, s
       });
     };
 
+  const asked: Outcome["asked"][number][] = [];
+
   const build = () => {
     const builder = HttpServer.builder().documents(...testCase.documents.map((name) => documents[name]));
     for (const behaviour of testCase.handlers ?? []) {
@@ -51,6 +54,22 @@ export async function runCase({ documents }: CaseFile, testCase: ContractCase, s
     }
     if (testCase.server?.maxBodyBytes !== undefined) {
       builder.maxBodyBytes(testCase.server.maxBodyBytes as number);
+    }
+    const { authenticator: tokens, authorizer: decisions } = (testCase.server ?? {}) as {
+      readonly authenticator?: readonly string[];
+      readonly authorizer?: Readonly<Record<string, string>>;
+    };
+    if (tokens !== undefined) {
+      builder.authenticator(bearerAuthenticator(async (_, token) => (tokens.includes(token) ? userPrincipal(token) : undefined)));
+    }
+    if (decisions !== undefined) {
+      builder.authorizer((_, { id }, { method, path, security }) => {
+        asked.push({ caller: id, operation: `${method} ${path}`, security });
+        if (decisions[id] === "fail") {
+          throw new Error("the authorizer cannot tell");
+        }
+        return decisions[id] === "allow";
+      });
     }
     if (testCase.catchAll !== undefined) {
       builder.catchAll(handlerOf(testCase.catchAll, true));
@@ -76,5 +95,5 @@ export async function runCase({ documents }: CaseFile, testCase: ContractCase, s
   const hasHost = Object.keys(request.headers ?? {}).some((name) => name.toLowerCase() === "host");
   const headers = hasHost ? { ...request.headers } : { Host: "localhost", ...request.headers };
   const response = await send(build(), { ...request, headers });
-  await compare(request, testCase.expect as NonNullable<ContractCase["expect"]>, { response, calls, asked: [] });
+  await compare(request, testCase.expect as NonNullable<ContractCase["expect"]>, { response, calls, asked });
 }

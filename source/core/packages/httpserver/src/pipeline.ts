@@ -3,7 +3,7 @@ import { Logging } from "@vipengele/ts-core-observability/logger";
 import { redactPath, startAccessRecord } from "./access-log";
 import { type DeclaredOperation, operationKey } from "./document";
 import { isRequestRefusedError, RequestRefusedError } from "./errors";
-import type { HttpRequest, HttpResponse } from "./handler";
+import type { HttpResponse, MatchedOperation } from "./handler";
 import { createHealthStage, HEALTH_PATHS } from "./health/health";
 import { forbidsBody, isFinalStatus, problemResponse } from "./problem";
 import { createRequestContext, entryPointOf } from "./request-context";
@@ -11,6 +11,7 @@ import { createRequestCheck } from "./request-shape";
 import { createResponseCheck, isResponseRefusedError } from "./response-shape";
 import { createMatcher, type Match } from "./routing/matcher";
 import { decodePath, isEscapedWell, pathOfTarget, queryOfTarget } from "./routing/target";
+import { createAccess, type SecurityDefinition } from "./security";
 import type { ServerDefinition } from "./server";
 
 /** A request as a host received it. */
@@ -29,15 +30,15 @@ export type ServerRequest = {
  * Returns what answers the requests of a server: the stages a request goes through, in their order.
  * The answer rejects only when `Tracing.startSpan` or `RequestSpan.end` throws.
  */
-export function createPipeline(definition: ServerDefinition): (request: ServerRequest) => Promise<Response> {
+export function createPipeline(definition: ServerDefinition & SecurityDefinition): (request: ServerRequest) => Promise<Response> {
   const match = createMatcher(definition.operations);
   const checkRequest = createRequestCheck(definition);
   const checkResponse = createResponseCheck(definition);
   const logger = definition.logger ?? Logging.logger("vipengele.httpserver");
   const health = createHealthStage({ liveness: definition.liveness, readiness: definition.readiness, logger });
-  const secured = definition.operations.some(isSecured);
+  const access = createAccess(definition, logger);
   // Said by the first request: building a server draws no ID, which a record needs.
-  let unsaid = secured;
+  let unsaid = access.closed;
 
   async function serve(
     context: ExecutionContext,
@@ -51,24 +52,22 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     if (HEALTH_PATHS.has(path)) {
       return health({ context, method, path, waitUntil });
     }
-    authenticate();
-    const { operation, params } = declared(found, secured);
-    authorize(operation);
+    // Ahead of routing, so that only an authenticated caller learns that a path or method is undeclared.
+    const principal = await access.authenticate(context, found?.operation, { method, target, headers });
+    const { operation, params } = declared(found);
+    const matched: MatchedOperation = {
+      id: operation.id,
+      method: operation.method,
+      path: operation.template.path,
+      security: operation.security,
+      examples: operation.examples,
+    };
+    await access.authorize(context, principal, matched);
     // After authorization, so that the body of a refused caller is not read.
     const values = await checkRequest(operation, { path: params, query: queryOfTarget(target), headers, body });
     const handler = definition.handlers.get(operationKey(operation.method, operation.template.path)) ?? definition.catchAll;
-    const request: HttpRequest = {
-      ...values,
-      operation: {
-        id: operation.id,
-        method: operation.method,
-        path: operation.template.path,
-        security: operation.security,
-        examples: operation.examples,
-      },
-    };
     // `build` has seen to it that an operation without a handler has a catchAll.
-    return checkResponse(operation, toResponse(await (handler as NonNullable<typeof handler>)(context, request)));
+    return checkResponse(operation, toResponse(await (handler as NonNullable<typeof handler>)(context, { ...values, operation: matched })));
   }
 
   return async (sent) => {
@@ -129,18 +128,8 @@ function harden(path: string): void {
   }
 }
 
-/** The authentication stage: no caller is established. */
-function authenticate(): void {}
-
-/**
- * The routing stage: the operation declared for the request, or a 404 or 405. A server with a secured
- * operation refuses both as authorization does, so that a caller without credentials cannot map which
- * paths exist.
- */
-function declared(found: Match | undefined, secured: boolean): Match & { readonly operation: DeclaredOperation } {
-  if (found?.operation === undefined && secured) {
-    throw unauthorized();
-  }
+/** The routing stage: the operation declared for the request, or a 404 or 405. */
+function declared(found: Match | undefined): Match & { readonly operation: DeclaredOperation } {
   if (found === undefined) {
     throw new RequestRefusedError({ status: 404, code: "not_found", message: "not found" });
   }
@@ -154,22 +143,6 @@ function declared(found: Match | undefined, secured: boolean): Match & { readonl
     });
   }
   return { ...found, operation };
-}
-
-function isSecured({ security }: DeclaredOperation): boolean {
-  return security.length > 0;
-}
-
-/** The authorization stage: with no caller to ask about, a secured operation is open to nobody. */
-function authorize(operation: DeclaredOperation): void {
-  if (isSecured(operation)) {
-    throw unauthorized();
-  }
-}
-
-/** The one refusal of a caller without credentials, so that nothing tells one cause of it from another. */
-function unauthorized(): RequestRefusedError {
-  return new RequestRefusedError({ status: 401, code: "unauthorized", message: "authentication required" });
 }
 
 function toResponse(result: HttpResponse | Response): Response {

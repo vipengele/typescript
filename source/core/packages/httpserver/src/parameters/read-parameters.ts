@@ -26,8 +26,17 @@ export type ReadParameters = {
   readonly failures: readonly FieldError[];
 };
 
-/** Converts the parameters a request sends and judges each by its schema. */
-export function readParameters(plans: readonly ParameterPlan[], { path, query, headers }: SentParameters): ReadParameters {
+/**
+ * Converts the parameters a request sends and judges each by its schema.
+ *
+ * `queryKeys` names the query parameters that carry a credential. Each is declared, whether or not a plan
+ * names it too, and is neither judged nor among the values.
+ */
+export function readParameters(
+  plans: readonly ParameterPlan[],
+  { path, query, headers }: SentParameters,
+  queryKeys: ReadonlySet<string> = new Set(),
+): ReadParameters {
   const headerValues = new Map(headers);
   const queryValues = valuesByName(query.split("&"), (name) => decodeQuery(name) ?? name);
   const cookieValues = valuesByName(
@@ -45,7 +54,7 @@ export function readParameters(plans: readonly ParameterPlan[], { path, query, h
   const inLocation = (location: ParameterLocation) => {
     const failures: FieldError[] = [];
     const values: [name: string, value: unknown][] = [];
-    for (const plan of plans.filter((candidate) => candidate.in === location)) {
+    for (const plan of plans.filter((candidate) => candidate.in === location && !(location === "query" && queryKeys.has(candidate.name)))) {
       const sent = (sentAs[location](plan.name) ?? []).filter((text) => typeof text === "string");
       const read = sent.length === 0 && !plan.required ? undefined : convert(plan, sent);
       if (typeof read === "string") {
@@ -59,7 +68,7 @@ export function readParameters(plans: readonly ParameterPlan[], { path, query, h
   };
 
   const [inPath, inQuery, inHeader, inCookie] = [inLocation("path"), inLocation("query"), inLocation("header"), inLocation("cookie")];
-  const declared = new Set(plans.filter((plan) => plan.in === "query").map(({ name }) => name));
+  const declared = new Set([...queryKeys, ...plans.filter((plan) => plan.in === "query").map(({ name }) => name)]);
   const undeclared = [...queryValues.keys()]
     .filter((name) => !declared.has(name))
     .map((name) => ({ in: "query", path: name, message: "is not declared" }) as const);

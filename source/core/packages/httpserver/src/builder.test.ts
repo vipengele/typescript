@@ -2,6 +2,7 @@ import type { ExecutionContext } from "@vipengele/ts-core-common/execution-conte
 import { Logging } from "@vipengele/ts-core-observability/logger";
 import { describe, expect, it } from "vitest";
 import {
+  type Authenticator,
   GET,
   type Handler,
   type HealthCheckOptions,
@@ -168,6 +169,32 @@ describe("HttpServer.builder", () => {
     const builder = HttpServer.builder().catchAll(respond);
 
     expect(() => builder.catchAll(respond)).toThrow(configError);
+  });
+
+  it("refuses a second authenticator and a second authorizer, and keeps the first", () => {
+    const authenticator = { challenge: "Bearer", authenticate: async () => undefined };
+    const builder = HttpServer.builder()
+      .authenticator(authenticator)
+      .authorizer(() => true);
+
+    expect(() => builder.authenticator({ ...authenticator })).toThrow(configError);
+    expect(() => builder.authorizer(() => true)).toThrow(configError);
+    expect(builder.build().definition).toMatchObject({ authenticator, authorizer: expect.any(Function) });
+  });
+
+  it.each([
+    undefined,
+    null,
+    {},
+    { challenge: "Bearer" },
+    { authenticate: check },
+    ...["", " ", "a\nb", "é", 1].map((challenge) => ({ challenge, authenticate: check })),
+  ])("refuses the authenticator %o", (authenticator) => {
+    expect(() => HttpServer.builder().authenticator(authenticator as unknown as Authenticator)).toThrow(configError);
+  });
+
+  it("refuses an authorizer that is no function", () => {
+    expect(() => HttpServer.builder().authorizer(undefined as never)).toThrow(configError);
   });
 
   it("refuses a check that is blank, taken in either kind or no function", () => {
