@@ -80,17 +80,233 @@
     }
   ],
   "created": "2026-12-29T13:04:47Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-scope",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/toleo.yml:1",
+        ".toleo.yaml:9-14"
+      ],
+      "finding": {
+        "category": "security:secret-scope",
+        "failure_scenario": "The operator sets TOLEO_TOKEN as a repository secret, as the header at .github/workflows/toleo.yml:17 documents. A collaborator with write access, or someone holding a stolen write credential, pushes a non-main branch with a workflow that runs on push and reads `secrets.TOLEO_TOKEN`. No environment protection applies, so GitHub hands over the value. They then hold the release token and can push tags and publish or alter Releases as its owner, without a merge to main. If the secret is instead stored only in a main-protected environment, as the rule requires, these jobs name no environment, so the expression silently falls back to `github.token`.",
+        "fingerprint": "bbfae416dd42",
+        "issue": "The new tag-source-core-packages-httpserver and announce-source-core-packages-httpserver jobs read the stored secret TOLEO_TOKEN but declare no `environment:`. docs/THREAT_MODEL.md (\"Secrets and releases\") says a stored secret is allowed only through a GitHub environment protected to `main`. The workflow header calls TOLEO_TOKEN an \"optional repository secret\", so when it is set it is readable from any branch, not only from main. The change repeats a pattern the sibling chains already have at the base. The person who could exploit it already holds write access to the repository; what they gain is the token itself, which belongs to whoever created it and can outlive or exceed their own access. The owner should decide whether to close the gap at its source, the generator. Whether the secret is currently set could not be confirmed from the tree.",
+        "origin": "preexisting",
+        "path": ".github/workflows/toleo.yml",
+        "reviewed_head": "1b32b433ce10529bcabe2c4c0bfb13b1710840fb",
+        "roots": [
+          5086097607
+        ],
+        "severity": "AMBER",
+        "start_line": 857
+      },
+      "fingerprint": "bbfae416dd42",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": "https://github.com/vipengele/typescript/issues/302",
+      "line": 857,
+      "loses": "The token's owner: a workflow on any branch can read a repository-level secret.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "pass": 1,
+      "path": ".github/workflows/toleo.yml",
+      "reachable_by": ".github/workflows/toleo.yml:17",
+      "reason": "The workflow is rendered by toleo; the fix belongs in the generator, and the pattern predates the change.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:threat-model",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/observability/README.md:265-267",
+        "source/core/packages/httpserver/src/security/authenticator.ts:13-16",
+        "source/core/packages/auth/src/google/id-token-verifier.ts:125-151"
+      ],
+      "finding": {
+        "category": "security:threat-model",
+        "failure_scenario": "An application's `verify` uses a token library that throws an Error such as `invalid token: <raw token>`, and an operator turns on debug for `vipengele.httpserver` to diagnose 401s. access.ts passes the thrown error to `logger.debug` as the `error` attribute. Redaction works by key and does not scan the message, so a caller's token is written to the log sink, where anyone who reads the logs can see it. The rule added here declares that acceptable.",
+        "fingerprint": "f61cc776ecfe",
+        "issue": "The change edits docs/THREAT_MODEL.md, and review-notes/threat-model.md makes a newly trusted party or a loosened logging rule a finding for the owner to confirm. Two things are loosened. (1) The authenticator, the authorizer and the allowed hosts and origins join the trusted application inputs, and the protected asset goes from running no handler of a secured operation to running it when those callbacks agree. (2) A new logging rule lets whatever an authenticator throws into the log, with keeping credentials out of its message left to the application. An authenticator handles raw bearer tokens and API keys, so its errors are likelier than others to quote one, and message text is not scanned for secrets. Whoever writes the authenticator already holds the tokens, so this gives nobody new access. The question for the owner is whether the gap is worth closing where it starts, in what the authenticator throws.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "reviewed_head": "1b32b433ce10529bcabe2c4c0bfb13b1710840fb",
+        "roots": [
+          5086097618
+        ],
+        "severity": "AMBER",
+        "start_line": 149
+      },
+      "fingerprint": "f61cc776ecfe",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 149,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "No shipped or documented authenticator throws an error quoting a token; the contract tells authors not to.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "The leak needs an authenticator that breaks its contract; trusting the application's callbacks is inherent.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:cache-exposure",
+      "commit": "8037b9ac5ef2260bdd0a708cdd87f597847918ec",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:cache-exposure",
+        "failure_scenario": "An application serves an open `GET /catalog` and a secured `GET /me`, and calls `.cacheControl(\"public, max-age=300\")` for the catalog (public API, builder.ts:305; no in-tree caller outside tests). User A calls `GET /me` with a valid credential. The handler returns `{ body: profile }` without a Cache-Control, so `outgoing` sets `public, max-age=300` on A's profile. `public` permits a shared cache to store a response even to a request with `Authorization`, and no `Vary` on the credential is sent. A CDN or proxy in front stores it, and an unauthenticated caller or user B requesting `/me` within 300 seconds gets A's profile from the cache with no authentication or authorization run. The step not confirmed is that a shared cache is deployed in front of the server.",
+        "fingerprint": "0703ba5cdc2f",
+        "issue": "The server-wide `cacheControl` value is applied to successful responses of secured operations exactly as to open ones, although the pipeline knows which operation is secured. A value chosen for public endpoints therefore marks per-caller, authorized responses as storable by shared caches, and a cache hit never reaches the authenticator or the authorizer. The README, the guide and the JSDoc name refusals and health endpoints as the exceptions and say nothing about secured operations. The value is set by the application through `HttpServerBuilder.cacheControl` (builder.ts:305), so whoever writes it already controls the server. The failure is silent and exposes other users' data, so the question is whether the gap is worth closing where the default is applied.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/pipeline.ts",
+        "reviewed_head": "1b32b433ce10529bcabe2c4c0bfb13b1710840fb",
+        "roots": [
+          5086097624
+        ],
+        "severity": "AMBER",
+        "start_line": 106
+      },
+      "fingerprint": "0703ba5cdc2f",
+      "fix_files": [
+        "source/core/packages/httpserver/src/pipeline.ts"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 106,
+      "loses": "Users of a secured operation: a shared cache could serve their answer to another caller.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/pipeline.ts",
+      "reachable_by": "source/core/packages/httpserver/README.md:97",
+      "reason": "cacheControl now applies to open operations only.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "src/boundary/boundary.test.ts",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:silent-failure",
+      "commit": "2d2e84b95c2b01f7dc183ffe644ad972cd038c3e",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:silent-failure",
+        "failure_scenario": "An application configures logging as the README shows (`\"vipengele.httpserver\": \"info\"`) and gives `bearerAuthenticator(verify)` a `verify` that looks up a session store. The store goes down and `verify` rejects for every request. `access.authenticate` catches the rejection at access.ts:69-71, calls `logger.debug`, which is dropped at info, and throws the 401. `pipeline.ts` treats that as a refusal without a cause, so it logs no `http handler error` and passes no failure to `span.end`. Every valid user is locked out, and the logs hold only `http request` records with status 401, the same as clients sending bad tokens. An authenticator that itself calls `ctx.authenticate` before returning its principal fails the same way: the second call throws SecurityContextError, and every request is a 401 with no visible reason.",
+        "fingerprint": "4504e39b170a",
+        "issue": "A throwing authenticator and a request that simply has no credentials are logged by the same record, at debug. The logger's default level is warn, and the README and guide tell applications to run this category at info, so an authenticator that is down or misconfigured refuses every caller and leaves nothing that says why. The access record shows only a 401 and the span is not marked failed. The operator loses the one signal that tells an outage from bad tokens. Answering 401 to the caller is the documented choice; the problem is hiding the failure from the operator. The authorizer's equivalent failure is written as an error record.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/security/access.ts",
+        "reviewed_head": "1b32b433ce10529bcabe2c4c0bfb13b1710840fb",
+        "roots": [
+          5086097636
+        ],
+        "severity": "AMBER",
+        "start_line": 76
+      },
+      "fingerprint": "4504e39b170a",
+      "fix_files": [
+        "source/core/packages/httpserver/src/security/access.ts"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 76,
+      "loses": "The operator: an authentication outage leaves no visible record.",
+      "needs": [
+        {
+          "condition": "what the authenticator relies on is failing, so it throws",
+          "line": "source/core/packages/httpserver/README.md:174"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/security/access.ts",
+      "reachable_by": "source/core/packages/httpserver/README.md:173",
+      "reason": "A throwing authenticator is now recorded at warn.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "src/security/access.test.ts",
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "1b32b433ce10529bcabe2c4c0bfb13b1710840fb",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-29T13:04:47Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "81bae0c25dcbad12f0f35abf27a46c4c5e1d7687",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "8037b9ac5ef2260bdd0a708cdd87f597847918ec",
+        "2d2e84b95c2b01f7dc183ffe644ad972cd038c3e"
+      ],
+      "fingerprints": [
+        "0703ba5cdc2f",
+        "4504e39b170a",
+        "bbfae416dd42",
+        "f61cc776ecfe"
+      ],
+      "head_after": "2d2e84b95c2b01f7dc183ffe644ad972cd038c3e",
+      "head_before": "1b32b433ce10529bcabe2c4c0bfb13b1710840fb",
+      "pass": 1,
+      "recorded": "2026-12-29T13:09:25Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
