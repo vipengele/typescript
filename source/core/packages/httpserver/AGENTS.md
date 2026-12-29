@@ -2,7 +2,7 @@
 
 An HTTP server that binds OpenAPI 3.1 documents to handlers. Entry points: `.` (`HttpServer`, the
 decorators, types and errors), `./cloudflare` (`toWorker`) and `./otel` (`serverTracing`). The package
-is `"private": true`, so the release workflow does not publish it. Run commands from `source/core`
+is published to npm. Run commands from `source/core`
 (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`, `pnpm format:check`). ADR-0044,
 ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 
@@ -15,7 +15,11 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 - No request awaits work another request started, which workerd refuses. A probe reads the outcome of a
   health check run from memory, polling on its own timer, and the run is kept alive through `waitUntil`
   (ADR-0048).
-- The inbound headers are labels any client can send; none of them decides access.
+- The correlation, upstream and Request ID headers are labels any client can send; none of them decides
+  access. `Host` and `Origin` only refuse a request, and credentials are judged by the application's
+  `Authenticator` alone.
+- The handler of a secured operation runs only after the authenticator establishes a caller and the
+  authorizer answers `true`.
 - `@opentelemetry/api` is imported only under `src/otel/`, and the root does not re-export it.
 - The only dependencies are `@vipengele/ts-core-common`, `-jsonschema`, `-observability` and `-redaction`,
   resolved through their built `dist/`. Tests also use `-http`.
@@ -35,9 +39,10 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
   is judged up to its first failure, never with `allErrors`: that would run the patterns of subschemas on a string
   over its `maxLength`. `src/response-shape.ts` checks a response, and stops at the first failure too.
 - `src/builder.ts`, `src/decorators.ts`, `src/handler.ts` and `src/server.ts` are the public surface.
-- `src/pipeline.ts` runs a request through the stages in their order; the authentication stage passes
-  everything through, and authorization refuses every secured operation. `src/routing/`, `src/health/`, `src/problem.ts`,
-  `src/request-context.ts` and `src/access-log.ts` are what it calls.
+- `src/pipeline.ts` runs a request through the stages in their order. `src/boundary/` holds the host and
+  origin checks and CORS; `src/security/` the authentication and authorization stages, `Authenticator`,
+  `Authorizer`, `bearerAuthenticator` and the query keys of `apiKey` schemes. `src/routing/`, `src/health/`,
+  `src/problem.ts`, `src/request-context.ts` and `src/access-log.ts` are the rest it calls.
 - `tsup.config.ts` has one entry per export and `package-exports.test.ts` fails when an `exports` key
   and a tsup entry disagree.
 
@@ -53,12 +58,13 @@ and the cases with several failures in `bodies.json` and `parameters.json`; and 
 parameter with more items than a `maxItems`, of which no array is tried. They differ also in that a number is judged as rounded too: its text in the README
 and the documents `numbers` and their cases in `bodies.json` and `parameters.json`. Biome does not format the JSON files.
 
-- `contract.test.ts` imports each case file by name, so a new one has to be added to its imports and
-  its `files` list, or none of its cases runs.
+- `files.test-support.ts` imports each case file by name, so a new one has to be added to its imports and
+  its `contents`, or none of its cases runs.
 - `cases.test-support.ts` rejects a member the README does not name.
-- `pending.test-support.ts` lists, by file and missing capability, the cases that cannot pass. A listed case
-  is run and has to fail an assertion, so a case that comes to pass is taken off the list. A listed case
-  whose `server` has a member the runner cannot configure is skipped. An unlisted case has to pass.
+- Every case has to pass, in the runtime of the tests (`contract.test.ts`) and in workerd
+  (`src/cloudflare/workerd.node.test.ts`), which run it through `runCase` with a different `Send`.
+- `server.test-support.ts` builds the server of a case. The Worker bundles it and `files.test-support.ts`,
+  so neither imports a test library or a value of this package's sources.
 - `SUPPORTED_SERVER_MEMBERS` in `runner.test-support.ts` names the `server` members the builder is
   configured with.
 
@@ -69,4 +75,5 @@ and the documents `numbers` and their cases in `bodies.json` and `parameters.jso
 - `src/cloudflare/workerd.node.test.ts` runs the built package in the `workerd` binary without
   compatibility flags, and `src/otel/isolation.node.test.ts` bundles the built entry points without
   `@opentelemetry/api`. Both need `dist/`: `turbo.json` makes `test` depend on `build`.
-  `src/workerd.test-support.ts` starts `workerd`.
+  `src/workerd.test-support.ts` starts `workerd`, and sends it a request with its target and `Host` as
+  written, which `fetch` does not.

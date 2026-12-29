@@ -1,5 +1,8 @@
-import { expect, test } from "vitest";
-import { useWorker } from "../workerd.test-support";
+import { describe, expect, test } from "vitest";
+import type { CaseFile, CaseRequest, ContractCase } from "../contract/cases.test-support";
+import { FILES } from "../contract/files.test-support";
+import { type Came, runCase } from "../contract/runner.test-support";
+import { sendVerbatim, useWorker } from "../workerd.test-support";
 
 // The built package in real workerd, without `nodejs_compat`. The Worker builds its server and
 // configures logging at module scope, where workerd refuses random values and timers.
@@ -228,4 +231,72 @@ test("a client that disconnects in mid-check leaves its run to every other probe
   expect(await Promise.all([during, ...after])).toEqual(Array(11).fill("ok\n"));
   expect(await runs()).toBe(1);
   await disconnected;
+});
+
+// Serves the server of the case that `X-Contract-Case` names, as `file/index`. What the server was seen to
+// do, and the principal of its access record, go back in `X-Contract-Observed`.
+const CONTRACT_WORKER = `
+import * as api from "@vipengele/ts-core-httpserver";
+import { toWorker } from "@vipengele/ts-core-httpserver/cloudflare";
+import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
+import { FILES } from "./src/contract/files.test-support";
+import { buildCaseServer, problemsOf } from "./src/contract/server.test-support";
+
+const sink = createTestSink();
+Logging.configure((logging) => logging.addSink(sink));
+Logging.override("vipengele.httpserver", "info");
+
+export default {
+  async fetch(request, env, ctx) {
+    const [file, index] = request.headers.get("X-Contract-Case").split("/");
+    const { documents, cases } = FILES[file];
+    const observed = { calls: [], asked: [] };
+    const build = () => buildCaseServer(api, documents, cases[index], observed);
+    if (cases[index].startup !== undefined) {
+      return Response.json({ problems: problemsOf(api, build) });
+    }
+    const response = await toWorker(build()).fetch(request, env, ctx);
+    const id = response.headers.get("X-Request-Id");
+    const record = sink.records.find((entry) => entry.message === "http request" && entry.request_id === id);
+    sink.clear();
+    const sent = new Response(response.body, response);
+    const seen = { ...observed, principal: record?.security_context };
+    sent.headers.set("X-Contract-Observed", encodeURIComponent(JSON.stringify(seen)));
+    return sent;
+  },
+};
+`;
+
+const contract = useWorker(CONTRACT_WORKER, new URL("../..", import.meta.url));
+
+/** Has the Worker build the server of a case and answer `request`, and gives the principal its record names. */
+async function sendToWorker(file: CaseFile, testCase: ContractCase, request: CaseRequest | undefined) {
+  const name = Object.keys(FILES).find((key) => FILES[key] === file);
+  const headers = { ...request?.headers, "X-Contract-Case": `${name}/${file.cases.indexOf(testCase)}` };
+  const response = await sendVerbatim(contract.url, { method: "GET", target: "/", ...request, headers });
+  if (request === undefined) {
+    return { came: (await response.json()) as Came };
+  }
+  const observed = response.headers.get("X-Contract-Observed");
+  expect(observed, `the Worker answered ${response.status} without saying what it observed`).not.toBeNull();
+  const { calls, asked, principal } = JSON.parse(decodeURIComponent(observed as string));
+  return { came: { response, calls, asked }, principal: principal as unknown };
+}
+
+describe.each(Object.entries(FILES))("contract in workerd: %s", (_, content) => {
+  test.each(content.cases.map((testCase) => [testCase.name, testCase] as const))("%s", async (_name, testCase) => {
+    await runCase(content, testCase, async (...sent) => (await sendToWorker(...sent)).came);
+  });
+});
+
+test("the access record of an authorized call carries the principal", async () => {
+  const file = FILES.security as CaseFile;
+  const testCase = file.cases.find(({ expect: expected }) => expected?.asked !== undefined && expected.operation !== undefined);
+  const { asked } = testCase?.expect ?? {};
+  const { principal } = await sendToWorker(file, testCase as ContractCase, {
+    ...(testCase?.request as CaseRequest),
+    headers: { Host: "localhost", ...testCase?.request?.headers },
+  });
+
+  expect(principal).toMatchObject({ principal_kind: "user", principal_id: asked?.caller });
 });

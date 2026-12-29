@@ -232,10 +232,11 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     alone, holds nothing of OpenAPI, and the umbrella does not re-export it.
   - `packages/httpserver` — `@vipengele/ts-core-httpserver`: an HTTP server that binds OpenAPI 3.1
     documents to handlers and serves their operations and its health endpoints, nothing else
-    (ADR-0044, ADR-0047). It is `"private": true`, so the release workflow does not publish it.
+    (ADR-0044, ADR-0047).
     `HttpServer.builder()` takes already parsed `documents`, decorated `controllers` (`GET` through
     `OPTIONS`, both decorator dialects), `handler(method, path, fn)`, `catchAll`, `liveness` and
-    `readiness` checks, `maxBodyBytes` (1 MiB by default), `bodyTimeoutMs` (30 s by default), `logger` and `tracing`; `build()` throws `HttpServerStartupError`
+    `readiness` checks, `maxBodyBytes` (1 MiB by default), `bodyTimeoutMs` (30 s by default), `allowedHosts`, `allowedOrigins`, `cors`, `authenticator`, `authorizer`,
+    `cacheControl` (`no-store` by default), `logger` and `tracing`; `build()` throws `HttpServerStartupError`
     (`httpserver.startup`) listing every problem of the documents and handlers, among them an `unbounded_schema`
     for each schema of a parameter or a JSON request body with the type `string` or a `pattern`
     and no `maxLength`, with the type `array`, or no type and a keyword for items, and no `maxItems`, or with a
@@ -248,8 +249,14 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     other, and refuses by throwing `RequestRefusedError`, answered as problem details. A request that does
     not match its operation is a 400 listing the errors, a 408, a 413 or a 415, and a response that does not is a
     500 with one `http response refused` record. `@vipengele/ts-core-jsonschema`
-    compiles the documents' schemas in `build()`, which reports `invalid_schema` problems, and judges by them. An operation with declared `security` answers 401, as unknown paths and
-    undeclared methods then do too, and no `Host` or `Origin` is checked. `/livez` and `/readyz` need no credentials. Each request has a Unit of Work continuing the
+    compiles the documents' schemas in `build()`, which reports `invalid_schema` problems, and judges by them.
+    Every request is checked first: a host other than `localhost`, an IP literal or one in `allowedHosts` is a
+    421 `misdirected_request`, so an application on a named host answers 421 until that host is allowed, and an
+    `Origin` not in `allowedOrigins` is a 403 `forbidden_origin`; CORS is answered only with `cors`. An operation
+    with declared `security` runs only for a caller the `Authenticator` (`bearerAuthenticator` is built in)
+    establishes and the `Authorizer` answers `true` for: a 401 to a caller without credentials, or to everybody
+    where either is missing, and a 403 `forbidden` otherwise. With an authenticator or any secured operation,
+    unknown paths and undeclared methods are 401 to a caller without credentials. `/livez` and `/readyz` need no credentials. Each request has a Unit of Work continuing the
     three inbound correlation headers, a Request ID and one `info` access record. `./cloudflare`'s
     `toWorker(server)` returns `{ fetch }`; `./otel`'s `serverTracing()` opens one server span per
     request, in a new trace linked to the caller's unless `continueTrace` is set, with

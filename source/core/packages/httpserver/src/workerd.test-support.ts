@@ -10,6 +10,12 @@ type Workerd = {
   on(event: "exit", listener: (code: number | null) => void): void;
   kill(): void;
 };
+type Incoming = {
+  readonly statusCode: number;
+  readonly rawHeaders: readonly string[];
+  on(event: "data", listener: (chunk: Uint8Array<ArrayBuffer>) => void): void;
+  on(event: "end", listener: () => void): void;
+};
 type Builtins = {
   (id: "node:child_process"): { spawn(command: string, args: string[], options: { stdio: string[] }): Workerd };
   (
@@ -18,6 +24,14 @@ type Builtins = {
     mkdtemp(prefix: string): Promise<string>;
     rm(path: string, options: { recursive: true; force: true }): Promise<void>;
     writeFile(path: string, data: string): Promise<void>;
+  };
+  (
+    id: "node:http",
+  ): {
+    request(
+      options: { host: string; port: string; method: string; path: string; headers: Readonly<Record<string, string>> },
+      onResponse: (response: Incoming) => void,
+    ): { on(event: "error", listener: (error: Error) => void): void; end(body?: string): void };
   };
   (id: "node:module"): { createRequire(from: string): (id: "workerd") => { default: string } };
   (id: "node:os"): { tmpdir(): string };
@@ -87,4 +101,38 @@ export function useWorker(source: string, from: URL): { readonly url: string } {
   });
 
   return worker;
+}
+
+/**
+ * Sends a request to the server at `url` with its target and headers as written, which `fetch` does not
+ * do: it normalises the one and replaces the `Host` of the other. A body is sent with its length.
+ */
+export function sendVerbatim(
+  url: string,
+  {
+    method,
+    target,
+    headers = {},
+    body,
+  }: { readonly method: string; readonly target: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string },
+): Promise<Response> {
+  const builtin = (globalThis as unknown as { process: { getBuiltinModule: Builtins } }).process.getBuiltinModule;
+  const { hostname, port } = new URL(url);
+  const sent = body === undefined ? headers : { ...headers, "Content-Length": String(new TextEncoder().encode(body).length) };
+  return new Promise((resolve, reject) => {
+    const request = builtin("node:http").request({ host: hostname, port, method, path: target, headers: sent }, (response) => {
+      const chunks: Uint8Array<ArrayBuffer>[] = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => {
+        const answered = new Headers();
+        for (let index = 0; index < response.rawHeaders.length; index += 2) {
+          answered.append(response.rawHeaders[index] as string, response.rawHeaders[index + 1] as string);
+        }
+        const content = chunks.length === 0 ? null : new Blob(chunks);
+        resolve(new Response(content, { status: response.statusCode, headers: answered }));
+      });
+    });
+    request.on("error", reject);
+    request.end(body);
+  });
 }
