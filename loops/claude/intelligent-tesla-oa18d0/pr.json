@@ -1086,12 +1086,20 @@
       "severity": "AMBER",
       "test": "source/core/packages/httpserver/src/response-shape.test.ts",
       "tracked": null
-    }
-  ],
-  "max": 5,
-  "open": {
-    "findings": {
-      "42618f6dc55e": {
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/parameters/plan.ts:73-75",
+        "docs/guides/httpserver.md:189-194"
+      ],
+      "finding": {
         "category": "correctness",
         "comment": 5083993104,
         "fingerprint": "42618f6dc55e",
@@ -1101,27 +1109,42 @@
         "severity": "AMBER",
         "start_line": 75
       },
-      "44277ea2d866": {
-        "category": "correctness:contract-divergence",
-        "comment": 5083993063,
-        "fingerprint": "44277ea2d866",
-        "issue": "**AMBER \u2014 correctness:contract-divergence**\n\nThe contract case files are documented as shared with the Go server and changed in both repositories together, and ADR-0044 calls the behaviour 'one contract with the Go server, checked by shared cases'. This change edits the cases and contract README here only, and records the divergence in the same sentence as the rule. The shared contract no longer checks parity, and ADR-0044 is left stating something untrue. Which server is right about bounds, content encoding, error listing and rounding is undecided.\n\n**Fails when:** A document with an unbounded `type: string` query parameter starts on the Go server and fails `build()` here with `unbounded_schema`. A body with several schema failures lists them all in Go and only the first here. Both suites stay green because each runs its own version of `startup.json` and `bodies.json`. Someone who refreshes the copies from Go, the documented source, silently drops the bounds, encoding and rounding cases.\n\nLand the matching contract change in the Go repository and re-copy the files. If the divergence is intended, amend ADR-0044 and keep the TypeScript-only cases in a separate file, so the shared files stay byte-identical.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 44277ea2d866 -->\n",
-        "origin": "introduced",
-        "path": ".agentic-toolkit/repo.md",
-        "severity": "AMBER",
-        "start_line": 259
+      "fingerprint": "42618f6dc55e",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 75,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "no parameter in the tree is an array of objects and no package depends on this private one; the outcome is a refusal",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "source/core/packages/httpserver/src/parameters/plan.ts",
+      "reachable_by": null,
+      "reason": "only a document nothing ships or documents declares such a parameter",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": {
+        "head": "a637e2a049b27ae101391967adf4284e8dc28f4b",
+        "time": "2026-12-29T11:59:53Z"
       },
-      "b0391b3ff489": {
-        "category": "security:denial-of-service",
-        "comment": 5083993076,
-        "fingerprint": "b0391b3ff489",
-        "issue": "**AMBER \u2014 security:denial-of-service**\n\nThe change loosens the condition on the accepted pattern-cost risk. At the base the risk held only as long as the HTTP server judged no request by its schemas. Now an anonymous request reaches the patterns, and the row accepts what the new start-up check leaves open, including the sum of many strings each within its bound. `checkBounds` requires a maxLength per string or name and a maxItems per array, but nothing for the number of members of an object. A document that passes the default start-up check can therefore still let one request block the thread for seconds. The harm falls on every other caller of that isolate, which answers nobody meanwhile. The owner should confirm the wider acceptance.\n\n**Fails when:** The body schema of an unsecured operation is `{\"type\":\"object\",\"propertyNames\":{\"maxLength\":2000},\"patternProperties\":{\"a{1000}b\":{}}}`. build() accepts it: missingBounds in document/check-bounds.ts is satisfied by the propertyNames maxLength and never asks for a maxProperties. An anonymous client posts one 1 MiB object of about 500 distinct names, each close to 2,000 characters and mostly `a`. Every name passes propertyNames, and evaluate.ts line 281 then runs the pattern on each. A name that does not match is not a refusal, so the judging does not stop early. The total text matched is about 1 MiB, for which docs/guides/httpserver.md gives about 13 s for `a{1000}b`. Adding one member such as `\"n\":0.10000000000000000001` makes judgeRounded judge the whole body again, about doubling that. I took the timing from the guide and did not measure it.\n\nHave the owner confirm the widened row. Otherwise close the gap in the existing check: in missingBounds (httpserver/src/document/check-bounds.ts), also report an `unbounded_schema` for an object whose patternProperties, additionalProperties or unevaluatedProperties apply a pattern to its members without a maxProperties in the same schema.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 b0391b3ff489 -->\n",
-        "origin": "introduced",
-        "path": "docs/THREAT_MODEL.md",
-        "severity": "AMBER",
-        "start_line": 172
-      },
-      "d8001bd429b0": {
+      "accepted_by": "Keep 1 MiB",
+      "category": "security:denial-of-service",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
         "category": "security:denial-of-service",
         "comment": 5083993099,
         "fingerprint": "d8001bd429b0",
@@ -1131,7 +1154,42 @@
         "severity": "AMBER",
         "start_line": 173
       },
-      "f65a5d7b8da3": {
+      "fingerprint": "d8001bd429b0",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 173,
+      "loses": "callers with a request in flight in the isolate",
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 4,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": "source/core/packages/httpserver/src/cloudflare/to-worker.ts:16",
+      "reason": "the owner keeps the 1 MiB default",
+      "risk": "bodies held at once in one isolate can add up past 128 MB",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
+    },
+    {
+      "acceptance": {
+        "head": "a637e2a049b27ae101391967adf4284e8dc28f4b",
+        "time": "2026-12-29T09:28:18Z"
+      },
+      "accepted_by": "Keep 1 MiB",
+      "category": "security:threat-model-accepted-risk",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
         "category": "security:threat-model-accepted-risk",
         "comment": 5083993089,
         "fingerprint": "f65a5d7b8da3",
@@ -1140,70 +1198,154 @@
         "path": "docs/THREAT_MODEL.md",
         "severity": "AMBER",
         "start_line": 173
-      }
-    },
-    "head": "c6e7ed4e75894434406a47fdfe8ed11e2af9c37f",
-    "locks": {
-      "42618f6dc55e": {
-        "category": "correctness",
-        "finding": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
       },
-      "44277ea2d866": {
+      "fingerprint": "f65a5d7b8da3",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 173,
+      "loses": "callers with a request in flight in the isolate",
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 4,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": "source/core/packages/httpserver/src/cloudflare/to-worker.ts:16",
+      "reason": "the owner keeps the 1 MiB default",
+      "risk": "bodies held at once in one isolate can add up past 128 MB",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:denial-of-service",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/guides/httpserver.md:376-382",
+        "source/core/packages/httpserver/src/document/check-bounds.ts:78-81"
+      ],
+      "finding": {
+        "category": "security:denial-of-service",
+        "comment": 5083993076,
+        "fingerprint": "b0391b3ff489",
+        "issue": "**AMBER \u2014 security:denial-of-service**\n\nThe change loosens the condition on the accepted pattern-cost risk. At the base the risk held only as long as the HTTP server judged no request by its schemas. Now an anonymous request reaches the patterns, and the row accepts what the new start-up check leaves open, including the sum of many strings each within its bound. `checkBounds` requires a maxLength per string or name and a maxItems per array, but nothing for the number of members of an object. A document that passes the default start-up check can therefore still let one request block the thread for seconds. The harm falls on every other caller of that isolate, which answers nobody meanwhile. The owner should confirm the wider acceptance.\n\n**Fails when:** The body schema of an unsecured operation is `{\"type\":\"object\",\"propertyNames\":{\"maxLength\":2000},\"patternProperties\":{\"a{1000}b\":{}}}`. build() accepts it: missingBounds in document/check-bounds.ts is satisfied by the propertyNames maxLength and never asks for a maxProperties. An anonymous client posts one 1 MiB object of about 500 distinct names, each close to 2,000 characters and mostly `a`. Every name passes propertyNames, and evaluate.ts line 281 then runs the pattern on each. A name that does not match is not a refusal, so the judging does not stop early. The total text matched is about 1 MiB, for which docs/guides/httpserver.md gives about 13 s for `a{1000}b`. Adding one member such as `\"n\":0.10000000000000000001` makes judgeRounded judge the whole body again, about doubling that. I took the timing from the guide and did not measure it.\n\nHave the owner confirm the widened row. Otherwise close the gap in the existing check: in missingBounds (httpserver/src/document/check-bounds.ts), also report an `unbounded_schema` for an object whose patternProperties, additionalProperties or unevaluatedProperties apply a pattern to its members without a maxProperties in the same schema.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 b0391b3ff489 -->\n",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "severity": "AMBER",
+        "start_line": 172
+      },
+      "fingerprint": "b0391b3ff489",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 172,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "no document in the tree combines a large counted repeat in patternProperties with a large name bound and no maxProperties",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": null,
+      "reason": "the stall needs an application document the guide advises against",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:contract-divergence",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".agentic-toolkit/repo.md:256-259"
+      ],
+      "finding": {
         "category": "correctness:contract-divergence",
-        "finding": "yes",
-        "needs": "",
-        "not_dismissed": "yes",
+        "comment": 5083993063,
+        "fingerprint": "44277ea2d866",
+        "issue": "**AMBER \u2014 correctness:contract-divergence**\n\nThe contract case files are documented as shared with the Go server and changed in both repositories together, and ADR-0044 calls the behaviour 'one contract with the Go server, checked by shared cases'. This change edits the cases and contract README here only, and records the divergence in the same sentence as the rule. The shared contract no longer checks parity, and ADR-0044 is left stating something untrue. Which server is right about bounds, content encoding, error listing and rounding is undecided.\n\n**Fails when:** A document with an unbounded `type: string` query parameter starts on the Go server and fails `build()` here with `unbounded_schema`. A body with several schema failures lists them all in Go and only the first here. Both suites stay green because each runs its own version of `startup.json` and `bodies.json`. Someone who refreshes the copies from Go, the documented source, silently drops the bounds, encoding and rounding cases.\n\nLand the matching contract change in the Go repository and re-copy the files. If the divergence is intended, amend ADR-0044 and keep the TypeScript-only cases in a separate file, so the shared files stay byte-identical.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 44277ea2d866 -->\n",
         "origin": "introduced",
-        "severity": "AMBER"
+        "path": ".agentic-toolkit/repo.md",
+        "severity": "AMBER",
+        "start_line": 259
       },
-      "5efe3ef43e0e": {
-        "category": "correctness:documentation",
-        "finding": "yes",
-        "origin": "introduced",
-        "severity": "GREEN"
-      },
-      "a5d3c474a591": {
-        "category": "correctness:documentation",
-        "finding": "yes",
-        "origin": "introduced",
-        "severity": "GREEN"
-      },
-      "b0391b3ff489": {
-        "category": "security:denial-of-service",
-        "finding": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
-      },
-      "d8001bd429b0": {
-        "category": "security:denial-of-service",
-        "finding": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
-      },
-      "f65a5d7b8da3": {
-        "category": "security:threat-model-accepted-risk",
-        "finding": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
-      }
+      "fingerprint": "44277ea2d866",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": "https://github.com/vipengele/typescript/issues/300",
+      "line": 259,
+      "loses": "the shared cases detecting a difference between the servers",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "deferred",
+      "pass": 4,
+      "path": ".agentic-toolkit/repo.md",
+      "reachable_by": ".agentic-toolkit/repo.md:257",
+      "reason": "the matching contract change is in vipengele/go#882, not merged",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     },
-    "pass": 4,
-    "review_base": "7347350cdec008b806b588b4358a666de166b942",
-    "started": "2026-12-29T09:16:23Z",
-    "step": "pass",
-    "violations": [
-      {
-        "at": "2026-12-29T09:18:08Z",
-        "errors": [
-          "d8001bd429b0: dismissed as an accepted risk with no origin_base to compare its evidence against; the phase recorded none",
-          "f65a5d7b8da3: dismissed as an accepted risk with no origin_base to compare its evidence against; the phase recorded none"
-        ],
-        "head": "a637e2a049b27ae101391967adf4284e8dc28f4b"
-      }
-    ]
-  },
+    {
+      "category": "correctness:documentation",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "5efe3ef43e0e",
+      "fix_files": [],
+      "line": 48,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 4,
+      "path": "docs/guides/httpserver.md",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness:documentation",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "a5d3c474a591",
+      "fix_files": [],
+      "line": 238,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 4,
+      "path": ".agentic-toolkit/repo.md",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
+  "max": 5,
+  "open": null,
   "phase": "pr",
   "refused_acceptances": [
     {
@@ -1312,6 +1454,31 @@
       ],
       "pass": 3,
       "recorded": "2026-12-29T09:12:11Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "a637e2a049b27ae101391967adf4284e8dc28f4b"
+      ],
+      "fingerprints": [
+        "42618f6dc55e",
+        "44277ea2d866",
+        "b0391b3ff489",
+        "d8001bd429b0",
+        "f65a5d7b8da3"
+      ],
+      "head_after": "a637e2a049b27ae101391967adf4284e8dc28f4b",
+      "head_before": "c6e7ed4e75894434406a47fdfe8ed11e2af9c37f",
+      "other_commits": [
+        {
+          "commit": "a637e2a049b27ae101391967adf4284e8dc28f4b",
+          "reason": "the GREEN remarks"
+        }
+      ],
+      "pass": 4,
+      "recorded": "2026-12-29T11:59:56Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
