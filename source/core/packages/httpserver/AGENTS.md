@@ -24,10 +24,19 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 
 - `src/document/` reads and checks the documents; `src/errors/` holds the errors. `walk.ts` finds where a
   document holds schemas, and `@vipengele/ts-core-jsonschema` resolves and compiles them at start-up (ADR-0050).
-  Its `invalid_ref` is an `invalid_document` here. Nothing judges a request or response by them.
+  Its `invalid_ref` is an `invalid_document` here. `check-bounds.ts` reports the strings, arrays and
+  names for `patternProperties` a caller sends that nothing bounds, unless the builder's `allowUnboundedSchemas` is called;
+  `readDocuments` checks them only with `requireBounds`, which the builder passes.
+- `src/parameters/` plans at start-up how each parameter is converted, and converts and judges what a
+  request sends. `src/body.ts` reads a request body within `maxBodyBytes` and `bodyTimeoutMs`. `src/content.ts` is what both
+  sides share of media types and JSON bodies. `src/rounding.ts` judges a value again with the numbers JavaScript
+  rounds, for both.
+- `src/request-shape.ts` checks a request with those two, and lists every failure of the parameters. A body
+  is judged up to its first failure, never with `allErrors`: that would run the patterns of subschemas on a string
+  over its `maxLength`. `src/response-shape.ts` checks a response, and stops at the first failure too.
 - `src/builder.ts`, `src/decorators.ts`, `src/handler.ts` and `src/server.ts` are the public surface.
-- `src/pipeline.ts` runs a request through the stages in their order; the authentication, request shape
-  and response shape stages pass everything through. `src/routing/`, `src/health/`, `src/problem.ts`,
+- `src/pipeline.ts` runs a request through the stages in their order; the authentication stage passes
+  everything through, and authorization refuses every secured operation. `src/routing/`, `src/health/`, `src/problem.ts`,
   `src/request-context.ts` and `src/access-log.ts` are what it calls.
 - `tsup.config.ts` has one entry per export and `package-exports.test.ts` fails when an `exports` key
   and a tsup entry disagree.
@@ -37,7 +46,12 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 The case files and `README.md` in `src/contract/` are copies, byte for byte, of
 `source/httpserver/openapi/testdata/contract/` in the Go repository (`vipengele/go`) at commit
 `518c7935fe4e75252e0afb898df35ec953b0080c`. They are the contract both servers keep, so a case or the
-README is changed in both repositories together, never in one. Biome does not format the JSON files.
+README is changed in both repositories together, never in one. These copies differ from that commit in the
+`unbounded_schema` rule: its text in the README, its cases in `startup.json`, and the `maxLength` and
+`maxItems` in the documents. They differ in the refusal of an undeclared `Content-Encoding`: its README text, the `/encoded` path and its cases in `bodies.json`. They differ too in that one failure of a body is listed: its text in the README
+and the cases with several failures in `bodies.json` and `parameters.json`; and in the text of the README on a
+parameter with more items than a `maxItems`, of which no array is tried. They differ also in that a number is judged as rounded too: its text in the README
+and the documents `numbers` and their cases in `bodies.json` and `parameters.json`. Biome does not format the JSON files.
 
 - `contract.test.ts` imports each case file by name, so a new one has to be added to its imports and
   its `files` list, or none of its cases runs.

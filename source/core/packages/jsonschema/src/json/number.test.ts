@@ -175,7 +175,7 @@ describe("long numbers", () => {
       expect(keyOf(number).length).toBeLessThan(text.length + 10);
       expect(isMultipleOf(number, parseNumber("1"))).toBe(false);
       isInteger(number);
-      isInexactWholeNumber(text);
+      expect(isInexactWholeNumber(text)).toBe(!Number.isFinite(Number(text)));
     }
     expect(isInexactWholeNumber(`1${many}`)).toBe(true);
   });
@@ -193,7 +193,13 @@ describe("whole numbers a JavaScript number cannot hold", () => {
     [`${2n ** 1023n}`, false],
     [`${"9".repeat(309)}`, true],
     [`1${"0".repeat(309)}`, true],
-  ])("are told by their digits (%#)", (text, expected) => {
+    ["1.7e308", false],
+    ["1.8e308", true],
+    ["-1e400", true],
+    [`${"9".repeat(309)}.5`, true],
+    ["1e-400", false],
+    ["0e400", false],
+  ])("are told by their digits, or by being too large to be finite (%#)", (text, expected) => {
     expect(isInexactWholeNumber(text)).toBe(expected);
   });
 });

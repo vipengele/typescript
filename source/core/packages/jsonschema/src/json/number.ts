@@ -140,14 +140,12 @@ export function isMultipleOf(value: Decimal, divisor: Decimal): boolean {
 }
 
 /**
- * Whether the JSON number `text` is written with digits only, after an optional minus sign, and a JavaScript
- * number cannot hold its value exactly.
+ * Whether a JavaScript number holds the JSON number `text` as a whole number that is not the one written: it is
+ * rounded, which counts only where the text is digits after an optional minus sign, or it is too large to be
+ * finite, however it is written.
  */
 export function isInexactWholeNumber(text: string): boolean {
-  if (!WHOLE.test(text)) {
-    return false;
-  }
   const value = Number(text);
   // A finite value has at most 309 digits, as JSON has no leading zeros, so `BigInt` never reads a long text.
-  return !Number.isFinite(value) || BigInt(value) !== BigInt(text);
+  return !Number.isFinite(value) || (WHOLE.test(text) && BigInt(value) !== BigInt(text));
 }

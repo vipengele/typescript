@@ -274,6 +274,10 @@ function* evaluate(schema: SchemaObject, node: JsonNode, reasons: boolean, tools
     // The members are gone through, not the schema's names, which can be far more than a small object has.
     for (const [name, member] of node.members) {
       if (index++ < limit) {
+        // Ahead of the patterns, so that a `maxLength` for the names bounds the time those take.
+        if (propertyNames !== undefined && settles(yield { schema: propertyNames, node: nameOf(member), reasons })) {
+          return refused();
+        }
         const subschemas = patternProperties.filter(({ pattern }) => pattern.test(name)).map((entry) => entry.schema);
         const property = properties?.get(name);
         if (property !== undefined) {
@@ -289,9 +293,6 @@ function* evaluate(schema: SchemaObject, node: JsonNode, reasons: boolean, tools
         }
         if (subschemas.length > 0) {
           own.add(member);
-        }
-        if (propertyNames !== undefined && settles(yield { schema: propertyNames, node: nameOf(member), reasons })) {
-          return refused();
         }
       } else if (dependentSchemas === undefined) {
         break;
