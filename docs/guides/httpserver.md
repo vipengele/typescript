@@ -235,14 +235,15 @@ const app = toFastify(server, { https: { key, cert } });
 ### What the host answers itself
 
 Node and Fastify answer some requests themselves. Such an answer is not problem details and carries no Request
-ID. It leaves no access record, except for a 408 sent after the headers have arrived, where the server has the
-request already:
+ID. It leaves no access record, except for one sent after the headers have arrived, a 408 or the 400 for a
+malformed chunk of the body, where the server has the request already:
 
 | Request | Status | Body |
 |---|---|---|
 | A method the parser does not know, or one in lower case | 400 | `{"error":"Bad Request","message":"Client Error","statusCode":400}` |
 | A space in the target | 400 | The same. |
 | Both `Content-Length` and `Transfer-Encoding: chunked` | 400 | The same. |
+| A malformed chunk in a chunked body | 400 | The same. |
 | Headers over 16 KiB | 431 | `{"error":"Request Header Fields Too Large","message":"Exceeded maximum allowed HTTP header size","statusCode":431}` |
 | No `Host` | 400 | Empty. |
 | An `Expect` other than `100-continue` | 417 | Empty. |

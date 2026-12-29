@@ -4,7 +4,6 @@ import { expect, test } from "vitest";
 // The built entry points bundled with `fastify` missing: an import of it anywhere in what an entry loads,
 // static or dynamic, fails the bundle.
 
-// The package compiles without Node's types, so the built-in used here is typed by hand.
 const { fileURLToPath } = (
   globalThis as unknown as { process: { getBuiltinModule(id: "node:url"): { fileURLToPath(url: URL): string } } }
 ).process.getBuiltinModule("node:url");
