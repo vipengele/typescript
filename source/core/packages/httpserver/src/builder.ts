@@ -1,10 +1,11 @@
 import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import type { Logger } from "@vipengele/ts-core-observability/logger";
+import { type CorsOptions, type CorsPolicy, readCors, readHosts, readOrigins } from "./boundary";
 import { decoratedOperations } from "./decorators";
 import { checkHandlers, operationKey, readDocuments } from "./document";
 import { HttpServerConfigError, HttpServerStartupError } from "./errors";
 import type { Handler, HttpResponse, RequestShape } from "./handler";
-import { type Authenticator, type Authorizer, readQueryKeys, type SecurityDefinition } from "./security";
+import { type Authenticator, type Authorizer, readQueryKeys } from "./security";
 import { HttpServer, type ServerDefinition } from "./server";
 
 /**
@@ -31,7 +32,7 @@ const DEFAULT_BODY_TIMEOUT_MS = 30_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /** Text of visible ASCII and spaces that does not begin with one, which every runtime takes as a header. */
-const CHALLENGE = /^[!-~][ -~]*$/;
+const HEADER_VALUE = /^[!-~][ -~]*$/;
 
 /** What of a request is known when its span opens. */
 export type TracedRequest = {
@@ -83,6 +84,10 @@ export class HttpServerBuilder {
   #maxBodyBytes = DEFAULT_MAX_BODY_BYTES;
   #bodyTimeoutMs = DEFAULT_BODY_TIMEOUT_MS;
   #requireBounds = true;
+  readonly #allowedHosts = new Set<string>();
+  readonly #allowedOrigins = new Set<string>();
+  #cors: CorsPolicy | undefined;
+  #cacheControl = "no-store";
 
   /** Adds OpenAPI 3.1 documents, each an already parsed object. They are read by `build`. */
   documents(...parsed: unknown[]): this {
@@ -146,7 +151,7 @@ export class HttpServerBuilder {
    */
   authenticator(authenticator: Authenticator): this {
     requireFunction(authenticator?.authenticate, "the authenticate of an authenticator");
-    if (typeof authenticator.challenge !== "string" || !CHALLENGE.test(authenticator.challenge)) {
+    if (typeof authenticator.challenge !== "string" || !HEADER_VALUE.test(authenticator.challenge)) {
       throw new HttpServerConfigError("the challenge of an authenticator must be the value of a WWW-Authenticate header");
     }
     if (this.#authenticator !== undefined) {
@@ -248,6 +253,62 @@ export class HttpServerBuilder {
     return this;
   }
 
+  /**
+   * Adds hosts the server is reached by, such as `api.example`. A request for any other is refused with a 421, but
+   * for `localhost` and IP literals, which are served on every port. A host without a port is served on every port,
+   * and one with a port only when the request names that port, which a browser leaves out when it is the default
+   * one. There are no wildcards.
+   *
+   * @throws HttpServerConfigError when one is not a name with or without a port.
+   */
+  allowedHosts(...hosts: string[]): this {
+    for (const host of readHosts(hosts)) {
+      this.#allowedHosts.add(host);
+    }
+    return this;
+  }
+
+  /**
+   * Adds origins whose pages may send requests, such as `https://app.example`. A request with any other `Origin` is
+   * refused with a 403, and one without an `Origin` is served. The server's own origin has to be added too when its
+   * own pages send requests. An origin is compared whole, ignoring case; there are no wildcards. The pages of
+   * another origin than the server's can read an answer only with {@link cors}.
+   *
+   * @throws HttpServerConfigError when one is not an origin as a browser sends it, as `null` and `*` are not.
+   */
+  allowedOrigins(...origins: string[]): this {
+    for (const origin of readOrigins(origins)) {
+      this.#allowedOrigins.add(origin);
+    }
+    return this;
+  }
+
+  /**
+   * Has the pages of every allowed origin read the answers, and answers their preflights with a 204, for any path and
+   * without credentials. Without it no answer says anything of CORS. A second call replaces the options.
+   *
+   * @throws HttpServerConfigError when `methods` is empty, a list holds `*` or what is no name, or `maxAgeSeconds` is
+   * not a safe integer of 0 or more.
+   */
+  cors(options: CorsOptions): this {
+    this.#cors = readCors(options);
+    return this;
+  }
+
+  /**
+   * Sets the `Cache-Control` of the responses a handler gives none: `no-store` unless set. Refusals and the health
+   * endpoints keep `no-store`.
+   *
+   * @throws HttpServerConfigError when `value` is blank or no header value.
+   */
+  cacheControl(value: string): this {
+    if (typeof value !== "string" || !HEADER_VALUE.test(value)) {
+      throw new HttpServerConfigError("cacheControl must be the value of a Cache-Control header");
+    }
+    this.#cacheControl = value;
+    return this;
+  }
+
   /** Sets the logger the server writes its records to. */
   logger(logger: Logger): this {
     this.#logger = logger;
@@ -260,14 +321,20 @@ export class HttpServerBuilder {
     return this;
   }
 
-  /** @throws HttpServerStartupError listing every problem of the documents and of the handlers. */
+  /**
+   * @throws HttpServerStartupError listing every problem of the documents and of the handlers.
+   * @throws HttpServerConfigError when there is {@link cors} and no allowed origin.
+   */
   build(): HttpServer {
+    if (this.#cors !== undefined && this.#allowedOrigins.size === 0) {
+      throw new HttpServerConfigError("cors needs an allowed origin");
+    }
     const read = readDocuments(this.#documents, { requireBounds: this.#requireBounds });
     const problems = [...read.problems, ...checkHandlers(read, this.#handlers, this.#catchAll !== undefined)];
     if (problems.length > 0) {
       throw new HttpServerStartupError(problems);
     }
-    const definition: ServerDefinition & SecurityDefinition = {
+    const definition: ServerDefinition = {
       operations: read.operations,
       handlers: new Map(this.#handlers.map(({ method, path, handler }) => [operationKey(method, path), handler])),
       catchAll: this.#catchAll,
@@ -281,6 +348,10 @@ export class HttpServerBuilder {
       authenticator: this.#authenticator,
       authorizer: this.#authorizer,
       queryKeys: readQueryKeys(this.#documents, read.operations),
+      allowedHosts: new Set(this.#allowedHosts),
+      allowedOrigins: new Set(this.#allowedOrigins),
+      cors: this.#cors,
+      cacheControl: this.#cacheControl,
     };
     return new HttpServer(definition);
   }

@@ -3,6 +3,7 @@ import { Logging } from "@vipengele/ts-core-observability/logger";
 import { describe, expect, it } from "vitest";
 import {
   type Authenticator,
+  type CorsOptions,
   GET,
   type Handler,
   type HealthCheckOptions,
@@ -100,6 +101,82 @@ describe("HttpServer.builder", () => {
     },
   );
 
+  it("adds the hosts and origins of every call, in lower case", () => {
+    const { definition } = HttpServer.builder()
+      .allowedHosts("API.example", "[::1]:8080")
+      .allowedHosts("b.example:8443")
+      .allowedOrigins("https://App.example")
+      .allowedOrigins("http://localhost:5173", "capacitor://localhost")
+      .build();
+
+    expect([...definition.allowedHosts]).toEqual(["api.example", "[::1]:8080", "b.example:8443"]);
+    expect([...definition.allowedOrigins]).toEqual(["https://app.example", "http://localhost:5173", "capacitor://localhost"]);
+  });
+
+  it.each(["", "*", "*.example", "https://a.example", "a.example/", "a.example:", "a, b", "u@a.example", "::1", null, ["a"]])(
+    "refuses the allowed host %j, adding none of the call",
+    (host) => {
+      const builder = HttpServer.builder();
+
+      expect(() => builder.allowedHosts("ok.example", host as string)).toThrow(configError);
+      expect(builder.build().definition.allowedHosts.size).toBe(0);
+    },
+  );
+
+  it.each([
+    "",
+    "*",
+    "null",
+    "app.example",
+    "https://*.example",
+    "https://a.example/",
+    "https://a.example/path",
+    "https://a.example:443",
+    "http://a.example:80",
+    "https://a.example:99999",
+    "https://u@a.example",
+    "https://a.example, https://a.example",
+    "https://bücher.example",
+    null,
+    ["https://a.example"],
+  ])("refuses the allowed origin %j, adding none of the call", (origin) => {
+    const builder = HttpServer.builder();
+
+    expect(() => builder.allowedOrigins("https://ok.example", origin as string)).toThrow(configError);
+    expect(builder.build().definition.allowedOrigins.size).toBe(0);
+  });
+
+  it.each([
+    { methods: [] },
+    { methods: ["*"] },
+    { methods: ["get"] },
+    { methods: "GET" },
+    { methods: ["GET"], headers: ["*"] },
+    { methods: ["GET"], headers: ["a b"] },
+    { methods: ["GET"], headers: [1] },
+    { methods: ["GET"], exposeHeaders: ["*"] },
+    ...[-1, 1.5, Number.NaN, "10", null].map((maxAgeSeconds) => ({ methods: ["GET"], maxAgeSeconds })),
+  ])("refuses the cors options %j", (options) => {
+    const builder = HttpServer.builder();
+
+    expect(() => builder.cors(options as unknown as CorsOptions)).toThrow(configError);
+    expect(builder.build().definition.cors).toBeUndefined();
+  });
+
+  it("refuses to build with cors and no allowed origin, whichever is given first", () => {
+    const builder = HttpServer.builder().cors({ methods: ["GET"] });
+
+    expect(() => builder.build()).toThrow(configError);
+    expect(() => builder.allowedOrigins("https://app.example").build()).not.toThrow();
+  });
+
+  it.each(["", " ", "a\nb", "é", 1])("refuses the cacheControl %j and keeps the one it has", (value) => {
+    const builder = HttpServer.builder();
+
+    expect(() => builder.cacheControl(value as string)).toThrow(configError);
+    expect(builder.build().definition.cacheControl).toBe("no-store");
+  });
+
   it("refuses a string and an array of a request without a bound, unless they are allowed", () => {
     const schema = { type: "array", items: { type: "string" } };
     const paths = { "/a": { get: { parameters: [{ name: "q", in: "query", schema }] } } };
@@ -124,11 +201,13 @@ describe("HttpServer.builder", () => {
     const { definition } = builder.build();
 
     builder.catchAll(respond).liveness("disk", check).readiness("database", check).documents({});
+    builder.allowedHosts("a.example").allowedOrigins("https://a.example");
 
     expect(definition.catchAll).toBeUndefined();
     expect(definition.liveness.size).toBe(0);
     expect(definition.readiness.size).toBe(0);
     expect(definition.operations).toHaveLength(2);
+    expect([definition.allowedHosts.size, definition.allowedOrigins.size]).toEqual([0, 0]);
   });
 
   it("refuses to start with every problem of the documents and of the handlers", () => {

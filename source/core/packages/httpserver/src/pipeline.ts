@@ -1,6 +1,7 @@
 import { type ExecutionContext, REQUEST_ID_HEADER } from "@vipengele/ts-core-common/execution-context";
 import { Logging } from "@vipengele/ts-core-observability/logger";
 import { redactPath, startAccessRecord } from "./access-log";
+import { createCors, createHostCheck, createOriginCheck } from "./boundary";
 import { type DeclaredOperation, operationKey } from "./document";
 import { isRequestRefusedError, RequestRefusedError } from "./errors";
 import type { HttpResponse, MatchedOperation } from "./handler";
@@ -11,7 +12,7 @@ import { createRequestCheck } from "./request-shape";
 import { createResponseCheck, isResponseRefusedError } from "./response-shape";
 import { createMatcher, type Match } from "./routing/matcher";
 import { decodePath, isEscapedWell, pathOfTarget, queryOfTarget } from "./routing/target";
-import { createAccess, type SecurityDefinition } from "./security";
+import { createAccess } from "./security";
 import type { ServerDefinition } from "./server";
 
 /** A request as a host received it. */
@@ -19,6 +20,10 @@ export type ServerRequest = {
   readonly method: string;
   /** The request target as sent: a path and query, an absolute URL, or `*`. */
   readonly target: string;
+  /**
+   * The headers as sent. The host of a request is checked by `Host` unless `target` is an absolute URL, so a host
+   * that receives it elsewhere, as HTTP/2 does in `:authority`, sets `Host` to it.
+   */
   readonly headers: Headers;
   /** The body as it arrives, when there is one. */
   readonly body?: ReadableStream<Uint8Array> | null;
@@ -30,13 +35,16 @@ export type ServerRequest = {
  * Returns what answers the requests of a server: the stages a request goes through, in their order.
  * The answer rejects only when `Tracing.startSpan` or `RequestSpan.end` throws.
  */
-export function createPipeline(definition: ServerDefinition & SecurityDefinition): (request: ServerRequest) => Promise<Response> {
+export function createPipeline(definition: ServerDefinition): (request: ServerRequest) => Promise<Response> {
   const match = createMatcher(definition.operations);
   const checkRequest = createRequestCheck(definition);
   const checkResponse = createResponseCheck(definition);
   const logger = definition.logger ?? Logging.logger("vipengele.httpserver");
   const health = createHealthStage({ liveness: definition.liveness, readiness: definition.readiness, logger });
   const access = createAccess(definition, logger);
+  const checkHost = createHostCheck(definition.allowedHosts);
+  const checkOrigin = createOriginCheck(definition.allowedOrigins);
+  const cors = createCors(definition.cors, definition.allowedOrigins);
   // Said by the first request: building a server draws no ID, which a record needs.
   let unsaid = access.closed;
 
@@ -47,6 +55,13 @@ export function createPipeline(definition: ServerDefinition & SecurityDefinition
     found: Match | undefined,
     { target, headers, body, waitUntil }: ServerRequest,
   ): Promise<Response> {
+    checkHost({ target, headers });
+    checkOrigin(headers);
+    // Ahead of everything that reads the path or asks for credentials, which a preflight never carries.
+    const preflight = cors.preflight({ method, headers });
+    if (preflight !== undefined) {
+      return preflight;
+    }
     harden(path);
     // The health stage, ahead of authentication: a probe needs no credentials.
     if (HEALTH_PATHS.has(path)) {
@@ -70,6 +85,29 @@ export function createPipeline(definition: ServerDefinition & SecurityDefinition
     return checkResponse(operation, toResponse(await (handler as NonNullable<typeof handler>)(context, { ...values, operation: matched })));
   }
 
+  /**
+   * `response` as it is sent: carrying the Request ID and the headers every response has, and without its body for
+   * a HEAD request. It is a copy, since the headers of a Response can be immutable and one Response can answer many
+   * requests. It throws for a Response that cannot be copied: of a status no response is built with, such as that
+   * of `Response.error()`, or with a body already read.
+   */
+  function outgoing(response: Response, { method, headers }: ServerRequest, requestId: string): Response {
+    let { body } = response;
+    if (method === "HEAD") {
+      // A body a handler has locked cannot be cancelled, and is the handler's to end.
+      body?.cancel().catch(() => undefined);
+      body = null;
+    }
+    const sent = new Response(body, response);
+    sent.headers.set(REQUEST_ID_HEADER, requestId);
+    sent.headers.set("X-Content-Type-Options", "nosniff");
+    if (!sent.headers.has("Cache-Control")) {
+      sent.headers.set("Cache-Control", definition.cacheControl);
+    }
+    cors.mark(sent.headers, headers);
+    return sent;
+  }
+
   return async (sent) => {
     const { method, target, headers } = sent;
     const record = startAccessRecord(logger);
@@ -91,7 +129,7 @@ export function createPipeline(definition: ServerDefinition & SecurityDefinition
     let response: Response;
     let failure: unknown;
     try {
-      response = outgoing(await (span === undefined ? answer() : span.run(answer)), method, requestId);
+      response = outgoing(await (span === undefined ? answer() : span.run(answer)), sent, requestId);
     } catch (thrown) {
       const refused = isRequestRefusedError(thrown);
       const refusal = refused ? thrown : new RequestRefusedError({ status: 500, code: "internal_error", message: "internal server error" });
@@ -113,7 +151,7 @@ export function createPipeline(definition: ServerDefinition & SecurityDefinition
           code: refusal.code,
         });
       }
-      response = outgoing(problemResponse(refusal, instance, requestId), method, requestId);
+      response = outgoing(problemResponse(refusal, instance, requestId), sent, requestId);
     }
     record(context, { method, path: instance, status: response.status });
     span?.end(response.status, failure);
@@ -161,22 +199,4 @@ function toResponse(result: HttpResponse | Response): Response {
     merged.set("Content-Type", "application/json");
   }
   return new Response(JSON.stringify(body), { status, headers: merged });
-}
-
-/**
- * `response` as it is sent: carrying the Request ID, and without its body for a HEAD request. It is a
- * copy, since the headers of a Response can be immutable and one Response can answer many requests.
- * It throws for a Response that cannot be copied: of a status no response is built with, such as that
- * of `Response.error()`, or with a body already read.
- */
-function outgoing(response: Response, method: string, requestId: string): Response {
-  let { body } = response;
-  if (method === "HEAD") {
-    // A body a handler has locked cannot be cancelled, and is the handler's to end.
-    body?.cancel().catch(() => undefined);
-    body = null;
-  }
-  const sent = new Response(body, response);
-  sent.headers.set(REQUEST_ID_HEADER, requestId);
-  return sent;
 }

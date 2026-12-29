@@ -1,6 +1,6 @@
 import { userPrincipal } from "@vipengele/ts-core-common/execution-context";
 import { expect } from "vitest";
-import { bearerAuthenticator, type Handler, HttpServer, isHttpServerStartupError, RequestRefusedError } from "../index";
+import { bearerAuthenticator, type CorsOptions, type Handler, HttpServer, isHttpServerStartupError, RequestRefusedError } from "../index";
 import type { Behaviour, CaseFile, CaseRequest, ContractCase } from "./cases.test-support";
 import { compare, type Outcome } from "./compare.test-support";
 
@@ -20,7 +20,14 @@ export const sendToHandle: Send = (server, { method, target, headers, body }) =>
 };
 
 /** The members of a case's `server` that the builder is configured with. A case with another cannot run. */
-const SUPPORTED_SERVER_MEMBERS: ReadonlySet<string> = new Set(["authenticator", "authorizer", "maxBodyBytes"]);
+const SUPPORTED_SERVER_MEMBERS: ReadonlySet<string> = new Set([
+  "authenticator",
+  "authorizer",
+  "allowedHosts",
+  "allowedOrigins",
+  "cors",
+  "maxBodyBytes",
+]);
 
 export function unsupportedServerMembers({ server = {} }: ContractCase): string[] {
   return Object.keys(server).filter((name) => !SUPPORTED_SERVER_MEMBERS.has(name));
@@ -55,10 +62,23 @@ export async function runCase({ documents }: CaseFile, testCase: ContractCase, s
     if (testCase.server?.maxBodyBytes !== undefined) {
       builder.maxBodyBytes(testCase.server.maxBodyBytes as number);
     }
-    const { authenticator: tokens, authorizer: decisions } = (testCase.server ?? {}) as {
+    const {
+      authenticator: tokens,
+      authorizer: decisions,
+      allowedHosts = [],
+      allowedOrigins = [],
+      cors,
+    } = (testCase.server ?? {}) as {
+      readonly allowedHosts?: readonly string[];
+      readonly allowedOrigins?: readonly string[];
+      readonly cors?: CorsOptions;
       readonly authenticator?: readonly string[];
       readonly authorizer?: Readonly<Record<string, string>>;
     };
+    builder.allowedHosts(...allowedHosts).allowedOrigins(...allowedOrigins);
+    if (cors !== undefined) {
+      builder.cors(cors);
+    }
     if (tokens !== undefined) {
       builder.authenticator(bearerAuthenticator(async (_, token) => (tokens.includes(token) ? userPrincipal(token) : undefined)));
     }
