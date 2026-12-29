@@ -1,0 +1,90 @@
+{
+  "branch": "claude/keen-ride-q7dxur",
+  "carried_in": [
+    {
+      "finding": {
+        "category": "security:secret-scope",
+        "confidence": "medium",
+        "corroboration": 1,
+        "end_line": 855,
+        "evidence": "          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}",
+        "failure_scenario": "The operator sets TOLEO_TOKEN as a repository secret, as the header at .github/workflows/toleo.yml:17 documents. A collaborator with write access, or someone holding a stolen write credential, pushes a non-main branch with a workflow that runs on push and reads `secrets.TOLEO_TOKEN`. No environment protection applies, so GitHub hands over the value. They then hold the release token and can push tags and publish or alter Releases as its owner, without a merge to main. If the secret is instead stored only in a main-protected environment, as the rule requires, these jobs name no environment, so the expression silently falls back to `github.token`.",
+        "fingerprint": "bbfae416dd42",
+        "id": "f2",
+        "issue": "The new tag-source-core-packages-httpserver and announce-source-core-packages-httpserver jobs read the stored secret TOLEO_TOKEN but declare no `environment:`. docs/THREAT_MODEL.md (\"Secrets and releases\") says a stored secret is allowed only through a GitHub environment protected to `main`. The workflow header calls TOLEO_TOKEN an \"optional repository secret\", so when it is set it is readable from any branch, not only from main. The change repeats a pattern the sibling chains already have at the base. The person who could exploit it already holds write access to the repository; what they gain is the token itself, which belongs to whoever created it and can outlive or exceed their own access. The owner should decide whether to close the gap at its source, the generator. Whether the secret is currently set could not be confirmed from the tree.",
+        "origin": "preexisting",
+        "path": ".github/workflows/toleo.yml",
+        "reviewer": "security",
+        "severity": "AMBER",
+        "start_line": 849,
+        "suggestion": "Have toleo render an `environment:` protected to `main` on the plan, tag and announce jobs of every chain, and store TOLEO_TOKEN there, as toleo-ship.yml does with `npm-release` and dependabot-auto-merge.yml with `gt-bot`. The file is generated, so change toleo or its configuration rather than these jobs by hand. If the token is not used, confirm that no repository-level secret of that name exists.",
+        "unverified": false
+      },
+      "fingerprint": "bbfae416dd42",
+      "outcome": "unfixed",
+      "reason": "no repro: traced the workflow reads and checked Release authorship (all github-actions[bot]), showing no stored TOLEO_TOKEN in use; listing secrets is refused here",
+      "tried": [
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness:release-pipeline",
+          "commit": "12e38dea7fdd6521a0e7f8e98dd21516c294550b",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [],
+          "finding": {
+            "category": "correctness:release-pipeline",
+            "confidence": "high",
+            "corroboration": 1,
+            "end_line": 46,
+            "evidence": "  - path: source/core/packages/httpserver\n    language: typescript",
+            "failure_scenario": "The change merges. A maintainer runs `toleo release`, for example to patch `common`, and opens the release pull request. The `release-pr` job runs `toleo repo check` (.github/workflows/toleo.yml:67-68), which by that file's header (lines 28-29) fails when the pipeline no longer matches `.toleo.yaml`. `validate` needs that job, so it does not run either. If the release is merged anyway, `plan` runs the same check at line 124 and fails. Past that, the step at lines 145-152 exits 1 with 'the release plan lists source/core/packages/httpserver, which this workflow has no chain for', because CHAINS at line 141 holds only the other eleven packages. Nothing is tagged or published until the workflow is regenerated.",
+            "fingerprint": "ed26eeb1fad1",
+            "id": "f1",
+            "issue": "The change lists httpserver as a released module, but `.github/workflows/toleo.yml`, which is rendered from this file, was not regenerated. It has no plan outputs, no CHAINS entry and no build/tag/ship/announce jobs for `source/core/packages/httpserver`; nothing under `.github` mentions httpserver. The release pipeline checks itself against `.toleo.yaml`, so after merge the release of every package is blocked, not only httpserver's, and the package this change makes public cannot be published. `.agentic-toolkit/repo.md:359-360` states the step that was missed: run `toleo repo sync` after changing the list.",
+            "origin": "introduced",
+            "path": ".toleo.yaml",
+            "reviewer": "unified",
+            "severity": "RED",
+            "start_line": 45,
+            "suggestion": "Run `toleo repo sync` and commit the regenerated `.github/workflows/toleo.yml` (and `.github/actions/toleo` if it changes) with this change.",
+            "unverified": false
+          },
+          "fingerprint": "ed26eeb1fad1",
+          "fix_files": [
+            ".github/workflows/toleo.yml"
+          ],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "line": 45,
+          "loses": "The maintainers cannot release any package until the workflow is regenerated.",
+          "needs": [],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 1,
+          "path": ".toleo.yaml",
+          "reachable_by": ".github/workflows/toleo.yml:68",
+          "reason": "The rendered release workflow lacked httpserver; toleo repo sync renders it.",
+          "risk": null,
+          "severity": "RED",
+          "test": "toleo repo check",
+          "tracked": null
+        }
+      ]
+    }
+  ],
+  "created": "2026-12-29T13:00:47Z",
+  "entries": [],
+  "max": 5,
+  "open": null,
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
