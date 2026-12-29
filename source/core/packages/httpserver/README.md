@@ -1,13 +1,19 @@
 # @vipengele/ts-core-httpserver
 
 An HTTP server that binds OpenAPI 3.1 documents to handlers. It routes each request to the handler of
-the operation its document declares, checks the request and the response against that operation, answers
-health probes, and refuses everything else. It refuses to build when the documents and the handlers
-disagree. The [guide](../../../../docs/guides/httpserver.md) goes from a document to a running Worker.
+the operation its document declares, authenticates and authorizes callers of the secured ones, checks
+the request and the response against that operation, answers health probes, and refuses everything else.
+It refuses to build when the documents and the handlers disagree. The
+[guide](https://github.com/vipengele/typescript/blob/main/docs/guides/httpserver.md) goes from a document to a running Worker.
 
-The package is private: it is not published to npm, and only packages of `source/core` can depend on
-it. ESM only, side-effect free. It runs in Node 24+, the browser and workerd (without
-`nodejs_compat`).
+**An application on a named host answers 421 until that host is given to `allowedHosts`.** Only
+`localhost` and IP literals are served without it.
+
+```sh
+pnpm add @vipengele/ts-core-httpserver
+```
+
+ESM only, side-effect free. It runs in Node 24+, the browser and workerd (without `nodejs_compat`).
 
 | Entry point | What it holds |
 |-------------|---------------|
@@ -61,6 +67,7 @@ class Pets {
 const server = HttpServer.builder()
   .documents(document)
   .controllers(new Pets())
+  .allowedHosts("pets.example.com")
   .readiness("database", async (_ctx, signal) => {
     // `database` is the application's own client. A rejection fails the check.
     await database.query("select 1", { signal });
@@ -82,6 +89,11 @@ export default toWorker(server);
 | `liveness(name, check, options?)`, `readiness(name, check, options?)` | Adds a health check. A name is used once across both. `options.reuseMs` is how long an outcome answers further probes, 1000 by default. |
 | `maxBodyBytes(bytes)` | The largest request body, in bytes: 1 MiB (1048576) by default. A positive safe integer. |
 | `bodyTimeoutMs(ms)` | How long a request body may take to arrive whole, in milliseconds: 30 seconds (30000) by default. A positive integer of at most 2147483647. |
+| `allowedHosts(...hosts)` | [Hosts](#hosts-origins-and-cors) served beside `localhost` and IP literals, each a name with or without a port. |
+| `allowedOrigins(...origins)` | The origins whose pages may send requests, each as a browser sends it. A request with any other `Origin` is refused. |
+| `cors(options)` | Lets the pages of the allowed origins read the answers: `methods`, and optionally `headers`, `exposeHeaders`, `credentials` and `maxAgeSeconds`. |
+| `authenticator(authenticator)` | Says who the caller is, such as `bearerAuthenticator(verify)`. One at most. |
+| `authorizer(fn)` | Says whether the caller may run a secured operation. One at most. |
 | `allowUnboundedSchemas()` | Has `build()` accept strings, arrays and names for `patternProperties` without a bound in what a caller sends. They are an `unbounded_schema` problem by default. |
 | `logger(logger)` | The logger the records go to, in place of the category `vipengele.httpserver`. |
 | `tracing(tracing)` | What traces the requests, such as `serverTracing()`. |
@@ -112,7 +124,7 @@ with the request that started it and delay other probes.
 | `dynamic_ref`, `external_ref` | A use of `$dynamicRef`, or a `$ref` that leaves its document. |
 | `reserved_path` | A document declares `/livez` or `/readyz`. |
 | `unsupported_style` | A parameter is written in a style other than `simple` (path, header) or `form` (query, cookie), is described by `content`, is an array in a cookie without `explode: false`, has a schema that allows only objects, or can be more than 16 arrays with different items. |
-| `unbounded_schema` | A schema of a parameter or of a JSON request body, or one it leads to, has the type `string` or a `pattern` without a `maxLength`, has the type `array`, or no type and a keyword for items, without a `maxItems`, or has a `patternProperties` without a `propertyNames` that bounds the names. An `enum`, a `const` and, for an array, `items: false` bound a value too. The [guide](../../../../docs/guides/httpserver.md#bounds-on-strings-and-arrays) has the whole rule. |
+| `unbounded_schema` | A schema of a parameter or of a JSON request body, or one it leads to, has the type `string` or a `pattern` without a `maxLength`, has the type `array`, or no type and a keyword for items, without a `maxItems`, or has a `patternProperties` without a `propertyNames` that bounds the names. An `enum`, a `const` and, for an array, `items: false` bound a value too. The [guide](https://github.com/vipengele/typescript/blob/main/docs/guides/httpserver.md#bounds-on-strings-and-arrays) has the whole rule. |
 | `missing_handler` | A declared operation has no handler, and there is no `catchAll`. |
 | `unknown_operation`, `duplicate_handler` | A handler names no declared operation, or one that has a handler. |
 
@@ -120,12 +132,72 @@ The schemas of a document are compiled only when it has no `invalid_document` or
 `invalid_schema` and `unbounded_schema` problems can appear once those are fixed.
 
 A pattern is an ECMAScript regular expression with the flag `u`, which refuses an escape such as `\_`. The
-[schema validator's README](../jsonschema/README.md#patterns) lists what else is refused.
+[schema validator's README](https://github.com/vipengele/typescript/blob/main/source/core/packages/jsonschema/README.md#patterns) lists what else is refused.
 Keep the `maxLength` beside one with a large counted repeat small
-([guide](../../../../docs/guides/httpserver.md#patterns)).
+([guide](https://github.com/vipengele/typescript/blob/main/docs/guides/httpserver.md#patterns)).
 
 A misused builder method throws `HttpServerConfigError` (`code` `httpserver.config`, guard
-`isHttpServerConfigError`).
+`isHttpServerConfigError`), as `build()` does for `cors` without an allowed origin.
+
+## Hosts, origins and CORS
+
+Every request, health probes included, is checked first:
+
+- **Host.** `localhost` and IP literals are served on every port, and any other host only when
+  `allowedHosts` lists it: without a port it is served on every port, with one only when the request names
+  that port. There are no wildcards. The host is the authority of an absolute request target, else the
+  `Host` header. A request that names no host passes, since a browser always names one. Any other is a 421
+  `misdirected_request`.
+- **Origin.** A request with an `Origin` that `allowedOrigins` does not list is a 403 `forbidden_origin`,
+  the server's own origin included, so add it when the server's own pages send requests. A request without
+  an `Origin` is served: the check holds browsers back, and is no authentication.
+- **CORS** is off until `cors(options)` is given. With it, an `OPTIONS` request with `Origin` and
+  `Access-Control-Request-Method` from an allowed origin is a 204 for any path, without credentials, and
+  every response to an allowed origin names it in `Access-Control-Allow-Origin`, with `Vary: Origin`. No
+  list takes `*`. The server replaces the `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`
+  and `Access-Control-Expose-Headers` a handler sets.
+
+## Authentication and authorization
+
+An operation whose effective `security` is neither absent nor `[]` is secured. Its handler runs only when
+the authenticator establishes a caller and the authorizer answers `true`. An open operation is run for
+anybody, and neither is asked about it.
+
+```ts
+import { userPrincipal } from "@vipengele/ts-core-common/execution-context";
+import { bearerAuthenticator } from "@vipengele/ts-core-httpserver";
+
+builder
+  .authenticator(
+    bearerAuthenticator(async (_ctx, token, signal) => {
+      const userId = await sessions.userOf(token, { signal }); // the application's own
+      return userId === undefined ? undefined : userPrincipal(userId);
+    }),
+  )
+  .authorizer((_ctx, principal, operation) => operation.method === "GET" || admins.has(principal.id));
+```
+
+- An `Authenticator` is `{ challenge, authenticate(ctx, { method, target, headers, signal }) }`. `challenge` is
+  the `WWW-Authenticate` of a 401. `authenticate` resolves to a principal or `undefined`; `undefined` and
+  a throw are both a 401. The server gives the principal to `ctx.authenticate`, so it is the context's
+  Security Context and is on every record. Its ID is logged, so make it an opaque one.
+- `bearerAuthenticator(verify)` reads `Authorization: Bearer <token>` and calls `verify(ctx, token, signal)`
+  for a request that has one.
+- The authenticator, `verify` included, has 15 seconds. One that has not settled by then is a 401 with a
+  `warn` record, and a principal it resolves to later is ignored. `signal` is aborted when the outcome
+  settles, the time limit included: pass it on, or the work goes on past the limit.
+- An `Authorizer` is `(ctx, principal, operation, signal) => boolean | Promise<boolean>`. Only `true` lets the
+  request through: anything else is a 403, and a throw a 500. It is asked before the parameters and the
+  body are read. The server gives `operation.security`'s schemes and scopes no meaning of its own.
+- The authorizer has 15 seconds too. One that has not settled by then counts as a throw: a 500 with an
+  `http handler error` record, and an answer it gives later is ignored. `signal` is aborted when the outcome
+  settles, the time limit included: pass it on, or the work goes on past the limit.
+- A query parameter that an `apiKey` security scheme in effect names counts as declared, and is not given
+  to the handler. The authenticator reads it from `target`.
+- A secured operation of a server that lacks an authenticator or an authorizer is a 401 to everybody, and
+  the first request logs a warning that says so.
+- With an authenticator, or with any secured operation, an unknown path and an undeclared method are a 401
+  to a caller without valid credentials, so that it cannot map which paths exist.
 
 ## Requests
 
@@ -137,7 +209,7 @@ A misused builder method throws `HttpServerConfigError` (`code` `httpserver.conf
   response examples. The body is the value of a JSON one, and the bytes of any other.
 - A request that does not match its operation is refused before the handler runs. A JSON body is checked
   against its schema, of any other only the media type. The body of a request to a secured operation is
-  not read.
+  read only after the authorizer lets the caller through.
 - No body is decoded. One with a `Content-Encoding` other than `identity` is refused, unless the operation
   declares `Content-Encoding` as a header parameter; the handler then gets the bytes as they were sent.
 - A body is held in memory whole, up to `maxBodyBytes`. The query and the headers are bounded by the host
@@ -145,15 +217,10 @@ A misused builder method throws `HttpServerConfigError` (`code` `httpserver.conf
 - A body has to arrive whole within `bodyTimeoutMs`, counted from when the server starts to read it, so one that
   stalls is refused with a 408 and has an access record.
 - A handler's request and response types are its author's claim: nothing checks them against the document.
-- An operation whose effective `security` is neither absent nor `[]` is answered 401 and its handler
-  does not run. The server has no authenticator or authorizer, and logs one warning that says so at its
-  first request.
-- Where any operation is secured, an unknown path and an undeclared method are answered with that same
-  401, without `Allow`, so that a caller without credentials cannot map which paths exist. Where none
-  is, they are 404 and 405. The health paths and open operations answer either way.
-- That 401 carries no `WWW-Authenticate`, since the server has no authenticator whose scheme it could name.
-- The server checks neither the `Host` nor the `Origin` of a request, and answers no CORS preflight of
-  its own.
+- Every response has `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store` unless its handler gives
+  another in the `headers` of that response. A shared cache can give what it stored to any caller, so a handler
+  allows it only for an answer that is the same for everybody and sets no cookie. A refusal keeps `no-store` unless
+  its own `headers` give a `Cache-Control`, which a refusal with a 3xx status does not send.
 
 A handler returns `{ status?, headers?, body? }`, with status 200 by default and the body sent as JSON,
 or a `Response`. Either has to match the operation: a declared status, a declared `Content-Type`, and a JSON
@@ -175,12 +242,15 @@ the client. A refusal is not checked against the operation. The server's own ref
 | Status | `code` | When |
 |--------|--------|------|
 | 400 | `bad_request` | An escape in the path is broken, the body does not arrive whole, or the parameters or the body do not match the operation. For the last `errors` lists the failures of the parameters and the first one found in a body its schema refuses, at most 100, each with `in`, `path` and `message`, which quotes no value of the request. |
-| 401 | `unauthorized` | The operation is secured, or any is and the path or method is not declared. |
-| 404 | `not_found` | The path is not declared, and no operation is secured. |
-| 405 | `method_not_allowed` | The path does not declare the method, and no operation is secured. `Allow` lists those it does. |
+| 401 | `unauthorized` | No valid credentials for a secured operation, or for an undeclared path or method where the server has an authenticator or any operation is secured. `WWW-Authenticate` is the authenticator's `challenge`, when there is one. |
+| 403 | `forbidden` | The authorizer does not let the caller run the operation. |
+| 403 | `forbidden_origin` | The request has an `Origin` that is not allowed. |
+| 404 | `not_found` | The path is not declared, to an authenticated caller, or on a server with no authenticator and no secured operation. |
+| 405 | `method_not_allowed` | The path does not declare the method, to the same callers as a 404. `Allow` lists those it does. |
 | 408 | `request_timeout` | The body does not arrive whole within `bodyTimeoutMs`. |
 | 413 | `body_too_large` | The body is larger than `maxBodyBytes`. |
 | 415 | `unsupported_media_type` | The operation declares no body of that media type. A type matched only by a range such as `image/*` whose schema states a rule is refused too, unless it is JSON, since nothing would check the rule. So is a body with a `Content-Encoding` other than `identity`, unless the operation declares that header. |
+| 421 | `misdirected_request` | The request is for a host that is not served. |
 
 Anything else a handler throws is logged and answered 500 `internal_error`, with nothing of the thrown
 value in the answer.
@@ -191,7 +261,8 @@ value in the answer.
 2 second limit. A check fails by throwing, rejecting or running out of time. The answer is one line of
 `text/plain`: `ok` with 200, or `down` (a liveness check failed) or `unready` (a readiness check
 failed) with 503. A failed check is logged as a warning and nothing of its error is answered. Another
-method is answered 405 in plain text, not problem details. No credentials are asked for.
+method is answered 405 in plain text, not problem details. No credentials are asked for, and the
+[host and origin checks](#hosts-origins-and-cors) apply.
 
 The endpoints are open to anyone, so probes share the runs, which the server owns. It has at most one
 run of a check inside its time limit: a probe that finds neither a run nor a fresh outcome starts one,
@@ -234,6 +305,11 @@ nanoseconds, which can be 0 on Workers, beside the context's `request_id`, `corr
 identity fields. A path parameter's value is in the path, decoded and unmasked: every
 server and proxy on the way can log a URL, so do not declare one that takes a credential, a reset token
 or a contact detail.
+
+A request the authenticator establishes no caller for is one `http request unauthenticated` record, with
+`method`, `path` and `reason`. It is at `debug` when the authenticator resolved to `undefined`, and at
+`warn`, with the error, when it threw, gave an invalid principal or ran out of time, so an error message of an
+authenticator must hold no credential.
 
 A thrown error that is not a refusal is one `http handler error` record more, at `error`, as is the
 `cause` of a refusal whose status is 500 or more. An `Error`'s message and stack are written as thrown.

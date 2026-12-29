@@ -42,6 +42,8 @@ modules:
     bootstrap_sha: 9484f4dd397fbd3b3cff9fb5ce8591f384601f94
   - path: source/core/packages/jsonschema
     language: typescript
+  - path: source/core/packages/httpserver
+    language: typescript
   - path: source/core/packages/ts
     language: typescript
     bootstrap_sha: 9484f4dd397fbd3b3cff9fb5ce8591f384601f94

@@ -8,17 +8,19 @@ Package paths are under `source/core/packages/`. ADR numbers refer to [adr/](adr
 
 ## What this is and where it runs
 
-A set of TypeScript libraries published to the public npm registry, private packages excepted. They run
+A set of TypeScript libraries published to the public npm registry. They run
 inside somebody else's application, in a browser page or worker, in Node and in workerd, with whatever
 that process or page can already do. Nothing here is deployed. `httpserver` answers the requests an
-application's host hands it, so in such an application anyone who can reach the host reaches it. The
+application's host hands it, so in such an application anyone who can reach the host reaches it (see
+[The HTTP server's trust boundary](#the-http-servers-trust-boundary)). The
 repository also holds the workflow that publishes the packages.
 
 ## What we protect
 
 1. The published packages: a release runs in every application that installs it.
 2. The access decision of `@vipengele/ts-core-auth`, which can be an application's whole access control,
-   and that `@vipengele/ts-core-httpserver` runs no handler of an Operation that declares security.
+   and that `@vipengele/ts-core-httpserver` runs the handler of an Operation that declares security only for a
+   caller its authenticator establishes and its authorizer allows.
 3. The credentials applications hand to the HTTP client: OAuth2 client secrets, access tokens and
    refresh cookies.
 4. Secrets and personal data in what the logger, the reporter and the tracing helpers write or send.
@@ -27,7 +29,8 @@ repository also holds the workflow that publishes the packages.
 ## Who is trusted
 
 - **The application that uses a package**, with everything it configures: options, policies, processors,
-  detectors, an injected `fetch`, a server's documents, handlers and health checks. So is every script on its page and all code in its process, which share
+  detectors, an injected `fetch`, a server's documents, handlers, health checks, authenticator, authorizer
+  and allowed hosts and origins. So is every script on its page and all code in its process, which share
   the global object, the browser storage and the channel between tabs with these packages.
 - **The application, to choose which hosts are called.** The HTTP client sends a request to the address it
   is given. What it guarantees is that a bearer token stays on the configured origin.
@@ -46,10 +49,13 @@ party does not extend to the content of a change under review. That is untrusted
 |---|---|---|
 | An identity token a caller presents | `auth/src/google/id-token-verifier.ts` | accepted only when every check passes; no option skips one (ADR 0042) |
 | Correlation and upstream IDs from a caller | `common/src/execution-context/validation.ts` | a malformed value is ignored; they are labels a caller claims and never decide access (ADR 0043) |
-| The target and method of a request to an HTTP server | `httpserver/src/pipeline.ts`, `httpserver/src/routing/` | the path is matched against the declared ones in linear time and decoded after matching; a broken escape is 400; an undeclared path is 404 and an undeclared method 405, or, where any operation is secured, both are the 401 of a secured operation, so that a caller cannot map which paths exist. The parameters in the path and the query are read only for an operation that is served: each is converted to a type its schema allows and judged by that schema, a number that JavaScript rounds both as written and as rounded, an undeclared query parameter is refused, and a handler gets the declared ones alone (`httpserver/src/parameters/`). Only the host bounds the length of the target |
+| The target and method of a request to an HTTP server | `httpserver/src/pipeline.ts`, `httpserver/src/routing/` | the path is matched against the declared ones in linear time and decoded after matching; a broken escape is 400; an undeclared path is 404 and an undeclared method 405, or, where the server has an authenticator or any operation is secured, both are the 401 of a secured operation to a caller without valid credentials, so that it cannot map which paths exist. The parameters in the path and the query are read only for an operation that is served: each is converted to a type its schema allows and judged by that schema, a number that JavaScript rounds both as written and as rounded, an undeclared query parameter is refused (one an `apiKey` security scheme in effect names counts as declared and is given to no handler), and a handler gets the declared ones alone (`httpserver/src/parameters/`). Only the host bounds the length of the target |
 | `X-Correlation-Id`, `X-Upstream-Id`, `X-Upstream-Service` and `X-Request-Id` of such a request | `httpserver/src/request-context.ts` | a malformed value is ignored, and a new Request ID drawn; they are labels and never decide access |
 | `traceparent`, `tracestate` and whatever else the application's propagator reads, with `./otel` | `httpserver/src/otel/server-tracing.ts` | the server span starts a new trace and only links to the caller's span, when that is valid, so a caller chooses neither the trace nor its sampling; `continueTrace`, off by default and for servers only trusted callers reach, continues the caller's trace, sampling flag included; the caller's baggage is dropped either way; headers the propagator throws on are ignored; they are not read when a span is active already |
-| Any other header of such a request, `Host`, `Origin`, `Authorization` and `Cookie` included | `httpserver/src/parameters/`, `httpserver/src/body.ts` | the server checks no host or origin, and takes no credentials from them. A header or cookie the operation declares as a parameter is converted, judged by its schema and given to the handler, but for `Accept`, `Content-Type` and `Authorization`; an undeclared one is given to no handler. `Content-Type`, `Content-Encoding` and `Content-Length` decide how the body is read. A `Tracing` given to the builder receives them all. Only the host bounds their length |
+| `Host`, or the authority of an absolute target, of such a request | `httpserver/src/boundary/hosts.ts` | a request for a host that is not `localhost`, an IP literal or allowed is a 421 before anything else reads it; one that names no host passes, since a browser always names one |
+| `Origin` of such a request, and the headers of a CORS preflight | `httpserver/src/boundary/origins.ts`, `httpserver/src/boundary/cors.ts` | an `Origin` that is not allowed is a 403, compared whole and ignoring case, with no wildcard; a request without one is served. CORS is off unless configured, and only an allowed origin is echoed in `Access-Control-Allow-Origin` |
+| `Authorization`, `Cookie` and whatever else holds a credential of such a request | `httpserver/src/security/access.ts` | only the application's authenticator judges it, for a secured operation and for an undeclared path or method. `bearerAuthenticator` hands over a token only from a header that is one well-formed `Bearer` value. `undefined`, a throw and an invalid principal are all the same 401 |
+| Any other header of such a request | `httpserver/src/parameters/`, `httpserver/src/body.ts` | a header or cookie the operation declares as a parameter is converted, judged by its schema and given to the handler, but for `Accept`, `Content-Type` and `Authorization`; an undeclared one is given to no handler. `Content-Type`, `Content-Encoding` and `Content-Length` decide how the body is read. An authenticator and a `Tracing` given to the builder receive them all. Only the host bounds their length |
 | The body of such a request | `httpserver/src/body.ts` | read only after authorization, and refused past `maxBodyBytes`, 1 MiB by default, as it arrives; one of an undeclared media type is 415, and so is one with a `Content-Encoding` other than `identity` unless the operation declares that header: the server decodes nothing, so `maxBodyBytes` bounds the bytes as sent, and a handler that decodes them bounds the result itself. A body that has not arrived whole after `bodyTimeoutMs`, 30 seconds by default, is refused with a 408, so one that stalls holds its request no longer than that and has an access record. A JSON body is refused when it is malformed, repeats a name, nests more than 100 levels, holds a whole number written with digits only that a JavaScript number would round, or a number in any notation too large for one to be finite, or fails its schema, by which it is judged as written and, where JavaScript rounds a number in it, once more with the rounded numbers that the handler gets (`httpserver/src/rounding.ts`). A handler gets any other as bytes that nothing has checked |
 | A JSON text and the value in it that an application judges by a schema | `jsonschema/src/json/reader.ts`, `jsonschema/src/schema/evaluate.ts` | the text is refused when it is malformed, repeats a name or is nested deeper than the caller allows; the work of judging grows with the size of the value times that of the schema, except that on values that hold no other it can grow with the square of the schema's size (never faster than linearly with the value, never exponentially), the call stack with neither, and a `pattern` never runs on a `RegExp`. Only the caller bounds the length of the text (ADR 0050) |
 | Text and values an application logs, reports or redacts | `observability/src/logger/emit.ts`, `observability/src/errors/pipeline.ts`, `redaction/src/` | bounded, made JSON-safe and redacted; a string cannot make a built-in detector backtrack without limit (ADRs 0007, 0014) |
@@ -58,6 +64,31 @@ party does not extend to the content of a change under review. That is untrusted
 | Log text on its way to a console | `observability/src/logger/formatters/` | never placed in the console's format string (ADR 0018) |
 | A token endpoint's answer | `http/src/auth/token-support.ts` | shape and lifetime checked, and the token checked against the bearer charset before it is stored or sent (ADR 0031) |
 | Artifacts of the release build, which runs third-party install scripts | `.github/workflows/toleo-ship.yml` | unpacked apart from the checkout, refused when they hold anything but files and directories, and copied only to the package's `dist/` |
+
+## The HTTP server's trust boundary
+
+The boundary is `HttpServer.handle`: everything in a request is the caller's, and the documents, handlers,
+authenticator, authorizer and allowed hosts and origins are the application's. A request passes the host check,
+the origin check, authentication and authorization, in that order, before its parameters or body are read
+(`httpserver/src/pipeline.ts`). The host and origin checks hold back browsers, against DNS rebinding and
+cross-site requests; any other client sends the values it likes, so only authentication says who a caller is.
+A browser sends no `Origin` with a plain cross-site `GET`, so an application that tells its callers by a cookie
+changes nothing in a `GET`.
+
+What a refusal tells a caller:
+
+| Answer | Who gets it | What it tells |
+|---|---|---|
+| 421 `misdirected_request` | any caller naming a host that is not served | that host is not served |
+| 403 `forbidden_origin` | any caller sending an `Origin` that is not allowed | that origin is not allowed |
+| 204 to a preflight | any caller sending an allowed origin | the configured CORS methods and headers, the same for every path, so nothing of which paths exist |
+| 400 `bad_request` for a broken escape | any caller | the target is malformed |
+| 401 `unauthorized` | a caller without valid credentials, and every caller of a secured operation on a server that lacks an authenticator or an authorizer | credentials are needed, and the authenticator's challenge. It is the same for a secured operation, an unknown path, an undeclared method, a failing authenticator and such a server |
+| 403 `forbidden` | an authenticated caller the authorizer refuses | the operation exists |
+| 404 and 405 | an authenticated caller, or any caller of a server with no authenticator and no secured operation | which paths and methods exist |
+| 400, 408, 413, 415 | a caller let through to the operation | what of its own request does not match |
+
+Open operations and the health endpoints answer anyone who passes the host and origin checks.
 
 ## Logs, errors and telemetry
 
@@ -113,6 +144,10 @@ party does not extend to the content of a change under review. That is untrusted
   URLs inside the path too, on top of `secretKeys`. Of the request's headers it holds the caller's trace
   context alone, as its link or parent, and of the query nothing
   (`httpserver/src/otel/server-tracing.ts`).
+- A request an HTTP server's authenticator establishes no caller for is one record, with the method, the
+  path as the access record has it and the reason: at `debug` when the authenticator resolved to
+  `undefined`, and at `warn`, which the default level writes, with the error when it threw or gave an
+  invalid principal. The error's message must hold no credential (`httpserver/src/security/access.ts`).
 - The text of an unexpected error of a handler is logged and never answered. A `RequestRefusedError`'s
   `message` and `errors` are answered, its `cause` is not (`httpserver/src/pipeline.ts`).
 - A failure of the schema validator quotes no value it judged, and its JSON Pointer holds the member names

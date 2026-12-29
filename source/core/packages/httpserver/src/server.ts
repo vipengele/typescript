@@ -1,8 +1,10 @@
 import type { Logger } from "@vipengele/ts-core-observability/logger";
+import type { CorsPolicy } from "./boundary";
 import { HttpServerBuilder, type RegisteredHealthCheck, type Tracing } from "./builder";
 import type { CompiledSchemas, DeclaredOperation } from "./document";
 import type { Handler } from "./handler";
 import { createPipeline, type ServerRequest } from "./pipeline";
+import type { Authenticator, Authorizer, QueryKeys } from "./security";
 
 /** Everything a built server serves. It never changes. */
 export type ServerDefinition = {
@@ -22,6 +24,15 @@ export type ServerDefinition = {
   readonly maxBodyBytes: number;
   /** How long a request body may take to arrive whole, in milliseconds. */
   readonly bodyTimeoutMs: number;
+  readonly authenticator: Authenticator | undefined;
+  readonly authorizer: Authorizer | undefined;
+  readonly queryKeys: QueryKeys;
+  /** The hosts served beside `localhost` and IP literals, in lower case, each with or without a port. */
+  readonly allowedHosts: ReadonlySet<string>;
+  /** The origins served, in lower case. */
+  readonly allowedOrigins: ReadonlySet<string>;
+  /** What CORS grants the allowed origins, of which there is one at least, or `undefined` when it is off. */
+  readonly cors: CorsPolicy | undefined;
 };
 
 /** Serves the operations of OpenAPI 3.1 documents. */

@@ -1,9 +1,10 @@
 import { type ExecutionContext, REQUEST_ID_HEADER } from "@vipengele/ts-core-common/execution-context";
 import { Logging } from "@vipengele/ts-core-observability/logger";
 import { redactPath, startAccessRecord } from "./access-log";
+import { createCors, createHostCheck, createOriginCheck } from "./boundary";
 import { type DeclaredOperation, operationKey } from "./document";
 import { isRequestRefusedError, RequestRefusedError } from "./errors";
-import type { HttpRequest, HttpResponse } from "./handler";
+import type { HttpResponse, MatchedOperation } from "./handler";
 import { createHealthStage, HEALTH_PATHS } from "./health/health";
 import { forbidsBody, isFinalStatus, problemResponse } from "./problem";
 import { createRequestContext, entryPointOf } from "./request-context";
@@ -11,6 +12,7 @@ import { createRequestCheck } from "./request-shape";
 import { createResponseCheck, isResponseRefusedError } from "./response-shape";
 import { createMatcher, type Match } from "./routing/matcher";
 import { decodePath, isEscapedWell, pathOfTarget, queryOfTarget } from "./routing/target";
+import { createAccess } from "./security";
 import type { ServerDefinition } from "./server";
 
 /** A request as a host received it. */
@@ -18,6 +20,10 @@ export type ServerRequest = {
   readonly method: string;
   /** The request target as sent: a path and query, an absolute URL, or `*`. */
   readonly target: string;
+  /**
+   * The headers as sent. The host of a request is checked by `Host` unless `target` is an absolute URL, so a host
+   * that receives it elsewhere, as HTTP/2 does in `:authority`, sets `Host` to it.
+   */
   readonly headers: Headers;
   /** The body as it arrives, when there is one. */
   readonly body?: ReadableStream<Uint8Array> | null;
@@ -35,9 +41,12 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
   const checkResponse = createResponseCheck(definition);
   const logger = definition.logger ?? Logging.logger("vipengele.httpserver");
   const health = createHealthStage({ liveness: definition.liveness, readiness: definition.readiness, logger });
-  const secured = definition.operations.some(isSecured);
+  const access = createAccess(definition, logger);
+  const checkHost = createHostCheck(definition.allowedHosts);
+  const checkOrigin = createOriginCheck(definition.allowedOrigins);
+  const cors = createCors(definition.cors, definition.allowedOrigins);
   // Said by the first request: building a server draws no ID, which a record needs.
-  let unsaid = secured;
+  let unsaid = access.closed;
 
   async function serve(
     context: ExecutionContext,
@@ -46,29 +55,58 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     found: Match | undefined,
     { target, headers, body, waitUntil }: ServerRequest,
   ): Promise<Response> {
+    checkHost({ target, headers });
+    checkOrigin(headers);
+    // Ahead of everything that reads the path or asks for credentials, which a preflight never carries.
+    const preflight = cors.preflight({ method, headers });
+    if (preflight !== undefined) {
+      return preflight;
+    }
     harden(path);
     // The health stage, ahead of authentication: a probe needs no credentials.
     if (HEALTH_PATHS.has(path)) {
       return health({ context, method, path, waitUntil });
     }
-    authenticate();
-    const { operation, params } = declared(found, secured);
-    authorize(operation);
+    // Ahead of routing, so that only an authenticated caller learns that a path or method is undeclared.
+    const principal = await access.authenticate(context, found?.operation, { method, target, headers });
+    const { operation, params } = declared(found);
+    const matched: MatchedOperation = {
+      id: operation.id,
+      method: operation.method,
+      path: operation.template.path,
+      security: operation.security,
+      examples: operation.examples,
+    };
+    await access.authorize(context, principal, matched);
     // After authorization, so that the body of a refused caller is not read.
     const values = await checkRequest(operation, { path: params, query: queryOfTarget(target), headers, body });
     const handler = definition.handlers.get(operationKey(operation.method, operation.template.path)) ?? definition.catchAll;
-    const request: HttpRequest = {
-      ...values,
-      operation: {
-        id: operation.id,
-        method: operation.method,
-        path: operation.template.path,
-        security: operation.security,
-        examples: operation.examples,
-      },
-    };
     // `build` has seen to it that an operation without a handler has a catchAll.
-    return checkResponse(operation, toResponse(await (handler as NonNullable<typeof handler>)(context, request)));
+    return checkResponse(operation, toResponse(await (handler as NonNullable<typeof handler>)(context, { ...values, operation: matched })));
+  }
+
+  /**
+   * `response` as it is sent: carrying the Request ID and the headers every response has, and without its body for
+   * a HEAD request. One without a `Cache-Control` gets `no-store`: only what made the response knows whether another
+   * caller may be given it. It is a copy, since the headers of a Response can be immutable and one Response can answer
+   * many requests. It throws for a Response that cannot be copied: of a status no response is built with, such as that
+   * of `Response.error()`, or with a body already read.
+   */
+  function outgoing(response: Response, { method, headers }: ServerRequest, requestId: string): Response {
+    let { body } = response;
+    if (method === "HEAD") {
+      // A body a handler has locked cannot be cancelled, and is the handler's to end.
+      body?.cancel().catch(() => undefined);
+      body = null;
+    }
+    const sent = new Response(body, response);
+    sent.headers.set(REQUEST_ID_HEADER, requestId);
+    sent.headers.set("X-Content-Type-Options", "nosniff");
+    if (!sent.headers.has("Cache-Control")) {
+      sent.headers.set("Cache-Control", "no-store");
+    }
+    cors.mark(sent.headers, headers);
+    return sent;
   }
 
   return async (sent) => {
@@ -92,7 +130,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
     let response: Response;
     let failure: unknown;
     try {
-      response = outgoing(await (span === undefined ? answer() : span.run(answer)), method, requestId);
+      response = outgoing(await (span === undefined ? answer() : span.run(answer)), sent, requestId);
     } catch (thrown) {
       const refused = isRequestRefusedError(thrown);
       const refusal = refused ? thrown : new RequestRefusedError({ status: 500, code: "internal_error", message: "internal server error" });
@@ -114,7 +152,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
           code: refusal.code,
         });
       }
-      response = outgoing(problemResponse(refusal, instance, requestId), method, requestId);
+      response = outgoing(problemResponse(refusal, instance, requestId), sent, requestId);
     }
     record(context, { method, path: instance, status: response.status });
     span?.end(response.status, failure);
@@ -129,18 +167,8 @@ function harden(path: string): void {
   }
 }
 
-/** The authentication stage: no caller is established. */
-function authenticate(): void {}
-
-/**
- * The routing stage: the operation declared for the request, or a 404 or 405. A server with a secured
- * operation refuses both as authorization does, so that a caller without credentials cannot map which
- * paths exist.
- */
-function declared(found: Match | undefined, secured: boolean): Match & { readonly operation: DeclaredOperation } {
-  if (found?.operation === undefined && secured) {
-    throw unauthorized();
-  }
+/** The routing stage: the operation declared for the request, or a 404 or 405. */
+function declared(found: Match | undefined): Match & { readonly operation: DeclaredOperation } {
   if (found === undefined) {
     throw new RequestRefusedError({ status: 404, code: "not_found", message: "not found" });
   }
@@ -154,22 +182,6 @@ function declared(found: Match | undefined, secured: boolean): Match & { readonl
     });
   }
   return { ...found, operation };
-}
-
-function isSecured({ security }: DeclaredOperation): boolean {
-  return security.length > 0;
-}
-
-/** The authorization stage: with no caller to ask about, a secured operation is open to nobody. */
-function authorize(operation: DeclaredOperation): void {
-  if (isSecured(operation)) {
-    throw unauthorized();
-  }
-}
-
-/** The one refusal of a caller without credentials, so that nothing tells one cause of it from another. */
-function unauthorized(): RequestRefusedError {
-  return new RequestRefusedError({ status: 401, code: "unauthorized", message: "authentication required" });
 }
 
 function toResponse(result: HttpResponse | Response): Response {
@@ -188,22 +200,4 @@ function toResponse(result: HttpResponse | Response): Response {
     merged.set("Content-Type", "application/json");
   }
   return new Response(JSON.stringify(body), { status, headers: merged });
-}
-
-/**
- * `response` as it is sent: carrying the Request ID, and without its body for a HEAD request. It is a
- * copy, since the headers of a Response can be immutable and one Response can answer many requests.
- * It throws for a Response that cannot be copied: of a status no response is built with, such as that
- * of `Response.error()`, or with a body already read.
- */
-function outgoing(response: Response, method: string, requestId: string): Response {
-  let { body } = response;
-  if (method === "HEAD") {
-    // A body a handler has locked cannot be cancelled, and is the handler's to end.
-    body?.cancel().catch(() => undefined);
-    body = null;
-  }
-  const sent = new Response(body, response);
-  sent.headers.set(REQUEST_ID_HEADER, requestId);
-  return sent;
 }

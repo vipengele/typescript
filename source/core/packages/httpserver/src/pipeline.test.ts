@@ -77,7 +77,7 @@ describe("HttpServer.handle", () => {
       seen.push(got, ctx.get(requestIdKey), ctx.entryPoint);
       return {};
     });
-    await server.handle(request("HEAD", "http://example.com/pets/a%2Fb"));
+    await server.handle(request("HEAD", "http://localhost/pets/a%2Fb"));
 
     const [got, requestId, entryPoint] = seen as [{ path: object }, string, string];
     expect(Object.entries(got.path)).toEqual([["__proto__", "a/b"]]);

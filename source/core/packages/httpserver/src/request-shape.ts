@@ -4,6 +4,7 @@ import { type FieldError, RequestRefusedError } from "./errors";
 import type { HttpRequest } from "./handler";
 import { readParameters, type SentParameters } from "./parameters";
 import type { ServerRequest } from "./pipeline";
+import type { SecurityDefinition } from "./security";
 import type { ServerDefinition } from "./server";
 
 const MAX_FAILURES = 100;
@@ -21,8 +22,9 @@ export type CheckedValues = Pick<HttpRequest, "path" | "query" | "header" | "coo
 export function createRequestCheck({
   operations,
   schemas,
+  queryKeys,
   ...limits
-}: Pick<ServerDefinition, "operations" | "schemas"> & BodyLimits): (
+}: Pick<ServerDefinition, "operations" | "schemas"> & Pick<SecurityDefinition, "queryKeys"> & BodyLimits): (
   operation: DeclaredOperation,
   sent: SentParameters & Pick<ServerRequest, "body">,
 ) => Promise<CheckedValues> {
@@ -30,7 +32,7 @@ export function createRequestCheck({
   const bodies = new Map(operations.map((operation) => [operation, planBody(operation)]));
 
   return async (operation, sent) => {
-    const parameters = readParameters(operation.plans, sent);
+    const parameters = readParameters(operation.plans, sent, queryKeys?.get(operation));
     const body = await readBody(bodies.get(operation), sent, limits);
     const errors: readonly FieldError[] = [...parameters.failures, ...body.failures].slice(0, MAX_FAILURES);
     if (errors.length > 0) {
