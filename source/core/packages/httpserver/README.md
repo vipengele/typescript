@@ -213,7 +213,9 @@ builder
   stalls is refused with a 408 and has an access record.
 - A handler's request and response types are its author's claim: nothing checks them against the document.
 - Every response has `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store` unless the handler or
-  `cacheControl` gives another. Refusals and the health endpoints keep `no-store`.
+  `cacheControl` gives another. `cacheControl` applies to neither refusals nor the health endpoints:
+  the health endpoints keep `no-store`, and so does a refusal unless its own `headers` give a `Cache-Control`,
+  which a refusal with a 3xx status does not send.
 
 A handler returns `{ status?, headers?, body? }`, with status 200 by default and the body sent as JSON,
 or a `Response`. Either has to match the operation: a declared status, a declared `Content-Type`, and a JSON
