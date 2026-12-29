@@ -1591,9 +1591,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secrets-in-logs",
+      "check_reason": "Fastify attaches clientError to the main server only; the secondary one logs nothing.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/fastify/to-fastify.ts:54",
@@ -1648,9 +1649,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:secret-in-logs",
+      "check_reason": "Fastify 5.12.10 and 5.0.0 log no record of the rewrite; releases between them were not read.",
       "commit": null,
       "decision": "escalate",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": "no-repro",
       "evidence": [
         "source/core/packages/httpserver/package.json:65",
@@ -1698,9 +1700,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The effect stays with the sender of about 2,000 header lines.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/fastify/to-fastify.ts:54",
@@ -1757,9 +1760,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:guard-bypassed-on-second-listener",
+      "check_reason": "A dropped header gives the sender only what omitting it gives.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/boundary/origins.ts:33-37",
@@ -1815,9 +1819,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "Both conditions are independent and the harm is a spoiled tail on an error answer.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/fastify/to-fastify.ts:210-224",
@@ -1890,13 +1895,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "0423c96a3a08a1fde4c385c17d35ed389ab723a3",
-    "pass": 3,
-    "review_base": null,
-    "started": "2026-12-29T17:33:28Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "649d260ded82489dcb8563577c0ddaed34dd721e",
   "phase": "pr",
   "steps": [
@@ -1961,6 +1960,23 @@
       "pass": 3,
       "recorded": "2026-12-29T17:33:22Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "0bba6905c84d",
+        "2f39493d42a1",
+        "5cb6012cd866",
+        "5cf3b8598738",
+        "acc71d19b4c2"
+      ],
+      "head_after": "0423c96a3a08a1fde4c385c17d35ed389ab723a3",
+      "head_before": "0423c96a3a08a1fde4c385c17d35ed389ab723a3",
+      "pass": 3,
+      "recorded": "2026-12-29T17:35:01Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
