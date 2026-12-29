@@ -1286,7 +1286,7 @@
       "category": "correctness",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "superseded",
       "escalation": null,
       "evidence": [
         "source/core/packages/httpserver/src/fastify/to-fastify.ts:78-85",
@@ -1362,16 +1362,291 @@
       "path": "source/core/packages/httpserver/src/fastify/isolation.node.test.ts",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "conventions:stale-comment",
+      "commit": "d6b8e7cf9e571c1f30bcf75c83ccccc6e3fd1c82",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/package.json:77",
+        "source/core/packages/httpserver/tsconfig.json:3"
+      ],
+      "finding": {
+        "category": "conventions:stale-comment",
+        "comment": "**AMBER \u2014 conventions:stale-comment**\n\nThe package now has `@types/node`, and `src/fastify/to-fastify.ts` imports types from `node:http`. That brings Node's globals into the one TypeScript program that covers all of `src` (tsconfig.json includes `src`). Two comments the change leaves in place are therefore untrue: `src/workerd.test-support.ts:4` and `src/otel/isolation.node.test.ts:7` both say \"The package compiles without Node's types\". The type check also stops guarding the runtime-neutral core: `Buffer` or `process` used in `src/pipeline.ts` or `src/body.ts` now compiles, although the root entry point has to run in browsers and in workerd without compatibility flags.\n\n**Fails when:** A later change uses `Buffer.concat` in `src/body.ts` on a branch the contract cases do not reach. `tsc` accepts it because the `node:http` type import in `src/fastify/to-fastify.ts` loads Node's globals for the whole package, and `biome/no-node-imports.grit` targets `node:` imports, not globals. The package is published and that branch throws `Buffer is not defined` in a Worker. Someone relying on the comment would expect the compiler to have refused it.\n\nType-check `src/fastify` in a tsconfig of its own that has Node's types, and exclude it from the config that covers the rest of `src`. If the wider typing is accepted, correct the two comments.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 d82843775a8b -->\n",
+        "failure_scenario": "** A later change uses `Buffer.concat` in `src/body.ts` on a branch the contract cases do not reach. `tsc` accepts it because the `node:http` type import in `src/fastify/to-fastify.ts` loads Node's globals for the whole package, and `biome/no-node-imports.grit` targets `node:` imports, not globals. The package is published and that branch throws `Buffer is not defined` in a Worker. Someone relying on the comment would expect the compiler to have refused it.",
+        "fingerprint": "d82843775a8b",
+        "issue": "The package now has `@types/node`, and `src/fastify/to-fastify.ts` imports types from `node:http`. That brings Node's globals into the one TypeScript program that covers all of `src` (tsconfig.json includes `src`). Two comments the change leaves in place are therefore untrue: `src/workerd.test-support.ts:4` and `src/otel/isolation.node.test.ts:7` both say \"The package compiles without Node's types\". The type check also stops guarding the runtime-neutral core: `Buffer` or `process` used in `src/pipeline.ts` or `src/body.ts` now compiles, although the root entry point has to run in browsers and in workerd without compatibility flags.\n\n**",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/package.json",
+        "reviewed_head": "d59276610e919ab72a9068bbf26122802e5e17a9",
+        "roots": [
+          5088852620
+        ],
+        "severity": "AMBER",
+        "start_line": 77
+      },
+      "fingerprint": "d82843775a8b",
+      "fix_files": [
+        "source/core/packages/httpserver/src/workerd.test-support.ts",
+        "source/core/packages/httpserver/src/otel/isolation.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 77,
+      "loses": "A maintainer relies on a compiler guard that does not exist.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/core/packages/httpserver/package.json",
+      "reachable_by": "source/core/packages/httpserver/package.json:77",
+      "reason": "Two comments say the package compiles without Node's types, which it does not.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: comment only",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:resource-limit-bypass",
+      "commit": "bee6077c4ef4d2b50205a456502bdf7ee1db2641",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:54"
+      ],
+      "finding": {
+        "category": "security:resource-limit-bypass",
+        "comment": "**AMBER \u2014 security:resource-limit-bypass**\n\nWhether a request has a body is decided from `incoming.headers`, while the server is given headers built from `incoming.rawHeaders`. Node caps `incoming.headers` at `maxHeadersCount` pairs (1000 by default) and silently drops the rest, although the parser still frames the body by the dropped header. A caller who sends `Content-Length` or `Transfer-Encoding` after the cap makes `hasBody` false. The body is then silently reported as absent, so `maxBodyBytes` and `bodyTimeoutMs` never apply. `discardBeforeClose` is never registered either, so its 16 MiB and 5 second limits are bypassed and Node's own unlimited discard takes over. The caller already controls its own request, so the gain is a connection held and fed without the adapter's limits, plus a body dropped without a refusal.\n\n**Fails when:** Any network client sends `POST /x HTTP/1.1`, `Host: localhost`, 1000 lines of `a:` (about 4 KB, well under the 16 KiB header limit), then `Transfer-Encoding: chunked`, then an endless slow chunked body. `sent[\"transfer-encoding\"]` and `sent[\"content-length\"]` are both undefined, so `chunks` is undefined and `server.handle` gets `body: null`. An operation with an optional body runs its handler as if none was sent. After the answer no `finish` listener limits the rest. With Fastify's default `requestTimeout` of 0, which the README example `toFastify(server)` uses, the connection can be fed indefinitely instead of closing after 5 seconds or 16 MiB. Unconfirmed step: Node's truncation of `headers` was read from knowledge, not executed.\n\nSet `app.server.maxHeadersCount = 0` in `toFastify`, so that the 16 KiB header size is the only limit and no header is silently dropped. Alternatively, refuse a request whose header count reaches the cap. Add a socket test with more than 1000 header lines ahead of the framing header.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 9ef9959e4299 -->\n",
+        "failure_scenario": "** Any network client sends `POST /x HTTP/1.1`, `Host: localhost`, 1000 lines of `a:` (about 4 KB, well under the 16 KiB header limit), then `Transfer-Encoding: chunked`, then an endless slow chunked body. `sent[\"transfer-encoding\"]` and `sent[\"content-length\"]` are both undefined, so `chunks` is undefined and `server.handle` gets `body: null`. An operation with an optional body runs its handler as if none was sent. After the answer no `finish` listener limits the rest. With Fastify's default `requestTimeout` of 0, which the README example `toFastify(server)` uses, the connection can be fed indefinitely instead of closing after 5 seconds or 16 MiB. Unconfirmed step: Node's truncation of `headers` was read from knowledge, not executed.",
+        "fingerprint": "9ef9959e4299",
+        "issue": "Whether a request has a body is decided from `incoming.headers`, while the server is given headers built from `incoming.rawHeaders`. Node caps `incoming.headers` at `maxHeadersCount` pairs (1000 by default) and silently drops the rest, although the parser still frames the body by the dropped header. A caller who sends `Content-Length` or `Transfer-Encoding` after the cap makes `hasBody` false. The body is then silently reported as absent, so `maxBodyBytes` and `bodyTimeoutMs` never apply. `discardBeforeClose` is never registered either, so its 16 MiB and 5 second limits are bypassed and Node's own unlimited discard takes over. The caller already controls its own request, so the gain is a connection held and fed without the adapter's limits, plus a body dropped without a refusal.\n\n**",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "reviewed_head": "d59276610e919ab72a9068bbf26122802e5e17a9",
+        "roots": [
+          5088852639
+        ],
+        "severity": "AMBER",
+        "start_line": 81
+      },
+      "fingerprint": "9ef9959e4299",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "source/core/packages/httpserver/src/fastify/to-fastify.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 81,
+      "loses": "The documented body limits do not apply.",
+      "needs": [
+        {
+          "condition": "The request carries about 1,000 or more header lines ahead of its framing header",
+          "line": "source/core/packages/httpserver/src/fastify/to-fastify.ts:83"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+      "reachable_by": "source/core/packages/httpserver/README.md:91",
+      "reason": "Node's header count cap hid framing headers from the adapter.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/to-fastify.node.test.ts: the header-line socket cases",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "bee6077c4ef4d2b50205a456502bdf7ee1db2641",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:54"
+      ],
+      "finding": {
+        "category": "correctness",
+        "comment": "**AMBER \u2014 correctness**\n\nWhether a request has a body is decided from `incoming.headers`. Node stops collecting headers at its default `maxHeadersCount` (about 1000 to 2000 lines) without an error, while the parser still frames the body by the dropped `Content-Length` or `Transfer-Encoding`. Such a request reaches the server as one without a body, and an operation whose body is optional answers success with the data silently lost. The input is the caller's own request (the headers are read at to-fastify.ts:78), and the caller gains no access by it. The question for the owner is whether to close the silent truncation at its source, Node's header limit, which the adapter leaves at the default. The guide lists only `Headers over 16 KiB` as a limit.\n\n**Fails when:** Any network client POSTs to an operation with an optional JSON body and sends about 2,000 short header lines (`a:b`, well under 16 KiB in total) before `Content-Length: 5`. Node drops the later lines from `headers` and `rawHeaders`, so `sent[\"content-length\"]` is undefined and `hasBody` is false. `handle` gets `body: null`, the handler runs with `body: undefined`, and the client gets a 200 for a body nobody read. No caller in the tree sends such a request; the entry point is the socket.\n\nSet `app.server.maxHeadersCount = 0` in `toFastify`, so that the 16 KiB header size is the only limit and no line is dropped silently. Otherwise document the limit in the guide.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 2e24c2edb4dc -->\n",
+        "failure_scenario": "** Any network client POSTs to an operation with an optional JSON body and sends about 2,000 short header lines (`a:b`, well under 16 KiB in total) before `Content-Length: 5`. Node drops the later lines from `headers` and `rawHeaders`, so `sent[\"content-length\"]` is undefined and `hasBody` is false. `handle` gets `body: null`, the handler runs with `body: undefined`, and the client gets a 200 for a body nobody read. No caller in the tree sends such a request; the entry point is the socket.",
+        "fingerprint": "2e24c2edb4dc",
+        "issue": "Whether a request has a body is decided from `incoming.headers`. Node stops collecting headers at its default `maxHeadersCount` (about 1000 to 2000 lines) without an error, while the parser still frames the body by the dropped `Content-Length` or `Transfer-Encoding`. Such a request reaches the server as one without a body, and an operation whose body is optional answers success with the data silently lost. The input is the caller's own request (the headers are read at to-fastify.ts:78), and the caller gains no access by it. The question for the owner is whether to close the silent truncation at its source, Node's header limit, which the adapter leaves at the default. The guide lists only `Headers over 16 KiB` as a limit.\n\n**",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "reviewed_head": "d59276610e919ab72a9068bbf26122802e5e17a9",
+        "roots": [
+          5088852653
+        ],
+        "severity": "AMBER",
+        "start_line": 83
+      },
+      "fingerprint": "2e24c2edb4dc",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "source/core/packages/httpserver/src/fastify/to-fastify.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 83,
+      "loses": "A body is neither judged nor refused.",
+      "needs": [
+        {
+          "condition": "The request carries about 1,000 or more header lines ahead of its framing header",
+          "line": "source/core/packages/httpserver/src/fastify/to-fastify.ts:83"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+      "reachable_by": "source/core/packages/httpserver/README.md:91",
+      "reason": "A body was silently reported absent past Node's header count cap.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/to-fastify.node.test.ts: the header-line socket cases",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-logs",
+      "commit": "0423c96a3a08a1fde4c385c17d35ed389ab723a3",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:128"
+      ],
+      "finding": {
+        "category": "security:secret-in-logs",
+        "comment": "**AMBER \u2014 security:secret-in-logs**\n\nWhen a response body fails, `pipeline` destroys `outgoing` with the application's original error. Node's ServerResponse passes that error to `socket.destroy(error)`. The socket's 'error' event is then re-emitted by the HTTP server as `clientError`. An upstream error, with every property unredacted, therefore reaches the application's `clientErrorHandler` and any `clientError` listener, which expect parser errors. This breaks the rule the change adds to the package's AGENTS.md: a host adapter's own failures go through the server's logger, never the host framework's, 'which would copy an error's properties unredacted'. It also defeats the guide's statement that a failure to send an answer does not go to Fastify's logger. Fastify's default handler appears to be safe only because it returns early on a destroyed socket. The adapter removes `rawPacket` only, and only when no custom handler is set. The harm is a credential in the application's log. Someone who can make an upstream stream fail can trigger it, but only a log reader gains from it.\n\n**Fails when:** The application calls `toFastify(server, { logger: true, clientErrorHandler(err, socket) { this.log.error({ err }, 'client error'); socket.destroy(); } })`. `ToFastifyOptions` accepts this option, and to-fastify.node.test.ts exercises a custom handler. An operation answers with a proxied stream whose failure is an error carrying `config.headers.authorization`, the shape used by the change's own `failure()` test helper. A client requests it and the upstream breaks part way. The sequence is: source errors, `pipeline` calls `outgoing.destroy(err)`, then `socket.destroy(err)`, then Node's socketOnError, then `server.emit('clientError', err, socket)`. The handler logs the error through Fastify's logger with the bearer token unredacted. The existing test for this leak uses only the default handler. Unconfirmed step: Node's destroy and clientError chain was read from knowledge, not executed.\n\nDo not let the application's error reach `outgoing.destroy`. Keep the original for `logger.error`, and end the connection with no error or with a generic error that has no extra properties. Add a test with a custom `clientErrorHandler` and a failing body, asserting that the handler never sees the upstream error.\n\n<sub>reported by security</sub>\n\n<!-- agtk:finding v1 828717b49be7 -->\n",
+        "failure_scenario": "** The application calls `toFastify(server, { logger: true, clientErrorHandler(err, socket) { this.log.error({ err }, 'client error'); socket.destroy(); } })`. `ToFastifyOptions` accepts this option, and to-fastify.node.test.ts exercises a custom handler. An operation answers with a proxied stream whose failure is an error carrying `config.headers.authorization`, the shape used by the change's own `failure()` test helper. A client requests it and the upstream breaks part way. The sequence is: source errors, `pipeline` calls `outgoing.destroy(err)`, then `socket.destroy(err)`, then Node's socketOnError, then `server.emit('clientError', err, socket)`. The handler logs the error through Fastify's logger with the bearer token unredacted. The existing test for this leak uses only the default handler. Unconfirmed step: Node's destroy and clientError chain was read from knowledge, not executed.",
+        "fingerprint": "828717b49be7",
+        "issue": "When a response body fails, `pipeline` destroys `outgoing` with the application's original error. Node's ServerResponse passes that error to `socket.destroy(error)`. The socket's 'error' event is then re-emitted by the HTTP server as `clientError`. An upstream error, with every property unredacted, therefore reaches the application's `clientErrorHandler` and any `clientError` listener, which expect parser errors. This breaks the rule the change adds to the package's AGENTS.md: a host adapter's own failures go through the server's logger, never the host framework's, 'which would copy an error's properties unredacted'. It also defeats the guide's statement that a failure to send an answer does not go to Fastify's logger. Fastify's default handler appears to be safe only because it returns early on a destroyed socket. The adapter removes `rawPacket` only, and only when no custom handler is set. The harm is a credential in the application's log. Someone who can make an upstream stream fail can trigger it, but only a log reader gains from it.\n\n**",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "reviewed_head": "d59276610e919ab72a9068bbf26122802e5e17a9",
+        "roots": [
+          5088852662
+        ],
+        "severity": "AMBER",
+        "start_line": 118
+      },
+      "fingerprint": "828717b49be7",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "source/core/packages/httpserver/src/fastify/to-fastify.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 118,
+      "loses": "An upstream credential reaches Fastify's log unredacted.",
+      "needs": [
+        {
+          "condition": "A response body's stream fails with an error that carries a credential",
+          "line": "source/core/packages/httpserver/src/fastify/to-fastify.ts:128"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+      "reachable_by": "docs/guides/httpserver.md:204",
+      "reason": "A body's error reached the application's clientErrorHandler through the socket.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/to-fastify.node.test.ts: the custom clientErrorHandler case with a failing body",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secrets-in-logs",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:54",
+        "docs/guides/httpserver.md:201",
+        "source/core/packages/httpserver/README.md:91"
+      ],
+      "finding": {
+        "category": "security:secrets-in-logs",
+        "comment": "**AMBER \u2014 security:secrets-in-logs**\n\nThe `rawPacket` scrub is attached to `app.server` only. Fastify's `listen` defaults to the host `localhost`, and when that name resolves to both 127.0.0.1 and ::1 Fastify creates a second Node server for the other address. That server is not `app.server`, so the scrub does not run for its connections. If Fastify attaches its default client-error handler there, a malformed request's raw bytes, `Authorization` included, go to Fastify's log. If it attaches none, Node's bare empty 400 is sent instead of the JSON answer that docs/guides/httpserver.md documents, with no record. Fastify's source could not be read here, so which of the two happens is unconfirmed. No test listens on `localhost`: every test binds 127.0.0.1.\n\n**Fails when:** An application calls `toFastify(server, { logger: true })` and `app.listen({ port: 3000 })` without a host, on a machine where `localhost` resolves to both addresses. A client connects to the address served by the secondary server and sends `GET /a b HTTP/1.1` with `Authorization: Bearer x`. Node emits `clientError` on the secondary server, where the listener that deletes `rawPacket` was never added. Either the packet with the credential reaches the logged error, or the answer differs from the documented one.\n\nDo the scrub where every server Fastify creates gets it, for example with a serializer or a `clientErrorHandler` option that strips `rawPacket` and then does what the default does. Add a test that listens on `localhost` and sends a malformed request to both ::1 and 127.0.0.1. First check in fastify 5.12.10 (`lib/server.js`, `multipleBindings`) what the secondary server gets.\n\n<sub>reported by unified</sub>\n\n<!-- agtk:finding v1 5cb6012cd866 -->\n",
+        "failure_scenario": "** An application calls `toFastify(server, { logger: true })` and `app.listen({ port: 3000 })` without a host, on a machine where `localhost` resolves to both addresses. A client connects to the address served by the secondary server and sends `GET /a b HTTP/1.1` with `Authorization: Bearer x`. Node emits `clientError` on the secondary server, where the listener that deletes `rawPacket` was never added. Either the packet with the credential reaches the logged error, or the answer differs from the documented one.",
+        "fingerprint": "5cb6012cd866",
+        "issue": "The `rawPacket` scrub is attached to `app.server` only. Fastify's `listen` defaults to the host `localhost`, and when that name resolves to both 127.0.0.1 and ::1 Fastify creates a second Node server for the other address. That server is not `app.server`, so the scrub does not run for its connections. If Fastify attaches its default client-error handler there, a malformed request's raw bytes, `Authorization` included, go to Fastify's log. If it attaches none, Node's bare empty 400 is sent instead of the JSON answer that docs/guides/httpserver.md documents, with no record. Fastify's source could not be read here, so which of the two happens is unconfirmed. No test listens on `localhost`: every test binds 127.0.0.1.\n\n**",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+        "reviewed_head": "d59276610e919ab72a9068bbf26122802e5e17a9",
+        "roots": [
+          5088852633
+        ],
+        "severity": "AMBER",
+        "start_line": 58
+      },
+      "fingerprint": "5cb6012cd866",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "0b48b5dbbed37324858ffd3819c28182df0c562d",
+        "fingerprints": [
+          "bb29fc75f4c2"
+        ]
+      },
+      "line": 58,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Fastify 5.12.10 attaches clientError only to the main server (fastify.js), so a secondary loopback server logs no packet; only a local client with a rejected request gets a different error body, and both documented listen calls bind 0.0.0.0.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/core/packages/httpserver/src/fastify/to-fastify.ts",
+      "reachable_by": null,
+      "reason": "The leak does not happen on the secondary server.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "d59276610e919ab72a9068bbf26122802e5e17a9",
-    "pass": 2,
-    "review_base": "b7fae9d5cd494c3cf7ec7c247f098c5723124284",
-    "started": "2026-12-29T17:21:15Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "649d260ded82489dcb8563577c0ddaed34dd721e",
   "phase": "pr",
   "steps": [
@@ -1398,6 +1673,27 @@
       ],
       "pass": 1,
       "recorded": "2026-12-29T17:15:43Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "bee6077c4ef4d2b50205a456502bdf7ee1db2641",
+        "d6b8e7cf9e571c1f30bcf75c83ccccc6e3fd1c82",
+        "0423c96a3a08a1fde4c385c17d35ed389ab723a3"
+      ],
+      "fingerprints": [
+        "2e24c2edb4dc",
+        "5cb6012cd866",
+        "828717b49be7",
+        "9ef9959e4299",
+        "d82843775a8b"
+      ],
+      "head_after": "0423c96a3a08a1fde4c385c17d35ed389ab723a3",
+      "head_before": "d59276610e919ab72a9068bbf26122802e5e17a9",
+      "pass": 2,
+      "recorded": "2026-12-29T17:26:36Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
