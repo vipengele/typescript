@@ -224,6 +224,9 @@ request with a rounded number takes up to twice as long.
 `maxBodyBytes(bytes)` sets the largest request body, 1 MiB by default. The body is held in memory whole
 before the handler runs, so a handler cannot stream it.
 
+The server sets no limit on how long a body takes to arrive. A client that stops halfway keeps its request open
+until the host ends it, and no access record is written until then, so set a request timeout in the host.
+
 Checking a JSON body takes far more memory than its bytes: one of 1 MiB made of very small values can take
 over 100 MB, close to the 128 MB of a Worker. Set a lower limit where the bodies are small.
 

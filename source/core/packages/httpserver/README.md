@@ -141,6 +141,8 @@ A misused builder method throws `HttpServerConfigError` (`code` `httpserver.conf
   declares `Content-Encoding` as a header parameter; the handler then gets the bytes as they were sent.
 - A body is held in memory whole, up to `maxBodyBytes`. The query and the headers are bounded by the host
   alone.
+- The server sets no limit on how long a body takes to arrive. The host has to end one that stalls, and until
+  then the request has no answer and no access record.
 - A handler's request and response types are its author's claim: nothing checks them against the document.
 - An operation whose effective `security` is neither absent nor `[]` is answered 401 and its handler
   does not run. The server has no authenticator or authorizer, and logs one warning that says so at its
