@@ -70,10 +70,10 @@ export function createAccess(
         failure = { reason: "the authenticator failed", error };
       }
       const message = "http request unauthenticated";
-      const attributes = () => ({ method, path: redactPath(decodePath(pathOfTarget(target))), ...failure });
+      const attributes = () => ({ method, path: redactPath(decodePath(pathOfTarget(target))), reason: failure.reason });
       // A failing authenticator can be an outage, which has to show at the default level.
       if ("error" in failure) {
-        logger.warn(context, message, undefined, attributes);
+        logger.warn(context, message, failure.error, attributes);
       } else {
         logger.debug(context, message, attributes);
       }

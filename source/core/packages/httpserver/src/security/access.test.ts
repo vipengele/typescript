@@ -110,26 +110,49 @@ describe("the authentication stage", () => {
     expect([...recordsOf("debug"), ...recordsOf("warn")]).toEqual([]);
   });
 
-  it.each<[string, Authenticator["authenticate"], "debug" | "warn", object]>([
-    ["resolves to undefined", async () => undefined, "debug", { reason: "no valid credentials" }],
-    ["rejects", async () => throwing(new Error("down"))(), "warn", { reason: "the authenticator failed", error: { message: "down" } }],
-    ["throws", throwing(new Error("down")), "warn", { reason: "the authenticator failed", error: { message: "down" } }],
-    ["throws a refusal of its own", throwing(refusal), "warn", { reason: "the authenticator failed", error: { message: "sneaky" } }],
-    ["throws nothing", throwing(undefined), "warn", { reason: "the authenticator failed" }],
-    ["throws an object", throwing({ token: "t0ken" }), "warn", { reason: "the authenticator failed", error: { token: "[REDACTED]" } }],
-    ["resolves to an invalid principal", async () => invalid, "warn", { reason: "the authenticator failed", error: {} }],
-    ["resolves to null", async () => null as never, "warn", { reason: "the authenticator failed", error: {} }],
-  ])("answers 401 with the challenge when the authenticator %s, with one %s record", async (_, authenticate, level, reason) => {
+  it.each<[string, Authenticator["authenticate"], "debug" | "warn", string, object | undefined]>([
+    ["resolves to undefined", async () => undefined, "debug", "no valid credentials", undefined],
+    ["rejects", async () => throwing(new Error("down"))(), "warn", "the authenticator failed", { message: "down" }],
+    ["throws", throwing(new Error("down")), "warn", "the authenticator failed", { message: "down" }],
+    ["throws a refusal of its own", throwing(refusal), "warn", "the authenticator failed", { message: "sneaky" }],
+    ["throws nothing", throwing(undefined), "warn", "the authenticator failed", undefined],
+    ["throws an object", throwing({ token: "t0ken" }), "warn", "the authenticator failed", { message: '{"token":"[REDACTED]"}' }],
+    ["resolves to an invalid principal", async () => invalid, "warn", "the authenticator failed", {}],
+    ["resolves to null", async () => null as never, "warn", "the authenticator failed", {}],
+  ])("answers 401 with the challenge when the authenticator %s, with one %s record", async (_, authenticate, level, reason, error) => {
     const { ask, handler, authorize } = serve({ authenticate });
 
     expect(await summary(await ask("GET", "/secret?token=abc"))).toEqual(UNAUTHORIZED);
 
-    expect([...recordsOf("debug"), ...recordsOf("warn")]).toMatchObject([
-      { level, message: "http request unauthenticated", attributes: { method: "GET", path: "/secret", ...reason } },
-    ]);
+    const records = [...recordsOf("debug"), ...recordsOf("warn")];
+    expect(records).toMatchObject([{ level, message: "http request unauthenticated" }]);
+    expect(records[0]?.attributes).toEqual({ method: "GET", path: "/secret", reason });
+    if (error === undefined) {
+      expect(records[0]?.error).toBeUndefined();
+    } else {
+      expect(records[0]?.error).toMatchObject(error);
+    }
     expect(recordsOf("error")).toEqual([]);
     expect(authorize).not.toHaveBeenCalled();
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("redacts the secrets of a thrown JSON string", async () => {
+    const { ask } = serve({ authenticate: throwing(JSON.stringify({ access_token: "t0ken" })) });
+
+    await ask("GET", "/secret");
+
+    expect(recordsOf("warn")[0]?.error?.message).toContain("[REDACTED]");
+    expect(JSON.stringify(recordsOf("warn"))).not.toContain("t0ken");
+  });
+
+  it("keeps the cause and the code of a thrown Error", async () => {
+    const thrown = Object.assign(new Error("down", { cause: new Error("refused") }), { code: "keys-unavailable" });
+    const { ask } = serve({ authenticate: throwing(thrown) });
+
+    await ask("GET", "/secret");
+
+    expect(recordsOf("warn")).toMatchObject([{ error: { message: "down", code: "keys-unavailable", cause: { message: "refused" } } }]);
   });
 
   it.each([
