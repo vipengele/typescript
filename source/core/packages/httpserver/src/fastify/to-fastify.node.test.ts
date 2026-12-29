@@ -774,6 +774,25 @@ describe("a failure to answer", () => {
     expect(written.join("")).not.toContain([...Buffer.from(secret)].join(","));
   });
 
+  test("an application's clientErrorHandler is given the error as Node made it", async () => {
+    const errors: Error[] = [];
+    const app = toFastify(
+      { handle: recorder().handle, definition: { logger } },
+      {
+        clientErrorHandler: (error, socket) => {
+          errors.push(error);
+          socket.destroy();
+        },
+      },
+    );
+    apps.push(app);
+    await app.listen({ port: 0, host: "127.0.0.1" });
+
+    await exchange((app.server.address() as { port: number }).port, request("GET /a b"));
+
+    await expect.poll(() => errors[0]).toHaveProperty("rawPacket");
+  });
+
   test("a body that fails is an error record with the Request ID, its secrets redacted and nothing in Fastify's log", async () => {
     const { port, written } = await serveLogged(async () => new Response(failing(failure()), { headers: { "X-Request-Id": "request-1" } }));
 
