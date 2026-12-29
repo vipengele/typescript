@@ -71,12 +71,8 @@ export function judge(schema: Schema, node: JsonNode, { allErrors = false }: Jud
   if (verdict.valid) {
     return { valid: true };
   }
-  // Two that are infinitely near differ by `NaN`.
-  const nearest = Array.from(verdict.found).sort(([, a], [, b]) => a.distance - b.distance || 0);
-  return {
-    valid: false,
-    failures: nearest.slice(0, MAX_FAILURES).map(([location, { broken }]) => ({ pointer: pointerOf(location), ...broken })),
-  };
+  const failures = nearestOf(verdict.found).map(([location, { broken }]) => ({ pointer: pointerOf(location), ...broken }));
+  return { valid: false, failures };
 }
 
 const sharedByRoot = new WeakMap<SchemaObject, ReadonlySet<SchemaObject>>();
@@ -372,7 +368,17 @@ function refusal(
   if (broken !== undefined) {
     keepNearest(found, reachOf(node, tools.reached).node, { broken, distance });
   }
-  return { valid: false, found };
+  // What is past the most that is listed is past it at every level above too, where all are one further. Kept, a
+  // recursive schema would remember entries in the square of the depth of the value.
+  return { valid: false, found: found.size > MAX_FAILURES ? new Map(nearestOf(found)) : found };
+}
+
+/** The entries that can be listed, the nearest first, and those of one distance in the order they are found in. */
+function nearestOf(found: ReadonlyMap<JsonNode, Found>): [JsonNode, Found][] {
+  // Two that are infinitely near differ by `NaN`.
+  return Array.from(found)
+    .sort(([, a], [, b]) => a.distance - b.distance || 0)
+    .slice(0, MAX_FAILURES);
 }
 
 function keepNearest(found: Map<JsonNode, Found>, location: JsonNode, candidate: Found): void {

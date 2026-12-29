@@ -399,6 +399,17 @@ describe("the bound on work", () => {
     expect(locations(any, `${level.repeat(1000)}{"b":1}${"}".repeat(1000)}`)).toEqual([]);
   });
 
+  // Carrying every failure up from each level holds entries in the square of the depth, here some 50 million.
+  it("keeps no more failures at a level than it lists, where every level of a recursive schema has many", () => {
+    const tree: SchemaObject = { type: new Set(["object"]) };
+    tree.additionalProperties = { $ref: tree };
+    const names = Array.from({ length: 99 }, (_, index) => `k${index}`);
+    const level = `{${names.map((name) => `"${name}":0`).join()},"":`;
+    const outermost = [...names.map((name) => `/${name}`), "//k0"];
+
+    expect(locations(tree, `${level.repeat(1000)}{}${"}".repeat(1000)}`)).toEqual(outermost.sort());
+  }, 10_000);
+
   it("lists the innermost value that two branches of allOf lead to at every level", () => {
     const all: SchemaObject = { type: new Set(["object"]) };
     all.allOf = [{ properties: named({ child: all }) }, { properties: named({ child: all }) }];
