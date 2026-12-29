@@ -10,6 +10,8 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 
 - Nothing but the declared operations and the health endpoints is served.
 - Every rule lives in the core; a host adapter only translates a request and a response.
+- A host adapter writes its own failures through the server's logger, never the host framework's, which
+  would copy an error's properties unredacted.
 - Nothing at module scope or in `build()` draws a random value, starts a timer or calls
   `ExecutionContext.root()`: workerd refuses the first two there.
 - No request awaits work another request started, which workerd refuses. A probe reads the outcome of a
