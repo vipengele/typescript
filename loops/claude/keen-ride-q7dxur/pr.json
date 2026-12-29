@@ -280,16 +280,168 @@
       "severity": "AMBER",
       "test": "src/security/access.test.ts",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "b22226a114a5d59113ac19e462ea18ec3fd51baa",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "An application calls `.cacheControl(\"public, max-age=300\")` (documented in README.md:97) and has an open GET operation. While its backend is down, the handler returns `new Response(problem, { status: 503, headers: { \"Content-Type\": \"application/problem+json\" } })`, which response-shape.ts:78-82 lets pass even when the status is undeclared. `serve` returns `open: true`, and `outgoing` at pipeline.ts:137 finds no Cache-Control and sets `public, max-age=300` on the 503. A CDN that honours explicit freshness stores it and serves the 503 to every caller for five minutes after recovery. The trigger is the documented builder option plus a handler that returns its error; no in-tree application does this.",
+        "fingerprint": "4c1c4b349197",
+        "issue": "The builder's `cacheControl` value goes on every response an open operation's handler returns, whatever its status. An error the handler returns, rather than throws, is therefore sent with a public, cacheable lifetime, while the same error thrown as a `RequestRefusedError` gets `no-store`. A shared cache can then keep serving a transient failure to everybody after the origin has recovered.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/pipeline.ts",
+        "reviewed_head": "2d2e84b95c2b01f7dc183ffe644ad972cd038c3e",
+        "roots": [
+          5086317699
+        ],
+        "severity": "AMBER",
+        "start_line": 88
+      },
+      "fingerprint": "4c1c4b349197",
+      "fix_files": [
+        "source/core/packages/httpserver/src/pipeline.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "8037b9ac5ef2260bdd0a708cdd87f597847918ec",
+        "fingerprints": [
+          "0703ba5cdc2f"
+        ]
+      },
+      "line": 88,
+      "loses": "Callers behind a shared cache keep getting a stored error.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/core/packages/httpserver/src/pipeline.ts",
+      "reachable_by": "docs/guides/httpserver.md:447",
+      "reason": "Returned errors now get no-store.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "src/boundary/boundary.test.ts",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:secret-in-logs",
+      "commit": "53fea29734bfdebd3856d0b36b0f33a5bf0edb98",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:secret-in-logs",
+        "failure_scenario": "The application's verify function, called through `bearerAuthenticator`, introspects the token and on a non-2xx answer does `throw await response.text()`. The body is `{\"error\":\"temporarily_unavailable\",\"access_token\":\"eyJ...\"}`. Any caller sending `Authorization: Bearer x` to a secured or unknown path (`pipeline.ts:73`) while the endpoint fails reaches the catch in `access.ts`. `logger.warn(context, message, undefined, attributes)` writes `attributes.error = '{\"error\":...,\"access_token\":\"eyJ...\"}'` unredacted to every sink, so anyone who can read the logs gets the token. The same throw from a handler is redacted to `\"access_token\":\"[REDACTED]\"` by `redactSyntheticMessage` (`observability/src/redaction.ts:58-71`). No authenticator in this tree throws such a string. The trigger is an application's own verify function, which the public API accepts.",
+        "fingerprint": "e2d6b5024cd9",
+        "issue": "What a failing authenticator throws is logged as an ordinary attribute (`{ reason, error }`), and the logger's own `error` argument is passed `undefined`. The rest of the package passes thrown values in that argument (`pipeline.ts:153`, `health/health.ts:127`). There `serializeError` and `redactError` parse a thrown string, or a string `cause`, that opens with `{` or `[`, redact it by key, or replace it whole when it does not parse. As an attribute, a thrown string is a plain string under the key `error`. `redactAttributes` with `secretKeys` matches only keys and has no detectors, so the string is written verbatim. This happens at `warn`, which the default level writes, on the one code path that handles credentials. The attribute form of an `Error` also keeps only type, message and stack, so its `code`, `data` and `cause` are lost from the record of an authentication outage.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/security/access.ts",
+        "reviewed_head": "2d2e84b95c2b01f7dc183ffe644ad972cd038c3e",
+        "roots": [
+          5086317715
+        ],
+        "severity": "AMBER",
+        "start_line": 75
+      },
+      "fingerprint": "e2d6b5024cd9",
+      "fix_files": [
+        "source/core/packages/httpserver/src/security/access.ts"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "2d2e84b95c2b01f7dc183ffe644ad972cd038c3e",
+        "fingerprints": [
+          "4504e39b170a"
+        ]
+      },
+      "line": 75,
+      "loses": "The operator loses the error's cause; a thrown token-bearing string is written in clear.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/core/packages/httpserver/src/security/access.ts",
+      "reachable_by": "source/core/packages/httpserver/README.md:174",
+      "reason": "The thrown value goes through the logger's error argument.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "src/security/access.test.ts",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/guides/execution-context.md:229-232",
+        "source/core/packages/httpserver/src/security/authenticator.ts:19",
+        "source/core/packages/httpserver/src/security/access.ts:63-71"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "An application's authenticator looks up the session as a system principal: `const child = ctx.newUnitOfWork(\"session.lookup\"); child.authenticate(<system principal>)`, then returns `userPrincipal(id)`. In common/src/execution-context/node.ts:292-294 the child's `authenticate` sets `descendantAuthenticated` on its parent, the request context. The server's `context.authenticate(principal)` then throws `SecurityContextError` at node.ts:283-285 because the principal is a user. The catch at access.ts:68 records \"the authenticator failed\" and answers 401 to a valid caller on every request. The same happens if the authenticator calls `ctx.authenticate` itself (node.ts:276). The entry point is the public `Authenticator` API; I found no in-tree caller that does this.",
+        "fingerprint": "70a87d8497e4",
+        "issue": "The principal is attached to the same context the authenticator was given, after the authenticator has run. If the authenticator ran any part of its work in a child context with its own Security Context, `context.authenticate` throws for a user principal. The catch turns that into a 401, so every caller with valid credentials is refused. It fails closed and is logged at `warn`, but the `Authenticator` documentation does not mention the restriction.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/security/access.ts",
+        "reviewed_head": "2d2e84b95c2b01f7dc183ffe644ad972cd038c3e",
+        "roots": [
+          5086317709
+        ],
+        "severity": "AMBER",
+        "start_line": 65
+      },
+      "fingerprint": "70a87d8497e4",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 65,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "No shipped or documented authenticator gives the request context or a child a Security Context; the execution-context guide excludes it.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/core/packages/httpserver/src/security/access.ts",
+      "reachable_by": null,
+      "reason": "Nothing reaches it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "2d2e84b95c2b01f7dc183ffe644ad972cd038c3e",
-    "pass": 2,
-    "review_base": "1b32b433ce10529bcabe2c4c0bfb13b1710840fb",
-    "started": "2026-12-29T13:11:19Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "81bae0c25dcbad12f0f35abf27a46c4c5e1d7687",
   "phase": "pr",
   "steps": [
@@ -308,6 +460,24 @@
       "head_before": "1b32b433ce10529bcabe2c4c0bfb13b1710840fb",
       "pass": 1,
       "recorded": "2026-12-29T13:09:25Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "b22226a114a5d59113ac19e462ea18ec3fd51baa",
+        "53fea29734bfdebd3856d0b36b0f33a5bf0edb98"
+      ],
+      "fingerprints": [
+        "4c1c4b349197",
+        "70a87d8497e4",
+        "e2d6b5024cd9"
+      ],
+      "head_after": "53fea29734bfdebd3856d0b36b0f33a5bf0edb98",
+      "head_before": "2d2e84b95c2b01f7dc183ffe644ad972cd038c3e",
+      "pass": 2,
+      "recorded": "2026-12-29T13:30:53Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
