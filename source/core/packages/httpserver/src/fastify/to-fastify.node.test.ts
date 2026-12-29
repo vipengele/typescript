@@ -760,6 +760,20 @@ describe("a failure to answer", () => {
       },
     });
 
+  test.each([
+    ["client error", "GET /a b", []],
+    ["client header_overflow", "GET /", [`X-Long: ${"a".repeat(17_000)}`]],
+  ])("Fastify's %s record holds nothing of the request's bytes", async (message, line, headers) => {
+    const { port, written } = await serveLogged(recorder().handle);
+
+    await exchange(port, request(line, `Authorization: ${secret}`, ...headers));
+    await expect.poll(() => written.join("")).toContain(message);
+
+    expect(written.join("")).not.toContain("rawPacket");
+    expect(written.join("")).not.toContain("s3cr3t");
+    expect(written.join("")).not.toContain([...Buffer.from(secret)].join(","));
+  });
+
   test("a body that fails is an error record with the Request ID, its secrets redacted and nothing in Fastify's log", async () => {
     const { port, written } = await serveLogged(async () => new Response(failing(failure()), { headers: { "X-Request-Id": "request-1" } }));
 

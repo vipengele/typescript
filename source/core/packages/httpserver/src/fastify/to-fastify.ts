@@ -51,6 +51,12 @@ export function toFastify(
     // A request that arrives while the instance closes is the server's to answer too.
     return503OnClosing: false,
   });
+  if (options?.clientErrorHandler === undefined) {
+    // Fastify's handler logs the parser's error, whose packet holds the request's credentials.
+    app.server.prependListener("clientError", (error) => {
+      Reflect.deleteProperty(error, "rawPacket");
+    });
+  }
   // The first hook of the lifecycle, so that nothing of Fastify's reads the body or answers. The server
   // is given the URL as sent: a path is matched as written.
   app.addHook("onRequest", (request, reply, _done) => {
