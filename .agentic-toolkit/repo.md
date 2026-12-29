@@ -254,7 +254,9 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `toWorker(server)` returns `{ fetch }`; `./otel`'s `serverTracing()` opens one server span per
     request, in a new trace linked to the caller's unless `continueTrace` is set, with
     `@opentelemetry/api` an optional peer. Its contract cases in `src/contract/` are
-    copied from the Go server and changed in both repositories together. It depends on
+    copied from the Go server and changed in both repositories together. The copies currently differ from the Go
+    server's, in the `unbounded_schema` rule and what the package's `AGENTS.md` lists beside it, so do not
+    refresh them from there. It depends on
     `@vipengele/ts-core-common`, `@vipengele/ts-core-jsonschema`, `@vipengele/ts-core-observability` and
     `@vipengele/ts-core-redaction`, and the umbrella does not re-export it.
   - `packages/ts` — `@vipengele/ts`, the framework's batteries-included umbrella package. Its name is a
