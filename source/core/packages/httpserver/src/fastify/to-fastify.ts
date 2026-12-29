@@ -5,9 +5,6 @@ import type { HttpServer } from "../server";
 /** The options of the Fastify instance, without those the adapter sets itself. */
 export type ToFastifyOptions = Omit<FastifyServerOptions, "rewriteUrl" | "return503OnClosing">;
 
-// Any origin does: only the path, query and fragment of what is parsed against it are kept.
-const ORIGIN = "http://localhost";
-
 /**
  * A Fastify instance that serves `server`: every request goes to `server.handle`, so a route, a hook or a
  * body parser added to the instance serves nothing. The application calls `listen` and `close`.
@@ -22,7 +19,8 @@ export function toFastify(server: Pick<HttpServer, "handle">, options?: ToFastif
     // A request that arrives while the instance closes is the server's to answer too.
     return503OnClosing: false,
   });
-  // The first hook of the lifecycle, so that nothing of Fastify's reads the body or answers.
+  // The first hook of the lifecycle, so that nothing of Fastify's reads the body or answers. The server
+  // is given the URL as sent: a path is matched as written.
   app.addHook("onRequest", (request, reply, _done) => {
     reply.hijack();
     void answer(server, request.originalUrl, request.raw, reply.raw, request.log);
@@ -50,7 +48,7 @@ async function answer(
         })
       : null;
 
-    const response = await server.handle({ method, target: targetOf(url), headers, body });
+    const response = await server.handle({ method, target: url, headers, body });
 
     if (outgoing.destroyed) {
       await response.body?.cancel();
@@ -86,15 +84,6 @@ async function answer(
       outgoing.writeHead(500, { Connection: "close" }).end();
     }
   }
-}
-
-/** `url` as the URL parser reads it, escapes kept, which is what a Worker is given. */
-function targetOf(url: string): string {
-  if (url.startsWith("/")) {
-    // Concatenated: resolved against a base, a path that starts `//` would name a host.
-    return new URL(`${ORIGIN}${url}`).href.slice(ORIGIN.length);
-  }
-  return URL.canParse(url) ? new URL(url).href : url;
 }
 
 /**

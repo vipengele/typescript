@@ -61,23 +61,23 @@ const recorder = () => {
 
 describe("what reaches the server", () => {
   test.each([
-    ["/a%2Fb?q=%20", "/a%2Fb?q=%20"],
-    ["/a/../b/%2e%2e/c", "/c"],
-    ["/a\\b", "/a/b"],
-    ["//other.example/x?", "//other.example/x?"],
-    ["/%zz", "/%zz"],
-    [`/${"long".repeat(100)}`, `/${"long".repeat(100)}`],
-    ["*", "*"],
-    ["http://acme.example/a/../b", "http://acme.example/b"],
-    ["http://[bad", "http://[bad"],
-  ])("the target %s is given as %s", async (sent, target) => {
+    "/a%2Fb?q=%20",
+    "/a/../b/%2e%2e/c",
+    "/a\\b",
+    "//other.example/x?",
+    "/%zz",
+    `/${"long".repeat(100)}`,
+    "*",
+    "http://acme.example/a/../b",
+    "http://[bad",
+  ])("the target %s is given as sent", async (sent) => {
     const { requests, handle } = recorder();
     const { port } = await serve(handle);
 
     const answered = await exchange(port, request(`GET ${sent}`, "Connection: close"));
 
     expect(answered).toMatch(/^HTTP\/1.1 200 /);
-    expect(requests.map((received) => received.target)).toEqual([target]);
+    expect(requests.map((received) => received.target)).toEqual([sent]);
   });
 
   test.each(["GET", "HEAD", "OPTIONS", "DELETE", "PROPFIND", "QUERY"])("the method %s", async (method) => {
