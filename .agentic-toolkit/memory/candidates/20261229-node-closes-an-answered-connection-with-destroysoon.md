@@ -1,6 +1,7 @@
 ---
 about: "Node's HTTP server closes a connection after an answer through socket.destroySoon, which the Fastify adapter holds back while an unread request body is discarded"
-saw: "20261229"
+saw:
+  - source/core/packages/httpserver/src/fastify/to-fastify.ts
 ---
 Closing with upload bytes still arriving resets the connection and the client loses the answer
 (`discardBeforeClose` in `source/core/packages/httpserver/src/fastify/to-fastify.ts`). Predicting from
