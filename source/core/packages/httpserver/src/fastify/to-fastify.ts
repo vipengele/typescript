@@ -6,8 +6,11 @@ import { type Logger, Logging } from "@vipengele/ts-core-observability/logger";
 import { type FastifyInstance, type FastifyServerOptions, fastify } from "fastify";
 import type { HttpServer, ServerDefinition } from "../server";
 
-/** The options of the Fastify instance, without those the adapter sets itself. HTTP/2 is not served. */
-export type ToFastifyOptions = Omit<FastifyServerOptions, "rewriteUrl" | "return503OnClosing"> & {
+/**
+ * The options of the Fastify instance, without those the adapter sets itself, and without `handlerTimeout`,
+ * which has no effect where the server answers instead of Fastify. HTTP/2 is not served.
+ */
+export type ToFastifyOptions = Omit<FastifyServerOptions, "rewriteUrl" | "return503OnClosing" | "handlerTimeout"> & {
   /** Serves HTTP/1.1 over TLS. */
   readonly https?: HttpsServerOptions | null;
 };

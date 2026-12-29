@@ -202,8 +202,9 @@ await app.listen({ port: 3000, host: "0.0.0.0" });
 ```
 
 The second argument holds Fastify's options, without `rewriteUrl` and `return503OnClosing`, which the adapter
-sets. Timeouts are among them, and so is TLS: `https` serves HTTP/1.1 over TLS. The adapter does not serve
-HTTP/2.
+sets. The timeouts that apply are `requestTimeout`, `connectionTimeout` and `keepAliveTimeout`. `handlerTimeout`
+is not accepted, because the server, not Fastify, answers. `https` serves HTTP/1.1 over TLS. The adapter does
+not serve HTTP/2.
 
 ```ts
 const app = toFastify(server, { https: { key, cert } });
@@ -222,8 +223,9 @@ const app = toFastify(server, { https: { key, cert } });
 
 ### What the host answers itself
 
-Node and Fastify answer some requests before the adapter sees them. Such an answer is not problem details,
-carries no Request ID and leaves no access record:
+Node and Fastify answer some requests themselves. Such an answer is not problem details and carries no Request
+ID. It leaves no access record, except for a 408 sent after the headers have arrived, where the server has the
+request already:
 
 | Request | Status | Body |
 |---|---|---|
@@ -234,6 +236,12 @@ carries no Request ID and leaves no access record:
 | No `Host` | 400 | Empty. |
 | An `Expect` other than `100-continue` | 417 | Empty. |
 | `CONNECT` | none | The connection closes with no answer. |
+| Headers slower than Node's `headersTimeout`, or a request slower than `requestTimeout` | 408 | `{"error":"Request Timeout","message":"Client Timeout","statusCode":408}` |
+
+Keep `requestTimeout` above the server's [`bodyTimeoutMs`](#body-size-and-time), so that a slow body gets the
+server's 408, with problem details and a Request ID. Fastify's default `requestTimeout`, 0, sets no limit on the
+whole request. Node swaps the two limits when `requestTimeout` is below `headersTimeout`, 60 seconds by default:
+the headers then have `requestTimeout`, and the whole request `headersTimeout`.
 
 ## Hosts and origins
 
