@@ -167,6 +167,13 @@ describe("a whole number that JavaScript would round", () => {
     expect(valueBy({ minimum: 5 }, inexact)).toBe(REFUSED);
   });
 
+  it("is one too large to be finite too, however it is written", () => {
+    expect(valueBy(type("number"), "1e400")).toBe(REFUSED);
+    expect(valueBy({ minimum: 5 }, "1e400")).toBe(REFUSED);
+    expect(valueBy({ minimum: 5 }, "1e300")).toBe(1e300);
+    expect(valueBy(type("number", "string"), "1e400")).toBe("1e400");
+  });
+
   it("is no number where it is an item either", () => {
     expect(valueBy(arrayOf({ minimum: 5 }), "6", inexact)).toBe(REFUSED);
     expect(valueBy(arrayOf(type("integer", "string")), "6", inexact)).toEqual([6, inexact]);

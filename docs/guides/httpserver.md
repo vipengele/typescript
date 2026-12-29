@@ -201,7 +201,9 @@ gives `{ tag: ["small", "brown"], limit: 5 }`.
 Send integers beyond 2^53 as strings, and declare them `type: string`. A whole number written with digits
 only that a JavaScript number cannot hold exactly, such as `9007199254740993`, is a 400 in a JSON body, even
 where the schema allows it. A parameter keeps it as a string if its schema allows a string, and is a 400
-otherwise.
+otherwise. A number too large to be finite, such as `1e400`, is a 400 in either, unless the schema of the parameter
+has the type `string`. Any other number written with an exponent or a fraction, such as `9007199254740993.0`, is
+rounded.
 
 ### Body size
 

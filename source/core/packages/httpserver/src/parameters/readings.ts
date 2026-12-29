@@ -67,7 +67,8 @@ function literalOf(text: string): JsonNode | undefined {
  * The values `text` can be read as, in the order they are tried. There is none for a number that is too large
  * to be one here and that the schema does not let be a string.
  *
- * A whole number that a JavaScript number cannot hold is never read as a number, which would round it.
+ * A whole number written in digits that a JavaScript number would round is never read as a number, nor is one too
+ * large to be finite.
  */
 export function readingsOf(text: string, { named, implied }: TextPlan): JsonNode[] {
   const string: JsonNode = { kind: "string", value: text, ...ROOT };
@@ -88,7 +89,7 @@ export function readingsOf(text: string, { named, implied }: TextPlan): JsonNode
 
   const readings: JsonNode[] = [];
   const addLiteral = (): void => {
-    if (literal !== undefined && !isInexactWholeNumber(text)) {
+    if (literal !== undefined && !(literal.kind === "number" && isInexactWholeNumber(text))) {
       readings.push(literal);
     }
   };

@@ -318,11 +318,21 @@ describe("the body of a request", () => {
   it.each([undefined, true, { type: "object" }, { properties: { id: { type: "integer" } } }])(
     "fails a whole number that cannot be held exactly under the schema %j",
     async (schema) => {
-      // 2^53 is held exactly and 2^53 + 1 is not. A number written with an exponent is no whole number of digits.
+      // 2^53 is held exactly and 2^53 + 1 is not. One written with an exponent or a fraction may be rounded.
       const [inexact, exact] = [String(2n ** 53n + 1n), String(2n ** 53n)];
-      const read = sendText(planOf(json(schema)), `{"id": ${inexact}, "list": [1e400, ${exact}, -${inexact}]}`);
+      const read = sendText(planOf(json(schema)), `{"id": ${inexact}, "list": [1e300, ${exact}, -${inexact}, ${inexact}.0]}`);
 
       await expect(paths(read)).resolves.toEqual(["/id", "/list/2"]);
+    },
+  );
+
+  it.each([undefined, { items: { type: "integer", minimum: 1 } }, { items: { type: "number" } }])(
+    "fails a number too large to be finite under the schema %j",
+    async (schema) => {
+      await expect(sendText(planOf(json(schema)), "[1, 1e400]")).resolves.toEqual({
+        value: undefined,
+        failures: [{ in: "body", path: "/1", message: "is a whole number too large to be held exactly" }],
+      });
     },
   );
 
