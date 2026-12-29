@@ -12,8 +12,9 @@ export interface Authenticator {
   readonly challenge: string;
   /**
    * Resolves to the caller, or to `undefined` for a request without valid credentials. Both `undefined` and
-   * a throw are answered 401, so a caller cannot tell an outage from a refusal. What it throws is logged at
-   * debug level, so the message of an error must hold no credential.
+   * a throw are answered 401, so a caller cannot tell an outage from a refusal. A throw, or an invalid
+   * principal, is logged at `warn` with the error, so the message of an error must hold no credential.
+   * `undefined` is logged at `debug`.
    *
    * The server gives the principal to `ctx.authenticate` itself. Properties set on `ctx` reach the
    * {@link Authorizer} and the handler. It is called for an undeclared path or method too, and never for an

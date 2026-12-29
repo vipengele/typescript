@@ -302,8 +302,9 @@ identity fields. A path parameter's value is in the path, decoded and unmasked: 
 server and proxy on the way can log a URL, so do not declare one that takes a credential, a reset token
 or a contact detail.
 
-A request the authenticator establishes no caller for is one `http request unauthenticated` record at
-`debug`, with `method`, `path`, `reason` and what the authenticator threw, so an error message of an
+A request the authenticator establishes no caller for is one `http request unauthenticated` record, with
+`method`, `path` and `reason`. It is at `debug` when the authenticator resolved to `undefined`, and at
+`warn`, with the error, when it threw or gave an invalid principal, so an error message of an
 authenticator must hold no credential.
 
 A thrown error that is not a refusal is one `http handler error` record more, at `error`, as is the

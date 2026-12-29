@@ -519,7 +519,8 @@ the logger given to `logger(logger)`:
 | Message | Level | When |
 |---|---|---|
 | `http request` | `info` | Each request: its `method`, `path`, `status` and `duration` in nanoseconds. The default level is `warn`, so set `info` as above. |
-| `http request unauthenticated` | `debug` | The authenticator established no caller. It holds what the authenticator threw. |
+| `http request unauthenticated` | `debug` | The authenticator resolved to `undefined`. |
+| `http request unauthenticated` | `warn` | The authenticator threw or gave an invalid principal. It holds the error. |
 | `http handler error` | `error` | A handler threw something other than a refusal, or refused with a 5xx that has a `cause`. |
 | `http response refused` | `error` | A response did not match its operation. |
 

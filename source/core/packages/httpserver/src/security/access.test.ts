@@ -110,22 +110,22 @@ describe("the authentication stage", () => {
     expect([...recordsOf("debug"), ...recordsOf("warn")]).toEqual([]);
   });
 
-  it.each<[string, Authenticator["authenticate"], object]>([
-    ["resolves to undefined", async () => undefined, { reason: "no valid credentials" }],
-    ["rejects", async () => throwing(new Error("down"))(), { reason: "the authenticator failed", error: { message: "down" } }],
-    ["throws", throwing(new Error("down")), { reason: "the authenticator failed", error: { message: "down" } }],
-    ["throws a refusal of its own", throwing(refusal), { reason: "the authenticator failed", error: { message: "sneaky" } }],
-    ["throws nothing", throwing(undefined), { reason: "the authenticator failed" }],
-    ["throws an object", throwing({ token: "t0ken" }), { reason: "the authenticator failed", error: { token: "[REDACTED]" } }],
-    ["resolves to an invalid principal", async () => invalid, { reason: "the authenticator failed", error: {} }],
-    ["resolves to null", async () => null as never, { reason: "the authenticator failed", error: {} }],
-  ])("answers 401 with the challenge and one debug record when the authenticator %s", async (_, authenticate, reason) => {
+  it.each<[string, Authenticator["authenticate"], "debug" | "warn", object]>([
+    ["resolves to undefined", async () => undefined, "debug", { reason: "no valid credentials" }],
+    ["rejects", async () => throwing(new Error("down"))(), "warn", { reason: "the authenticator failed", error: { message: "down" } }],
+    ["throws", throwing(new Error("down")), "warn", { reason: "the authenticator failed", error: { message: "down" } }],
+    ["throws a refusal of its own", throwing(refusal), "warn", { reason: "the authenticator failed", error: { message: "sneaky" } }],
+    ["throws nothing", throwing(undefined), "warn", { reason: "the authenticator failed" }],
+    ["throws an object", throwing({ token: "t0ken" }), "warn", { reason: "the authenticator failed", error: { token: "[REDACTED]" } }],
+    ["resolves to an invalid principal", async () => invalid, "warn", { reason: "the authenticator failed", error: {} }],
+    ["resolves to null", async () => null as never, "warn", { reason: "the authenticator failed", error: {} }],
+  ])("answers 401 with the challenge when the authenticator %s, with one %s record", async (_, authenticate, level, reason) => {
     const { ask, handler, authorize } = serve({ authenticate });
 
     expect(await summary(await ask("GET", "/secret?token=abc"))).toEqual(UNAUTHORIZED);
 
-    expect(recordsOf("debug")).toMatchObject([
-      { message: "http request unauthenticated", attributes: { method: "GET", path: "/secret", ...reason } },
+    expect([...recordsOf("debug"), ...recordsOf("warn")]).toMatchObject([
+      { level, message: "http request unauthenticated", attributes: { method: "GET", path: "/secret", ...reason } },
     ]);
     expect(recordsOf("error")).toEqual([]);
     expect(authorize).not.toHaveBeenCalled();
@@ -184,7 +184,7 @@ describe("the authentication stage", () => {
     expect((await ask(method, target)).status).toBe(status);
     expect(authenticate).not.toHaveBeenCalled();
     expect(authorize).not.toHaveBeenCalled();
-    expect(recordsOf("debug")).toEqual([]);
+    expect([...recordsOf("debug"), ...recordsOf("warn")]).toEqual([]);
   });
 });
 

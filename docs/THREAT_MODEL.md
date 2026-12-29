@@ -144,9 +144,10 @@ Open operations and the health endpoints answer anyone who passes the host and o
   URLs inside the path too, on top of `secretKeys`. Of the request's headers it holds the caller's trace
   context alone, as its link or parent, and of the query nothing
   (`httpserver/src/otel/server-tracing.ts`).
-- A request an HTTP server's authenticator establishes no caller for is one record at `debug`, with the
-  method, the path as the access record has it, the reason and what the authenticator threw, whose message
-  must hold no credential (`httpserver/src/security/access.ts`).
+- A request an HTTP server's authenticator establishes no caller for is one record, with the method, the
+  path as the access record has it and the reason: at `debug` when the authenticator resolved to
+  `undefined`, and at `warn`, which the default level writes, with the error when it threw or gave an
+  invalid principal. The error's message must hold no credential (`httpserver/src/security/access.ts`).
 - The text of an unexpected error of a handler is logged and never answered. A `RequestRefusedError`'s
   `message` and `errors` are answered, its `cause` is not (`httpserver/src/pipeline.ts`).
 - A failure of the schema validator quotes no value it judged, and its JSON Pointer holds the member names
