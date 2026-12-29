@@ -179,6 +179,64 @@ describe("the answer", () => {
     expect(answered).toContain("set-cookie: b=2\r\n");
   });
 
+  test("a body longer than its declared length leaves the next answer on the connection intact", async () => {
+    let answers = 0;
+    const { port } = await serve(async () => {
+      answers += 1;
+      return answers === 1
+        ? new Response(new Blob(["longer than declared"]).stream(), { headers: { "Content-Length": "3" } })
+        : new Response("next");
+    });
+    const connection = connect(port);
+
+    connection.socket.write(request("GET /"));
+    await expect.poll(() => connection.received).toContain("0\r\n\r\n");
+    const first = connection.received.length;
+    connection.socket.write(request("GET /", "Connection: close"));
+    await expect.poll(() => connection.closed).toBe(true);
+
+    expect(connection.received.slice(0, first)).not.toContain("content-length");
+    expect(connection.received.slice(0, first)).toContain("longer than declared");
+    expect(connection.received.slice(first)).toMatch(/^HTTP\/1.1 200 [\s\S]*next/);
+  });
+
+  test("the declared length of an answer without a body is kept", async () => {
+    const { port } = await serve(async () => new Response(null, { headers: { "Content-Length": "20" } }));
+
+    const answered = await exchange(port, request("HEAD /", "Connection: close"));
+
+    expect(answered).toContain("content-length: 20\r\n");
+  });
+
+  test.each(["HEAD / HTTP/1.1", "GET / HTTP/1.0"])("a Trailer header is left out of the answer to %s", async (line) => {
+    const { port } = await serve(
+      async ({ method }) => new Response(method === "HEAD" ? null : "answer", { headers: { Trailer: "Expires" } }),
+    );
+
+    const answered = await exchange(port, `${line}\r\nHost: localhost\r\nConnection: close\r\n\r\n`);
+
+    expect(answered).toMatch(/^HTTP\/1.1 200 /);
+    expect(answered).not.toMatch(/trailer/i);
+    expect(await exchange(port, request("GET /", "Connection: close"))).toMatch(/^HTTP\/1.1 200 /);
+  });
+
+  test("a response with a header Node refuses is a 500 with none of its headers, its body cancelled", async () => {
+    const cancel = vi.fn();
+    const { port } = await serve(
+      async () =>
+        new Response(new ReadableStream({ cancel }), {
+          headers: { "Content-Length": "6", "Set-Cookie": "a=1", "X-Bad": "\u0001" },
+        }),
+    );
+
+    const answered = await exchange(port, request("GET /"));
+
+    expect(answered).toMatch(/^HTTP\/1.1 500 /);
+    expect(answered).not.toMatch(/set-cookie/i);
+    expect(answered).not.toContain("content-length: 6");
+    await expect.poll(() => cancel.mock.calls.length).toBe(1);
+  });
+
   test("streams its body, the headers first", async () => {
     let body!: ReadableStreamDefaultController<Uint8Array>;
     const { port } = await serve(

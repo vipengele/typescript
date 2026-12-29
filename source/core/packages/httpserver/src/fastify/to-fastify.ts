@@ -39,6 +39,7 @@ async function answer(
   outgoing: ServerResponse,
   log: FastifyBaseLogger,
 ): Promise<void> {
+  let response: Response | undefined;
   try {
     const { headers: sent, rawHeaders, method = "" } = incoming;
     const headers = new Headers();
@@ -52,13 +53,19 @@ async function answer(
         })
       : null;
 
-    const response = await server.handle({ method, target: url, headers, body });
+    response = await server.handle({ method, target: url, headers, body });
 
     if (outgoing.destroyed) {
       await response.body?.cancel();
       return;
     }
     for (const [name, value] of response.headers) {
+      // No trailers are sent, and Node throws on a `Trailer` header where an answer cannot be chunked.
+      // A body can be longer than its declared length, as a decoded one of `fetch` is, and the excess would
+      // be read as the next answer. Without the header Node frames the body itself.
+      if (name === "trailer" || (name === "content-length" && response.body !== null)) {
+        continue;
+      }
       outgoing.appendHeader(name, value);
     }
     // What is left of the body would be read as the next request, or keep the connection busy.
@@ -82,9 +89,15 @@ async function answer(
     });
   } catch (error) {
     log.error({ err: error }, "request not answered");
+    // Not awaited, and a failure to cancel changes nothing of the answer.
+    response?.body?.cancel().catch(() => undefined);
     if (outgoing.headersSent) {
       outgoing.destroy();
     } else {
+      // Those of the response that failed, which are not the 500's to send.
+      for (const name of outgoing.getHeaderNames()) {
+        outgoing.removeHeader(name);
+      }
       outgoing.writeHead(500, { Connection: "close" }).end();
     }
   }

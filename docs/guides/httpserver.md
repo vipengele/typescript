@@ -530,6 +530,9 @@ The server decodes no response, so a JSON body has to be uncompressed: one the h
 instance, is a 500 whose record has the keyword `utf-8`, whatever its `Content-Encoding`. Leave compression to the
 host.
 
+`fetch` decodes a compressed body but keeps the headers that describe the compressed one. A handler that passes
+such a `Response` on has to remove `Content-Encoding` and `Content-Length`, in a copy of its headers.
+
 A JSON body is held in memory to be checked, a `Response` that streams one included. Other media types stream
 through unread.
 
