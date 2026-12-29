@@ -91,6 +91,8 @@ function compareWithEngine(sources: readonly string[], texts: readonly string[])
   let matched = 0;
   for (const source of sources) {
     const pattern = compiled(source);
+    // The engine is the oracle, so it compiles the same source. Every source is written or seeded in this file.
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
     const engine = new RegExp(source, "u");
     const wrong = texts.filter((text) => pattern.test(text) !== engine.test(text));
     expect(
