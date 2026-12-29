@@ -1,4 +1,4 @@
-import { createBodyPlanner, readBody } from "./body";
+import { type BodyLimits, createBodyPlanner, readBody } from "./body";
 import type { DeclaredOperation } from "./document";
 import { type FieldError, RequestRefusedError } from "./errors";
 import type { HttpRequest } from "./handler";
@@ -16,13 +16,13 @@ export type CheckedValues = Pick<HttpRequest, "path" | "query" | "header" | "coo
  * judged first, then the body.
  *
  * The check throws a `RequestRefusedError`: a 400 listing at most 100 failures, those of the parameters
- * before those of the body, or the 415 or 413 of a body that is not read whole, whatever the parameters hold.
+ * before those of the body, or the 415, 413 or 408 of a body that is not read whole, whatever the parameters hold.
  */
 export function createRequestCheck({
   operations,
   schemas,
-  maxBodyBytes,
-}: Pick<ServerDefinition, "operations" | "schemas" | "maxBodyBytes">): (
+  ...limits
+}: Pick<ServerDefinition, "operations" | "schemas"> & BodyLimits): (
   operation: DeclaredOperation,
   sent: SentParameters & Pick<ServerRequest, "body">,
 ) => Promise<CheckedValues> {
@@ -31,7 +31,7 @@ export function createRequestCheck({
 
   return async (operation, sent) => {
     const parameters = readParameters(operation.plans, sent);
-    const body = await readBody(bodies.get(operation), sent, maxBodyBytes);
+    const body = await readBody(bodies.get(operation), sent, limits);
     const errors: readonly FieldError[] = [...parameters.failures, ...body.failures].slice(0, MAX_FAILURES);
     if (errors.length > 0) {
       throw new RequestRefusedError({ status: 400, code: "bad_request", message: "bad request", errors });

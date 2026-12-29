@@ -219,20 +219,21 @@ is `0.99999999999999999999` under an `exclusiveMaximum` of 1. Two items that rou
 duplicates under `uniqueItems`. A parameter whose schema also has the type `string` is then the string. Checking a
 request with a rounded number takes up to twice as long.
 
-### Body size
+### Body size and time
 
 `maxBodyBytes(bytes)` sets the largest request body, 1 MiB by default. The body is held in memory whole
 before the handler runs, so a handler cannot stream it.
 
-The server sets no limit on how long a body takes to arrive. A client that stops halfway keeps its request open
-until the host ends it, and no access record is written until then, so set a request timeout in the host.
+`bodyTimeoutMs(ms)` sets how long the body may take to arrive whole, 30 seconds by default. The time counts from
+when the server starts to read the body, and a chunk that arrives does not extend it. A client that stops halfway
+gets a 408, and the request its access record. Set a higher limit where large bodies come over slow connections.
 
 Checking a JSON body takes far more memory than its bytes: one of 1 MiB made of very small values can take
 over 100 MB, close to the 128 MB of a Worker. That is for one body: those held at the same time in one isolate
 add up. Set a lower limit where the bodies are small.
 
 ```ts
-HttpServer.builder().maxBodyBytes(5 * 1024 * 1024);
+HttpServer.builder().maxBodyBytes(5 * 1024 * 1024).bodyTimeoutMs(60_000);
 ```
 
 ### Bounds on strings and arrays
@@ -294,6 +295,7 @@ The server refuses in the same shape, before the handler runs:
 | Status | `code` | When |
 |---|---|---|
 | 400 | `bad_request` | The parameters or the body do not match the operation, and `errors` lists what is wrong. Or the body did not arrive whole, as when the client disconnects. |
+| 408 | `request_timeout` | The body did not arrive whole within `bodyTimeoutMs`. |
 | 413 | `body_too_large` | The body is larger than `maxBodyBytes`. |
 | 415 | `unsupported_media_type` | The operation declares no body of that media type, or no body at all. Or the body has a `Content-Encoding` other than `identity`, and the operation does not declare that header. |
 

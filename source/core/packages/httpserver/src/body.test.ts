@@ -1,3 +1,5 @@
+import type { Scheduler } from "@vipengele/ts-core-common";
+import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { describe, expect, it, vi } from "vitest";
 import { createBodyPlanner, readBody } from "./body";
 import { readDocuments } from "./document";
@@ -6,6 +8,7 @@ import { isRequestRefusedError } from "./errors";
 type Json = { readonly [name: string]: unknown };
 
 const MAX = 1_048_576;
+const TIMEOUT_MS = 30_000;
 
 /** What a document says of its one operation, whose body and parameters are as given. */
 function documentOf(requestBody: Json | undefined, schemas: Json = {}, parameters: readonly Json[] = []) {
@@ -61,10 +64,16 @@ function source(...chunks: (string | Uint8Array)[]) {
   return { stream, state };
 }
 
-type Sent = { readonly type?: string | undefined; readonly length?: string; readonly encoding?: string; readonly max?: number };
+type Sent = {
+  readonly type?: string | undefined;
+  readonly length?: string;
+  readonly encoding?: string;
+  readonly max?: number;
+  readonly scheduler?: Scheduler;
+};
 
 function send(plan: ReturnType<typeof planOf>, body: ReadableStream<Uint8Array> | null | undefined, sent: Sent = {}) {
-  const { type = "application/json", length, encoding, max = MAX } = sent;
+  const { type = "application/json", length, encoding, max = MAX, scheduler = createManualTime().scheduler } = sent;
   const headers = new Headers(type === "" ? {} : { "Content-Type": type });
   if (length !== undefined) {
     headers.set("Content-Length", length);
@@ -72,7 +81,7 @@ function send(plan: ReturnType<typeof planOf>, body: ReadableStream<Uint8Array> 
   if (encoding !== undefined) {
     headers.set("Content-Encoding", encoding);
   }
-  return readBody(plan, body === undefined ? { headers } : { headers, body }, max);
+  return readBody(plan, body === undefined ? { headers } : { headers, body }, { maxBodyBytes: max, bodyTimeoutMs: TIMEOUT_MS, scheduler });
 }
 
 const sendText = (plan: ReturnType<typeof planOf>, text: string | Uint8Array, sent?: Sent) => send(plan, source(text).stream, sent);
@@ -87,6 +96,23 @@ async function refusalOf(read: Promise<unknown>) {
 
 const unsupported = { status: 415, code: "unsupported_media_type" };
 const tooLarge = { status: 413, code: "body_too_large" };
+const timedOut = { status: 408, code: "request_timeout" };
+
+/** A stream of the chunks that then stalls: it neither gives another nor ends. */
+function stalling(...chunks: string[]) {
+  const state = { cancelled: false };
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(new TextEncoder().encode(chunk));
+      }
+    },
+    cancel() {
+      state.cancelled = true;
+    },
+  });
+  return { stream, state };
+}
 
 const paths = async (read: ReturnType<typeof readBody>) => (await read).failures.map(({ path }) => path);
 
@@ -292,6 +318,58 @@ describe("the body of a request", () => {
     const refused = send(planOf(json({})), stream);
     await expect(refused).rejects.toMatchObject({ status: 400, code: "bad_request", cause: failure });
     await expect(refused).rejects.toSatisfy(isRequestRefusedError);
+  });
+
+  it.each<[string, string[], Json | undefined]>([
+    ["without a byte", [], json({})],
+    ["part way", ["[1", ",2"], json({})],
+    ["without a byte on an operation that declares none", [], undefined],
+  ])("is refused at the time limit when it stalls %s, and is read no further", async (_, chunks, declared) => {
+    const time = createManualTime();
+    const { stream, state } = stalling(...chunks);
+    const settled = vi.fn();
+
+    const refusal = refusalOf(send(planOf(declared), stream, { scheduler: time.scheduler })).finally(settled);
+    await time.advance(TIMEOUT_MS - 1);
+    expect([settled.mock.calls.length, state.cancelled, time.pendingSleeps]).toEqual([0, false, 1]);
+    await time.advance(1);
+
+    await expect(refusal).resolves.toEqual(timedOut);
+    expect([state.cancelled, time.pendingSleeps]).toEqual([true, 0]);
+  });
+
+  it("has one time limit for the whole of it, which a chunk does not extend", async () => {
+    const time = createManualTime();
+    let give: (chunk: string) => void = () => {};
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        give = (chunk) => controller.enqueue(new TextEncoder().encode(chunk));
+      },
+    });
+
+    const refusal = refusalOf(send(planOf(json({})), stream, { scheduler: time.scheduler }));
+    for (const chunk of ["[", "1", ","]) {
+      await time.advance(TIMEOUT_MS / 4);
+      give(chunk);
+    }
+    expect(time.pendingSleeps).toBe(1);
+    await time.advance(TIMEOUT_MS / 4);
+
+    await expect(refusal).resolves.toEqual(timedOut);
+  });
+
+  it.each<[string, () => ReadableStream<Uint8Array> | null, Sent, number]>([
+    ["is taken", () => source("[", "1]").stream, {}, 1],
+    ["is empty", () => source().stream, {}, 1],
+    ["is refused", () => source("[1]").stream, { type: "text/plain" }, 1],
+    ["is absent", () => null, {}, 0],
+  ])("leaves no timer when it %s", async (_, body, sent, started) => {
+    const time = createManualTime();
+    const sleep = vi.spyOn(time.scheduler, "sleep");
+
+    await send(planOf(json({})), body(), { ...sent, scheduler: time.scheduler }).catch(() => undefined);
+
+    expect([sleep.mock.calls.length, time.pendingSleeps]).toEqual([started, 0]);
   });
 
   it.each([

@@ -81,6 +81,7 @@ export default toWorker(server);
 | `catchAll(fn)` | Serves every declared operation that has no handler of its own. |
 | `liveness(name, check, options?)`, `readiness(name, check, options?)` | Adds a health check. A name is used once across both. `options.reuseMs` is how long an outcome answers further probes, 1000 by default. |
 | `maxBodyBytes(bytes)` | The largest request body, in bytes: 1 MiB (1048576) by default. A positive safe integer. |
+| `bodyTimeoutMs(ms)` | How long a request body may take to arrive whole, in milliseconds: 30 seconds (30000) by default. A positive integer of at most 2147483647. |
 | `allowUnboundedSchemas()` | Has `build()` accept strings, arrays and names for `patternProperties` without a bound in what a caller sends. They are an `unbounded_schema` problem by default. |
 | `logger(logger)` | The logger the records go to, in place of the category `vipengele.httpserver`. |
 | `tracing(tracing)` | What traces the requests, such as `serverTracing()`. |
@@ -141,8 +142,8 @@ A misused builder method throws `HttpServerConfigError` (`code` `httpserver.conf
   declares `Content-Encoding` as a header parameter; the handler then gets the bytes as they were sent.
 - A body is held in memory whole, up to `maxBodyBytes`. The query and the headers are bounded by the host
   alone.
-- The server sets no limit on how long a body takes to arrive. The host has to end one that stalls, and until
-  then the request has no answer and no access record.
+- A body has to arrive whole within `bodyTimeoutMs`, counted from when the server starts to read it, so one that
+  stalls is refused with a 408 and has an access record.
 - A handler's request and response types are its author's claim: nothing checks them against the document.
 - An operation whose effective `security` is neither absent nor `[]` is answered 401 and its handler
   does not run. The server has no authenticator or authorizer, and logs one warning that says so at its
@@ -175,6 +176,7 @@ the client. A refusal is not checked against the operation. The server's own ref
 | 401 | `unauthorized` | The operation is secured, or any is and the path or method is not declared. |
 | 404 | `not_found` | The path is not declared, and no operation is secured. |
 | 405 | `method_not_allowed` | The path does not declare the method, and no operation is secured. `Allow` lists those it does. |
+| 408 | `request_timeout` | The body does not arrive whole within `bodyTimeoutMs`. |
 | 413 | `body_too_large` | The body is larger than `maxBodyBytes`. |
 | 415 | `unsupported_media_type` | The operation declares no body of that media type. A type matched only by a range such as `image/*` whose schema states a rule is refused too, unless it is JSON, since nothing would check the rule. So is a body with a `Content-Encoding` other than `identity`, unless the operation declares that header. |
 

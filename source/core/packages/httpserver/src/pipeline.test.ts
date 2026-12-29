@@ -264,6 +264,20 @@ describe("HttpServer.handle", () => {
     expect(waitUntil.mock.calls).toEqual([[expect.any(Promise)]]);
   });
 
+  it("answers a body that stalls with a 408 at the time limit, and writes its access record", async () => {
+    sink.clear();
+    const handler = vi.fn(async () => ({}));
+    const server = HttpServer.builder().documents(openDocument).catchAll(handler).bodyTimeoutMs(5).logger(logger).build();
+
+    const response = await server.handle({ ...request("POST", "/pets"), body: new ReadableStream<Uint8Array>() });
+
+    expect(response.status).toBe(408);
+    expect(await response.json()).toMatchObject({ title: "Request Timeout", status: 408, code: "request_timeout" });
+    expect(handler).not.toHaveBeenCalled();
+    expect(accessRecords()).toMatchObject([{ attributes: { method: "POST", path: "/pets", status: 408 } }]);
+    expect(errorRecords()).toEqual([]);
+  });
+
   it("serves an operation that opts out of security", async () => {
     expect((await ask(async () => ({}), "GET", "/open")).status).toBe(200);
   });

@@ -20,6 +20,8 @@ export type ServerDefinition = {
   readonly schemas: readonly CompiledSchemas[];
   /** The largest request body, in bytes. */
   readonly maxBodyBytes: number;
+  /** How long a request body may take to arrive whole, in milliseconds. */
+  readonly bodyTimeoutMs: number;
 };
 
 /** Serves the operations of OpenAPI 3.1 documents. */

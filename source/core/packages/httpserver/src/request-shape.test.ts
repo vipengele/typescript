@@ -18,7 +18,7 @@ const { operations, schemas, problems } = readDocuments([
   },
 ]);
 
-const check = createRequestCheck({ operations, schemas, maxBodyBytes: 1000 });
+const check = createRequestCheck({ operations, schemas, maxBodyBytes: 1000, bodyTimeoutMs: 1000 });
 
 function ask(query: string, body: string, type = "application/json") {
   const [operation] = operations;

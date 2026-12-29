@@ -1,3 +1,4 @@
+import { type Scheduler, systemScheduler } from "@vipengele/ts-core-common";
 import {
   isInexactWholeNumber,
   type Judgement,
@@ -15,6 +16,7 @@ import { mediaTypeOf } from "./document/walk";
 import { type FieldError, RequestRefusedError } from "./errors";
 import type { ServerRequest } from "./pipeline";
 import { judgeRounded, valuesIn } from "./rounding";
+import type { ServerDefinition } from "./server";
 
 const MAX_DEPTH = 100;
 const MAX_FAILURES = 100;
@@ -43,6 +45,15 @@ export type ReadBody = {
   /** The first failure of a body its schema refuses, and at most 100 otherwise. No message quotes the body. */
   readonly failures: readonly FieldError[];
 };
+
+/** What bounds the body of a request. */
+export type BodyLimits = Pick<ServerDefinition, "maxBodyBytes" | "bodyTimeoutMs"> & {
+  /** What the time limit is measured with: the timers of the runtime unless given. */
+  readonly scheduler?: Scheduler;
+};
+
+/** A body that arrived whole and is of a media type that is taken. */
+type ArrivedBody = { readonly bytes: Uint8Array; readonly json: boolean; readonly schema: Schema | undefined };
 
 /**
  * Returns what plans the request body of an operation, `undefined` for one that declares none. `schemas`
@@ -79,25 +90,29 @@ export function createBodyPlanner(schemas: readonly CompiledSchemas[]): (operati
  * arrives, then its JSON and its schema, up to the first failure.
  *
  * @throws RequestRefusedError 415 for a body of a media type or content encoding that is not taken, 413 for one of more than
- * `maxBytes` bytes, and 400 for one whose stream fails, as it does when the caller disconnects. The rest of
- * the body is then not read.
+ * `maxBodyBytes` bytes, 408 for one that has not arrived whole after `bodyTimeoutMs`, its first byte included, and
+ * 400 for one whose stream fails, as it does when the caller disconnects. The rest of the body is then not read.
  */
 export async function readBody(
   plan: BodyPlan | undefined,
   { headers, body }: Pick<ServerRequest, "headers" | "body">,
-  maxBytes: number,
+  { maxBodyBytes, bodyTimeoutMs, scheduler = systemScheduler }: BodyLimits,
 ): Promise<ReadBody> {
+  const absent: ReadBody = plan?.required ? failed("", "is required") : { value: undefined, failures: [] };
   const reader = body?.getReader();
+  if (reader === undefined) {
+    return absent;
+  }
   const refuse = (status: number, code: string, message: string, options?: ErrorOptions): never => {
     // Not awaited, and a failure to cancel changes nothing of the answer.
-    reader?.cancel().catch(() => undefined);
+    reader.cancel().catch(() => undefined);
     throw new RequestRefusedError({ status, code, message }, options);
   };
   const tooLarge = () => refuse(413, "body_too_large", "the body is too large");
   /** The next bytes, or `undefined` at the end of the body. */
   const next = async (): Promise<Uint8Array | undefined> => {
-    const pull = () => reader?.read().catch((cause: unknown) => refuse(400, "bad_request", "the body did not arrive whole", { cause }));
-    for (let read = await pull(); read !== undefined && !read.done; read = await pull()) {
+    const pull = () => reader.read().catch((cause: unknown) => refuse(400, "bad_request", "the body did not arrive whole", { cause }));
+    for (let read = await pull(); !read.done; read = await pull()) {
       if (read.value.length > 0) {
         return read.value;
       }
@@ -105,46 +120,66 @@ export async function readBody(
     return undefined;
   };
 
-  // A length over the limit says there is a body, which then need not be read to be refused.
-  const overLength = reader !== undefined && Number(headers.get("content-length")) > maxBytes;
-  let chunk = overLength ? undefined : await next();
-  if (chunk === undefined && !overLength) {
-    return plan?.required ? failed("", "is required") : { value: undefined, failures: [] };
-  }
+  /** The body once it is whole, or `undefined` when it has no bytes. */
+  const arrive = async (): Promise<ArrivedBody | undefined> => {
+    // A length over the limit says there is a body, which then need not be read to be refused.
+    const overLength = Number(headers.get("content-length")) > maxBodyBytes;
+    let chunk = overLength ? undefined : await next();
+    if (chunk === undefined && !overLength) {
+      return undefined;
+    }
 
-  const type = mediaTypeOf(headers.get("content-type") ?? "");
-  const media = matchMedia(plan?.content, type);
-  const json = isJsonType(type);
-  if (media === undefined || !(json || media.takesBytes)) {
-    return refuse(415, "unsupported_media_type", "unsupported media type");
-  }
-  // Nothing here decodes a body, so a handler that does not ask for the encoding would take encoded bytes for plain ones.
-  if (!plan?.takesEncoded && (headers.get("content-encoding") ?? "identity").toLowerCase() !== "identity") {
-    return refuse(415, "unsupported_media_type", "unsupported content encoding");
-  }
-  if (overLength) {
-    return tooLarge();
-  }
-
-  // Each chunk is copied as it arrives: a chunk kept costs far more than its bytes, and a sender may reuse its buffer.
-  let buffer = new Uint8Array(0);
-  let size = 0;
-  for (; chunk !== undefined; chunk = await next()) {
-    const end = size + chunk.length;
-    if (end > maxBytes) {
+    const type = mediaTypeOf(headers.get("content-type") ?? "");
+    const media = matchMedia(plan?.content, type);
+    const json = isJsonType(type);
+    if (media === undefined || !(json || media.takesBytes)) {
+      return refuse(415, "unsupported_media_type", "unsupported media type");
+    }
+    // Nothing here decodes a body, so a handler that does not ask for the encoding would take encoded bytes for plain ones.
+    if (!plan?.takesEncoded && (headers.get("content-encoding") ?? "identity").toLowerCase() !== "identity") {
+      return refuse(415, "unsupported_media_type", "unsupported content encoding");
+    }
+    if (overLength) {
       return tooLarge();
     }
-    if (end > buffer.length) {
-      const grown = new Uint8Array(Math.min(maxBytes, Math.max(end, buffer.length * 2)));
-      grown.set(buffer);
-      buffer = grown;
+
+    // Each chunk is copied as it arrives: a chunk kept costs far more than its bytes, and a sender may reuse its buffer.
+    let buffer = new Uint8Array(0);
+    let size = 0;
+    for (; chunk !== undefined; chunk = await next()) {
+      const end = size + chunk.length;
+      if (end > maxBodyBytes) {
+        return tooLarge();
+      }
+      if (end > buffer.length) {
+        const grown = new Uint8Array(Math.min(maxBodyBytes, Math.max(end, buffer.length * 2)));
+        grown.set(buffer);
+        buffer = grown;
+      }
+      buffer.set(chunk, size);
+      size = end;
     }
-    buffer.set(chunk, size);
-    size = end;
+    // A copy, so that the handler gets no room of the buffer beyond the body.
+    const bytes = buffer.slice(0, size);
+    return { bytes, json, schema: media.schema };
+  };
+
+  // Ends the timer of a body that arrived or was refused.
+  const settled = new AbortController();
+  let arrived: ArrivedBody | undefined;
+  try {
+    // The whole read is raced once: a race for each chunk would keep something of every chunk until the limit.
+    arrived = await Promise.race([
+      arrive(),
+      scheduler.sleep(bodyTimeoutMs, settled.signal).then(() => refuse(408, "request_timeout", "the body took too long to arrive")),
+    ]);
+  } finally {
+    settled.abort();
   }
-  // A copy, so that the handler gets no room of the buffer beyond the body.
-  const bytes = buffer.slice(0, size);
-  return json ? readJsonBody(media.schema, bytes) : { value: bytes, failures: [] };
+  if (arrived === undefined) {
+    return absent;
+  }
+  return arrived.json ? readJsonBody(arrived.schema, arrived.bytes) : { value: arrived.bytes, failures: [] };
 }
 
 function failed(path: string, message: string): ReadBody {

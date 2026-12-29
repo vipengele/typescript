@@ -28,7 +28,7 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
   names for `patternProperties` a caller sends that nothing bounds, unless the builder's `allowUnboundedSchemas` is called;
   `readDocuments` checks them only with `requireBounds`, which the builder passes.
 - `src/parameters/` plans at start-up how each parameter is converted, and converts and judges what a
-  request sends. `src/body.ts` reads a request body within `maxBodyBytes`. `src/content.ts` is what both
+  request sends. `src/body.ts` reads a request body within `maxBodyBytes` and `bodyTimeoutMs`. `src/content.ts` is what both
   sides share of media types and JSON bodies. `src/rounding.ts` judges a value again with the numbers JavaScript
   rounds, for both.
 - `src/request-shape.ts` checks a request with those two, and lists every failure of the parameters. A body

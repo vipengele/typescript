@@ -64,6 +64,7 @@ describe("HttpServer.builder", () => {
     expect(definition.tracing).toBe(tracing);
     expect(definition.schemas).toHaveLength(1);
     expect(definition.maxBodyBytes).toBe(1_048_576);
+    expect(definition.bodyTimeoutMs).toBe(30_000);
     expect(Object.isFrozen(definition)).toBe(true);
   });
 
@@ -80,6 +81,21 @@ describe("HttpServer.builder", () => {
 
       expect(() => builder.maxBodyBytes(bytes as number)).toThrow(configError);
       expect(builder.build().definition.maxBodyBytes).toBe(16);
+    },
+  );
+
+  it.each([1, 2 ** 31 - 1])("limits the time a request body takes to the %s milliseconds given", (ms) => {
+    expect(HttpServer.builder().bodyTimeoutMs(ms).build().definition.bodyTimeoutMs).toBe(ms);
+  });
+
+  // A timer of 2^31 milliseconds or more fires at once.
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31, "10", null])(
+    "refuses a body time limit of %s and keeps the one it has",
+    (ms) => {
+      const builder = HttpServer.builder().bodyTimeoutMs(16);
+
+      expect(() => builder.bodyTimeoutMs(ms as number)).toThrow(configError);
+      expect(builder.build().definition.bodyTimeoutMs).toBe(16);
     },
   );
 
