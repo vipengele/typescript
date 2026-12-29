@@ -228,7 +228,8 @@ The server sets no limit on how long a body takes to arrive. A client that stops
 until the host ends it, and no access record is written until then, so set a request timeout in the host.
 
 Checking a JSON body takes far more memory than its bytes: one of 1 MiB made of very small values can take
-over 100 MB, close to the 128 MB of a Worker. Set a lower limit where the bodies are small.
+over 100 MB, close to the 128 MB of a Worker. That is for one body: those held at the same time in one isolate
+add up. Set a lower limit where the bodies are small.
 
 ```ts
 HttpServer.builder().maxBodyBytes(5 * 1024 * 1024);
