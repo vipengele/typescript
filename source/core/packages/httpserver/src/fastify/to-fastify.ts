@@ -51,6 +51,8 @@ export function toFastify(
     // A request that arrives while the instance closes is the server's to answer too.
     return503OnClosing: false,
   });
+  // Node drops the lines past its count without an error, the framing ones included, so the header size is the only limit.
+  app.server.maxHeadersCount = 0;
   if (options?.clientErrorHandler === undefined) {
     // Fastify's handler logs the parser's error, whose packet holds the request's credentials.
     app.server.prependListener("clientError", (error) => {

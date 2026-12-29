@@ -128,6 +128,27 @@ describe("what reaches the server", () => {
     expect(connection.received.match(/HTTP\/1.1 200/g)).toHaveLength(2);
   });
 
+  test.each(
+    [1010, 2100].flatMap((lines) => [
+      [lines, "Transfer-Encoding: chunked", "5\r\nhello\r\n0\r\n\r\n"],
+      [lines, "Content-Length: 5", "hello"],
+    ]),
+  )("a body framed after %i header lines by %s is read", async (lines, framing, body) => {
+    const texts: string[] = [];
+    const { port } = await serve(async (received) => {
+      texts.push(await new Response(received.body).text());
+      return new Response("answer");
+    });
+    const connection = connect(port);
+    const short = Array<string>(lines as number).fill("a:b");
+
+    connection.socket.write(`${request("POST /", ...short, framing as string, "Connection: close")}${body}`);
+    await expect.poll(() => connection.closed).toBe(true);
+
+    expect(connection.received).toMatch(/^HTTP\/1.1 200 /);
+    expect(texts).toEqual(["hello"]);
+  });
+
   test("hooks and routes added to the instance serve nothing, and onResponse sees the URL /", async () => {
     const { handle } = recorder();
     const hook = vi.fn(async () => {});
