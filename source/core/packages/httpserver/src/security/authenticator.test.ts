@@ -5,17 +5,21 @@ import { bearerAuthenticator, isHttpServerConfigError } from "../index";
 const context = ExecutionContext.root().newUnitOfWork("test");
 
 describe("bearerAuthenticator", () => {
+  const { signal } = new AbortController();
   const ask = async (headers: Headers) => {
     const verify = vi.fn(async (_: ExecutionContext, token: string) => userPrincipal(token));
-    const principal = await bearerAuthenticator(verify).authenticate(context, { method: "GET", target: "/", headers });
+    const principal = await bearerAuthenticator(verify).authenticate(context, { method: "GET", target: "/", headers, signal });
     return { principal, calls: verify.mock.calls };
   };
 
   it.each([
     ["Bearer abc", "abc"],
     ["bearer   a-Z_0.9~+/==", "a-Z_0.9~+/=="],
-  ])("hands the token of %j to verify, with the context", async (value, token) => {
-    expect(await ask(new Headers({ Authorization: value }))).toEqual({ principal: userPrincipal(token), calls: [[context, token]] });
+  ])("hands the token of %j to verify, with the context and the signal", async (value, token) => {
+    expect(await ask(new Headers({ Authorization: value }))).toEqual({
+      principal: userPrincipal(token),
+      calls: [[context, token, signal]],
+    });
   });
 
   it.each(["", "Bearer", "Bearer ", "Bearerabc", "Basic abc", "Bearer a b", "Bearer a=b", "Bearer abc, Bearer def", "x Bearer abc"])(

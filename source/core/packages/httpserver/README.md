@@ -169,23 +169,29 @@ import { bearerAuthenticator } from "@vipengele/ts-core-httpserver";
 
 builder
   .authenticator(
-    bearerAuthenticator(async (_ctx, token) => {
-      const userId = await sessions.userOf(token); // the application's own
+    bearerAuthenticator(async (_ctx, token, signal) => {
+      const userId = await sessions.userOf(token, { signal }); // the application's own
       return userId === undefined ? undefined : userPrincipal(userId);
     }),
   )
   .authorizer((_ctx, principal, operation) => operation.method === "GET" || admins.has(principal.id));
 ```
 
-- An `Authenticator` is `{ challenge, authenticate(ctx, { method, target, headers }) }`. `challenge` is
+- An `Authenticator` is `{ challenge, authenticate(ctx, { method, target, headers, signal }) }`. `challenge` is
   the `WWW-Authenticate` of a 401. `authenticate` resolves to a principal or `undefined`; `undefined` and
   a throw are both a 401. The server gives the principal to `ctx.authenticate`, so it is the context's
   Security Context and is on every record. Its ID is logged, so make it an opaque one.
-- `bearerAuthenticator(verify)` reads `Authorization: Bearer <token>` and calls `verify(ctx, token)` for a
-  request that has one.
-- An `Authorizer` is `(ctx, principal, operation) => boolean | Promise<boolean>`. Only `true` lets the
+- `bearerAuthenticator(verify)` reads `Authorization: Bearer <token>` and calls `verify(ctx, token, signal)`
+  for a request that has one.
+- The authenticator, `verify` included, has 15 seconds. One that has not settled by then is a 401 with a
+  `warn` record, and a principal it resolves to later is ignored. `signal` is aborted when the outcome
+  settles, the time limit included: pass it on, or the work goes on past the limit.
+- An `Authorizer` is `(ctx, principal, operation, signal) => boolean | Promise<boolean>`. Only `true` lets the
   request through: anything else is a 403, and a throw a 500. It is asked before the parameters and the
   body are read. The server gives `operation.security`'s schemes and scopes no meaning of its own.
+- The authorizer has 15 seconds too. One that has not settled by then counts as a throw: a 500 with an
+  `http handler error` record, and an answer it gives later is ignored. `signal` is aborted when the outcome
+  settles, the time limit included: pass it on, or the work goes on past the limit.
 - A query parameter that an `apiKey` security scheme in effect names counts as declared, and is not given
   to the handler. The authenticator reads it from `target`.
 - A secured operation of a server that lacks an authenticator or an authorizer is a 401 to everybody, and
@@ -302,7 +308,7 @@ or a contact detail.
 
 A request the authenticator establishes no caller for is one `http request unauthenticated` record, with
 `method`, `path` and `reason`. It is at `debug` when the authenticator resolved to `undefined`, and at
-`warn`, with the error, when it threw or gave an invalid principal, so an error message of an
+`warn`, with the error, when it threw, gave an invalid principal or ran out of time, so an error message of an
 authenticator must hold no credential.
 
 A thrown error that is not a refusal is one `http handler error` record more, at `error`, as is the

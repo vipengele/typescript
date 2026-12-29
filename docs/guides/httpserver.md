@@ -257,7 +257,12 @@ const authenticator = bearerAuthenticator(async (ctx, token) => {
 
 A request without a valid token is a 401 `unauthorized` with `WWW-Authenticate: Bearer`, and so is one whose
 verification throws: the caller cannot tell an outage from a refusal. For another scheme, such as an API key,
-give an `Authenticator` of your own: `{ challenge, authenticate(ctx, { method, target, headers }) }`.
+give an `Authenticator` of your own: `{ challenge, authenticate(ctx, { method, target, headers, signal }) }`.
+
+An authenticator has 15 seconds. One that has not settled by then is a 401 logged at `warn`, and a principal it
+resolves to later is ignored. `signal` is aborted when the outcome settles, the time limit included. Pass it on,
+as to `fetch`, or the work goes on past the limit. `bearerAuthenticator` hands it to `verify` as the third
+argument.
 
 ## Authorization
 
@@ -274,6 +279,10 @@ HttpServer.builder()
 
 Only `true` lets the request through. Anything else is a 403 `forbidden`, and a throw a 500. It is asked before
 the parameters and the body are read. A handler reads the caller from `ctx.security`.
+
+An authorizer has 15 seconds. One that has not settled by then counts as a throw, so it is a 500 with an
+`http handler error` record, and an answer it gives later is ignored. Its fourth argument is a `signal`, aborted
+when the outcome settles, the time limit included. Pass it on, or the work goes on past the limit.
 
 Authentication and authorization both have to be given: without either, a secured operation is a 401 to
 everybody. With an authenticator, a caller without valid credentials gets a 401 for an unknown path too.
@@ -520,7 +529,7 @@ the logger given to `logger(logger)`:
 |---|---|---|
 | `http request` | `info` | Each request: its `method`, `path`, `status` and `duration` in nanoseconds. The default level is `warn`, so set `info` as above. |
 | `http request unauthenticated` | `debug` | The authenticator resolved to `undefined`. |
-| `http request unauthenticated` | `warn` | The authenticator threw or gave an invalid principal. It holds the error. |
+| `http request unauthenticated` | `warn` | The authenticator threw, gave an invalid principal or ran out of its 15 seconds. It holds the error. |
 | `http handler error` | `error` | A handler threw something other than a refusal, or refused with a 5xx that has a `cause`. |
 | `http response refused` | `error` | A response did not match its operation. |
 

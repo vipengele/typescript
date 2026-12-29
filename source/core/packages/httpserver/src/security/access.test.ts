@@ -1,8 +1,10 @@
 // biome-ignore-all lint/security/noSecrets: request targets, which hold no secret
-import { contextKey, type Principal, userPrincipal } from "@vipengele/ts-core-common/execution-context";
+import { contextKey, ExecutionContext, type Principal, userPrincipal } from "@vipengele/ts-core-common/execution-context";
+import { createManualTime } from "@vipengele/ts-core-common/testing";
 import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type AuthenticationRequest, type Authenticator, type Authorizer, type Handler, HttpServer, RequestRefusedError } from "../index";
+import { createAccess } from "./access";
 
 const responses = { default: { description: "none" } };
 const operation = { responses };
@@ -87,7 +89,7 @@ describe("the authentication stage", () => {
     await ask("GET", "/secret?a=1");
 
     const request: AuthenticationRequest | undefined = authenticate?.mock.calls[0]?.[1];
-    expect(request).toEqual({ method: "GET", target: "/secret?a=1", headers: expect.any(Headers) });
+    expect(request).toEqual({ method: "GET", target: "/secret?a=1", headers: expect.any(Headers), signal: expect.any(AbortSignal) });
   });
 
   it("makes the principal the Security Context, and hands on the properties the authenticator set", async () => {
@@ -268,6 +270,76 @@ describe("the authorization stage", () => {
 
     expect((await serve(collaborators).ask("POST", "/secret", body)).status).toBe(status);
     expect([pull.mock.calls.length, body.locked]).toEqual([0, false]);
+  });
+});
+
+describe("the time limit of the authenticator", () => {
+  it("is a 401 with one warn record and an aborted signal, whatever the authenticator resolves to later", async () => {
+    sink.clear();
+    const time = createManualTime();
+    let resolve: (principal: Principal) => void = () => {};
+    let signal: AbortSignal | undefined;
+    const authenticator: Authenticator = {
+      challenge: "Bearer",
+      authenticate: (_, request) => {
+        signal = request.signal;
+        return new Promise((done) => {
+          resolve = done;
+        });
+      },
+    };
+    const access = createAccess({ operations: [], authenticator, scheduler: time.scheduler }, logger);
+    const context = ExecutionContext.root().newUnitOfWork("test");
+    const settled = vi.fn();
+
+    const refused = access
+      .authenticate(context, undefined, { method: "GET", target: "/secret", headers: new Headers() })
+      .catch((error: unknown) => error)
+      .finally(settled);
+    await time.advance(14_999);
+    expect([settled.mock.calls.length, signal?.aborted]).toEqual([0, false]);
+    await time.advance(1);
+
+    expect(await refused).toMatchObject({ status: 401, code: "unauthorized" });
+    expect([signal?.aborted, time.pendingSleeps]).toEqual([true, 0]);
+    resolve(user);
+    await time.advance(0);
+    expect(context.security).toBeUndefined();
+    expect(recordsOf("warn")).toMatchObject([
+      { message: "http request unauthenticated", error: { message: "the authenticator timed out after 15000 ms" } },
+    ]);
+  });
+});
+
+describe("the time limit of the authorizer", () => {
+  it("rejects as a throwing authorizer does, with an aborted signal, whatever it resolves to later", async () => {
+    const time = createManualTime();
+    let resolve: (allowed: boolean) => void = () => {};
+    let signal: AbortSignal | undefined;
+    const authorizer: Authorizer = (_context, _principal, _operation, given) => {
+      signal = given;
+      return new Promise((done) => {
+        resolve = done;
+      });
+    };
+    const access = createAccess({ operations: [], authorizer, scheduler: time.scheduler }, logger);
+    const matched = { id: "secret", method: "GET", path: "/secret", security: [{ oauth: [] }], examples: [] };
+    const settled = vi.fn();
+
+    const failed = access
+      .authorize(ExecutionContext.root().newUnitOfWork("test"), user, matched)
+      .catch((error: unknown) => error)
+      .finally(settled);
+    await time.advance(14_999);
+    expect([settled.mock.calls.length, signal?.aborted]).toEqual([0, false]);
+    await time.advance(1);
+    resolve(true);
+
+    expect(await failed).toMatchObject({
+      message: "the authorizer failed",
+      cause: { message: "the authorizer timed out after 15000 ms" },
+    });
+    expect([signal?.aborted, time.pendingSleeps]).toEqual([true, 0]);
   });
 });
 
