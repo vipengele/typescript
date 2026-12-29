@@ -237,8 +237,10 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `OPTIONS`, both decorator dialects), `handler(method, path, fn)`, `catchAll`, `liveness` and
     `readiness` checks, `maxBodyBytes` (1 MiB by default), `logger` and `tracing`; `build()` throws `HttpServerStartupError`
     (`httpserver.startup`) listing every problem of the documents and handlers, among them an `unbounded_schema`
-    for each schema of a parameter or a JSON request body with the type `string` and no `maxLength`, or `array`
-    and no `maxItems` (an `enum`, a `const` or, for an array, `items: false` bounds it too), unless
+    for each schema of a parameter or a JSON request body with the type `string` or a `pattern`
+    and no `maxLength`, with the type `array`, or no type and a keyword for items, and no `maxItems`, or with a
+    `patternProperties` and no `propertyNames` that bounds the names (an `enum`, a `const` or, for an array,
+    `items: false` bounds it too), unless
     `allowUnboundedSchemas()` is called, and builder misuse is
     `HttpServerConfigError` (`httpserver.config`). `handle({ method, target, headers, body, waitUntil })` is what
     a host adapter calls. A handler takes an `ExecutionContext` and the request, whose declared parameters

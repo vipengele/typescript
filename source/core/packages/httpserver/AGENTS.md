@@ -24,8 +24,8 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 
 - `src/document/` reads and checks the documents; `src/errors/` holds the errors. `walk.ts` finds where a
   document holds schemas, and `@vipengele/ts-core-jsonschema` resolves and compiles them at start-up (ADR-0050).
-  Its `invalid_ref` is an `invalid_document` here. `check-bounds.ts` reports the strings and arrays a caller
-  sends that no `maxLength` or `maxItems` bounds, unless the builder's `allowUnboundedSchemas` is called;
+  Its `invalid_ref` is an `invalid_document` here. `check-bounds.ts` reports the strings, arrays and
+  names for `patternProperties` a caller sends that nothing bounds, unless the builder's `allowUnboundedSchemas` is called;
   `readDocuments` checks them only with `requireBounds`, which the builder passes.
 - `src/parameters/` plans at start-up how each parameter is converted, and converts and judges what a
   request sends. `src/body.ts` reads a request body within `maxBodyBytes`. `src/content.ts` is what both

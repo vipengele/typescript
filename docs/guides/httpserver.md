@@ -220,20 +220,25 @@ HttpServer.builder().maxBodyBytes(5 * 1024 * 1024);
 `build()` refuses a document that lets a caller send a string or an array of any size, with an
 `unbounded_schema` problem at each such schema. In the parameters and the JSON request bodies:
 
-- a schema whose `type` is or lists `string` needs a `maxLength`;
+- a schema whose `type` is or lists `string` needs a `maxLength`, and so does one with a `pattern`, whatever its
+  `type`;
 - one whose `type` is or lists `array` needs a `maxItems`, or `items: false`, which ends the array after its
-  `prefixItems`;
+  `prefixItems`. So does one without a `type` that has `items`, `prefixItems`, `contains`, `uniqueItems` or
+  `unevaluatedItems`;
+- one with `patternProperties` needs a `propertyNames` with a `maxLength`, an `enum` or a `const`;
 - an `enum` or a `const` bounds the value by itself.
 
-Write the bound in the same schema as the `type`: one beside a `$ref`, or in another branch of an `allOf`, does
+Write the bound in the same schema as what needs it: one beside a `$ref`, or in another branch of an `allOf`, does
 not count. Every schema that these lead to is checked, `if` included. Give the `maxLength` in an `if` the value
 it has outside, or a longer string takes the `else`.
 
 Not checked, so nothing but the size of the body or the host's limits bounds them:
 
-- a schema without a `type`, such as `{}` or `{ minLength: 1 }`, which accepts strings and arrays too;
-- what is under `not`, where a bound would let longer values pass;
-- the names of an object's members: a `propertyNames` with a `maxLength` refuses the long ones;
+- a schema without a `type` and without a keyword named above, such as `{}` or `{ minLength: 1 }`, which accepts
+  strings and arrays too;
+- what is under `not`, where a bound would let longer values pass: put the `maxLength` of a `pattern` in there
+  beside the `not`;
+- how many members an object has, and the length of their names where no `patternProperties` matches them;
 - a body that is not JSON, and the schema of a range such as `image/*` that states no rule, so that it takes
   bytes: `type: string` with `format: binary`, for one.
 
@@ -336,10 +341,10 @@ use. Start-up refuses:
 A counted repeat counts as if it were written out: `a{1000}` is a thousand times the size of `a`. For a
 string of 1 MiB, `a+b` takes about 45 ms, `[a-z]{1,64}@` about 1 s and `a{1000}b` about 13 s, in which the
 server answers nobody else. **Keep the `maxLength` beside a pattern with a large counted repeat small.** It is
-checked first, and a text over it is never matched. [Start-up asks for one](#bounds-on-strings-and-arrays) only
-where the schema has `type: string`. Nothing but `maxBodyBytes` bounds the member names that `patternProperties`
-matches, since a `maxLength` in `propertyNames` is checked after them, so keep large counted repeats out of
-those.
+checked first, and a text over it is never matched. The same holds for the `maxLength` in `propertyNames` and the
+names that `patternProperties` matches. [Start-up asks for both](#bounds-on-strings-and-arrays). They bound one
+string or name each: an object with many members is matched once for each, so set a `maxProperties` too, or a lower
+`maxBodyBytes`.
 
 ## Health checks
 

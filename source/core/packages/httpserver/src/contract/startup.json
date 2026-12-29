@@ -160,6 +160,42 @@
         }
       }
     },
+    "unboundedPattern": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/a": {
+          "post": {
+            "requestBody": {"content": {"application/json": {"schema": {"properties": {"code": {"pattern": "^a$"}}}}}},
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    },
+    "unboundedItems": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/a": {
+          "post": {
+            "requestBody": {"content": {"application/json": {"schema": {"items": {"type": "integer"}}}}},
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    },
+    "unboundedNames": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/a": {
+          "post": {
+            "requestBody": {"content": {"application/json": {"schema": {"type": "object", "patternProperties": {"^x-": {}}}}}},
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
+    },
     "bounded": {
       "openapi": "3.1.0",
       "info": {"title": "contract", "version": "1"},
@@ -172,7 +208,12 @@
               {"name": "t", "in": "query", "schema": {"type": "array", "prefixItems": [{"type": "integer"}], "items": false}},
               {"name": "u", "in": "query", "schema": {"minLength": 1}}
             ],
-            "requestBody": {"content": {"text/plain": {"schema": {"type": "string"}}}},
+            "requestBody": {
+              "content": {
+                "text/plain": {"schema": {"type": "string"}},
+                "application/json": {"schema": {"patternProperties": {"^x-": {}}, "propertyNames": {"maxLength": 40}}}
+              }
+            },
             "responses": {
               "200": {
                 "description": "ok",
@@ -298,7 +339,25 @@
       "startup": {"problems": ["unbounded_schema"]}
     },
     {
-      "name": "strings and arrays need no bound with an enum, a const or no further items, without a type, in a body that is not JSON and in a response",
+      "name": "a pattern of a request without a type or a maxLength fails",
+      "documents": ["unboundedPattern"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["unbounded_schema"]}
+    },
+    {
+      "name": "the items of a request without a type or a maxItems fail",
+      "documents": ["unboundedItems"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["unbounded_schema"]}
+    },
+    {
+      "name": "patternProperties of a request without a bound on the names in propertyNames fails",
+      "documents": ["unboundedNames"],
+      "catchAll": {"respond": {"status": 204}},
+      "startup": {"problems": ["unbounded_schema"]}
+    },
+    {
+      "name": "a request needs no bound on strings and arrays with an enum, a const or no further items, on bounded names, on a string without a type or a pattern and in a body that is not JSON, nor a response",
       "documents": ["bounded"],
       "catchAll": {"respond": {"status": 200, "contentType": "application/json", "body": "[\"a\"]"}},
       "request": {"method": "POST", "target": "/a"},

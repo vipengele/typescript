@@ -6,12 +6,12 @@ type Json = { [name: string]: unknown };
 const string = { type: "string" };
 const array = { type: "array" };
 
-/** The unbounded schemas of a document as "pointer: the missing keyword", those of `at` without its pointer. */
+/** The unbounded schemas of a document as "pointer: the keyword that would bound it", those of `at` without its pointer. */
 function unbounded(members: Json, at = ""): string[] {
   const document = { openapi: "3.1.0", info: { title: "t", version: "1" }, ...members };
   return readDocuments([document], { requireBounds: true })
     .problems.filter(({ kind }) => kind === "unbounded_schema")
-    .map(({ pointer, message }) => `${pointer.replace(at, "")}: ${/maxLength|maxItems/.exec(message)?.[0]}`);
+    .map(({ pointer, message }) => `${pointer.replace(at, "")}: ${/propertyNames|maxLength|maxItems/.exec(message)?.[0]}`);
 }
 
 const operation = (post: Json, components: Json = {}) => ({ paths: { "/a": { post } }, components });
@@ -34,33 +34,58 @@ describe("a schema of what a caller sends", () => {
     ["a const, null too", { type: ["string", "null"], const: null }, []],
     ["a list of first items with no others", { ...array, prefixItems: [true], items: false }, []],
     ["other types", { type: ["object", "integer", "null"] }, []],
-    ["no type", { minLength: 1, items: {} }, []],
+    ["no type nor a keyword that costs with the size", { minLength: 1, minItems: 1, format: "uuid" }, []],
+    ["a pattern without a type", { pattern: "a" }, [": maxLength"]],
+    ["a pattern beside another type", { type: "integer", pattern: "a" }, [": maxLength"]],
+    ["a bounded pattern without a type", { pattern: "a", maxLength: 5 }, []],
+    ["a pattern beside an enum", { pattern: "a", enum: ["a"] }, []],
+    ["a pattern beside a const", { pattern: "a", const: "a" }, []],
+    ["items without a type", { items: {} }, [": maxItems"]],
+    ["first items without a type", { prefixItems: [true] }, [": maxItems"]],
+    ["contains without a type", { contains: true }, [": maxItems"]],
+    ["uniqueItems without a type", { uniqueItems: true }, [": maxItems"]],
+    ["unevaluatedItems without a type", { unevaluatedItems: false }, [": maxItems"]],
+    ["bounded items without a type", { items: {}, maxItems: 5 }, []],
+    ["items beside an enum", { items: {}, enum: [[1]] }, []],
+    ["first items with no others, without a type", { prefixItems: [true], items: false }, []],
+    ["items beside a type that is no array", { type: "integer", items: {} }, []],
+    ["names matched by a pattern", { type: "object", patternProperties: { a: true } }, [": propertyNames"]],
+    ["names matched before nothing bounds them", { patternProperties: { a: true }, propertyNames: { minLength: 1 } }, [": propertyNames"]],
+    ["names of any length", { patternProperties: { a: true }, propertyNames: true }, [": propertyNames"]],
+    ["names with a maxLength", { patternProperties: { a: true }, propertyNames: { maxLength: 5 } }, []],
+    ["names of an enum", { patternProperties: { a: true }, propertyNames: { enum: ["a"] } }, []],
+    ["names of a const", { patternProperties: { a: true }, propertyNames: { const: "a" } }, []],
+    ["no pattern for names", { patternProperties: {} }, []],
+    ["names matched in an object of an enum", { patternProperties: { a: true }, enum: [{ a: 1 }] }, []],
+    ["all of them", { pattern: "a", items: {}, patternProperties: { a: true } }, [": maxLength", ": maxItems", ": propertyNames"]],
     ["a boolean", true, []],
   ])("%s", (_, schema, want) => {
     expect(body(schema)).toEqual(want);
   });
 
   it.each(["allOf", "anyOf", "oneOf", "prefixItems"])("is found in the list of %s", (keyword) => {
-    expect(body({ [keyword]: [true, string] })).toEqual([`/${keyword}/1: maxLength`]);
+    expect(body({ maxItems: 5, [keyword]: [true, string] })).toEqual([`/${keyword}/1: maxLength`]);
   });
 
   it.each([
     ...["if", "then", "else", "items", "contains", "unevaluatedItems", "additionalProperties", "propertyNames"],
     "unevaluatedProperties",
   ])("is found under %s", (keyword) => {
-    expect(body({ if: true, [keyword]: string })).toEqual([`/${keyword}: maxLength`]);
+    expect(body({ if: true, maxItems: 5, [keyword]: string })).toEqual([`/${keyword}: maxLength`]);
   });
 
   it.each(["properties", "patternProperties", "dependentSchemas"])("is found by name in %s", (keyword) => {
-    expect(body({ [keyword]: { "a/b": string } })).toEqual([`/${keyword}/a~1b: maxLength`]);
+    expect(body({ propertyNames: { maxLength: 5 }, [keyword]: { "a/b": string } })).toEqual([`/${keyword}/a~1b: maxLength`]);
   });
 
-  it.each([{ not: string }, { $defs: { S: string } }, { contentSchema: string }, { default: string, examples: [string] }])(
-    "is not one that accepts nothing: %j",
-    (schema) => {
-      expect(body(schema)).toEqual([]);
-    },
-  );
+  it.each([
+    { not: { ...string, pattern: "a", items: {} } },
+    { $defs: { S: string } },
+    { contentSchema: string },
+    { default: string, examples: [string] },
+  ])("is not one that accepts nothing: %j", (schema) => {
+    expect(body(schema)).toEqual([]);
+  });
 
   it("is not bounded by another schema for the same value", () => {
     expect(body({ maxLength: 5, allOf: [string, { maxLength: 5 }] })).toEqual(["/allOf/0: maxLength"]);
@@ -74,7 +99,7 @@ describe("a schema of what a caller sends", () => {
       $defs: { N: { $anchor: "name", ...string } },
     };
 
-    expect(body({ items: { $ref: "node" }, contains: { $ref: "#/components/schemas/Node" } }, { Node })).toEqual([
+    expect(body({ maxItems: 5, items: { $ref: "node" }, contains: { $ref: "#/components/schemas/Node" } }, { Node })).toEqual([
       "/components/schemas/Node/$defs/N: maxLength",
     ]);
   });

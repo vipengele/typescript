@@ -14,11 +14,17 @@ const HOLDERS = [
   ...["allOf", "anyOf", "oneOf", "if", "then", "else", "prefixItems", "items", "contains", "unevaluatedItems"],
   ...["additionalProperties", "propertyNames", "unevaluatedProperties"],
 ];
+/** Those whose cost grows with the number of items, whatever the schema says of the type. */
+const ARRAY_KEYWORDS = ["items", "prefixItems", "contains", "uniqueItems", "unevaluatedItems"];
 
 /**
- * Reports an `unbounded_schema` for each schema that judges what a caller sends and names the type `string`
- * without a `maxLength` or `array` without a `maxItems`. Only the keywords beside `type` count: a bound that
- * another schema states for the same value does not.
+ * Reports an `unbounded_schema` for each schema that judges what a caller sends and has
+ *
+ * - the type `string` or a `pattern` without a `maxLength`,
+ * - the type `array`, or no type and a keyword for items, without a `maxItems`, or
+ * - a `patternProperties` without a bound on the names in `propertyNames`.
+ *
+ * Only the keywords of the same schema count: a bound that another one states for the same value does not.
  */
 export function checkBounds(
   operations: readonly Pick<ReadOperation, "parameters" | "requestBody">[],
@@ -56,17 +62,22 @@ export function checkBounds(
 }
 
 function missingBounds(schema: JsonObject): string[] {
-  const has = (keyword: string) => own(schema, keyword) !== undefined;
+  const has = (keyword: string, of: unknown = schema) => own(of, keyword) !== undefined;
   if (has("enum") || has("const")) {
     return [];
   }
   const types = [own(schema, "type")].flat();
   const missing: string[] = [];
-  if (types.includes("string") && !has("maxLength")) {
+  if ((types.includes("string") || has("pattern")) && !has("maxLength")) {
     missing.push("a string a caller sends needs a maxLength, an enum or a const in the same schema");
   }
-  if (types.includes("array") && !has("maxItems") && own(schema, "items") !== false) {
+  const takesArray = types.includes("array") || (!has("type") && ARRAY_KEYWORDS.some((keyword) => has(keyword)));
+  if (takesArray && !has("maxItems") && own(schema, "items") !== false) {
     missing.push("an array a caller sends needs a maxItems, an enum, a const or items: false in the same schema");
+  }
+  const names = own(schema, "propertyNames");
+  if (named(own(schema, "patternProperties")).length > 0 && !["maxLength", "enum", "const"].some((keyword) => has(keyword, names))) {
+    missing.push("the names patternProperties matches need a propertyNames with a maxLength, an enum or a const in the same schema");
   }
   return missing;
 }
