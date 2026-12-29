@@ -29,7 +29,8 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
   `readDocuments` checks them only with `requireBounds`, which the builder passes.
 - `src/parameters/` plans at start-up how each parameter is converted, and converts and judges what a
   request sends. `src/body.ts` reads a request body within `maxBodyBytes`. `src/content.ts` is what both
-  sides share of media types and JSON bodies.
+  sides share of media types and JSON bodies. `src/rounding.ts` judges a value again with the numbers JavaScript
+  rounds, for both.
 - `src/request-shape.ts` checks a request with those two, and lists every failure of the parameters. A body
   is judged up to its first failure, never with `allErrors`: that would run the patterns of subschemas on a string
   over its `maxLength`. `src/response-shape.ts` checks a response, and stops at the first failure too.
@@ -49,7 +50,8 @@ README is changed in both repositories together, never in one. These copies diff
 `unbounded_schema` rule: its text in the README, its cases in `startup.json`, and the `maxLength` and
 `maxItems` in the documents. They differ too in that one failure of a body is listed: its text in the README
 and the cases with several failures in `bodies.json` and `parameters.json`; and in the text of the README on a
-parameter with more items than a `maxItems`, of which no array is tried. Biome does not format the JSON files.
+parameter with more items than a `maxItems`, of which no array is tried. They differ also in that a number is judged as rounded too: its text in the README
+and the documents `numbers` and their cases in `bodies.json` and `parameters.json`. Biome does not format the JSON files.
 
 - `contract.test.ts` imports each case file by name, so a new one has to be added to its imports and
   its `files` list, or none of its cases runs.

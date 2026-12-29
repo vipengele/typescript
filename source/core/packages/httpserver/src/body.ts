@@ -1,7 +1,6 @@
 import {
-  childrenOf,
   isInexactWholeNumber,
-  type JsonNode,
+  type Judgement,
   judge,
   plainValue,
   pointerOf,
@@ -15,6 +14,7 @@ import type { CompiledSchemas } from "./document/read-documents";
 import { mediaTypeOf } from "./document/walk";
 import { type FieldError, RequestRefusedError } from "./errors";
 import type { ServerRequest } from "./pipeline";
+import { judgeRounded, valuesIn } from "./rounding";
 
 const MAX_DEPTH = 100;
 const MAX_FAILURES = 100;
@@ -159,21 +159,24 @@ function readJsonBody(schema: Schema | undefined, bytes: Uint8Array): ReadBody {
   // Not with `allErrors`, under which a string over its `maxLength` is still matched by the patterns of the subschemas.
   const judgement = schema === undefined ? undefined : judge(schema, read.root);
   if (judgement?.valid === false) {
-    return { value: undefined, failures: judgement.failures.map(({ pointer, message }) => ({ in: "body", path: pointer, message })) };
+    return refusedBy(judgement);
   }
   const failures: FieldError[] = [];
-  const pending: JsonNode[] = [read.root];
-  // The list grows while it is gone through.
-  for (const node of pending) {
+  for (const node of valuesIn(read.root)) {
     if (failures.length >= MAX_FAILURES) {
       break;
     }
     if (node.kind === "number" && isInexactWholeNumber(node.text)) {
       failures.push({ in: "body", path: pointerOf(node), message: "is a whole number too large to be held exactly" });
     }
-    for (const child of childrenOf(node)) {
-      pending.push(child);
-    }
   }
-  return { value: failures.length === 0 ? plainValue(read.root) : undefined, failures };
+  if (failures.length > 0) {
+    return { value: undefined, failures };
+  }
+  const rounded = schema === undefined ? undefined : judgeRounded(schema, read.root);
+  return rounded?.valid === false ? refusedBy(rounded) : { value: plainValue(read.root), failures: [] };
+}
+
+function refusedBy({ failures }: Extract<Judgement, { valid: false }>): ReadBody {
+  return { value: undefined, failures: failures.map(({ pointer, message }) => ({ in: "body", path: pointer, message })) };
 }

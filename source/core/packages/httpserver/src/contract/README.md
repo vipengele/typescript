@@ -139,6 +139,14 @@ those its `$ref` leads to hold nothing but `"type": "string"`, `"format": "binar
 The number types of a language are its own. A whole number that the schema accepts and the type a handler
 asks for cannot hold may be refused with a 400.
 
+A number of a request is judged as it is written, then as a handler gets it. Where 64-bit floating point
+rounds a number of a body or a parameter, the schema has to accept the value with the rounded numbers too:
+`1e-400` is above an `exclusiveMinimum` of 0 and is refused, since it arrives as 0. A refusal then lists the
+first error found in the rounded value. A number is not rounded when its value is the shortest decimal that
+reads as the same 64-bit number, as that of `0.1`, `1.50` and `1e2` is, or the exact value of that number, as
+that of `1152921504606846976` is. A reading of a parameter that is accepted only as written is not accepted,
+and the next one is tried. A request with a number that is rounded so takes at most twice the work.
+
 A refusal lists every error of the parameters, and one error of a body its schema refuses: the first one
 found, after which nothing more of the body is judged. A value that breaks a keyword without subschemas, such
 as `type`, `enum`, `required`, `maxLength` or `maxItems`, is refused before the subschemas beside that keyword

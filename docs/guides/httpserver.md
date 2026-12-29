@@ -206,6 +206,14 @@ otherwise. A number too large to be finite, such as `1e400`, is a 400 in either,
 has the type `string`. Any other number written with an exponent or a fraction, such as `9007199254740993.0`, is
 rounded.
 
+### Rounded numbers
+
+A number is checked as it is written, and where JavaScript rounds it, a second time as the handler gets it. Both
+have to satisfy the schema: `1e-400` is above an `exclusiveMinimum` of 0 but arrives as 0, so it is a 400, and so
+is `0.99999999999999999999` under an `exclusiveMaximum` of 1. Two items that round to the same number are
+duplicates under `uniqueItems`. A parameter whose schema also has the type `string` is then the string. Checking a
+request with a rounded number takes up to twice as long.
+
 ### Body size
 
 `maxBodyBytes(bytes)` sets the largest request body, 1 MiB by default. The body is held in memory whole

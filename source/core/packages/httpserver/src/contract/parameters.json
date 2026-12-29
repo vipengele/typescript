@@ -130,6 +130,21 @@
           }
         }
       }
+    },
+    "numbers": {
+      "openapi": "3.1.0",
+      "info": {"title": "contract", "version": "1"},
+      "paths": {
+        "/numbers": {
+          "get": {
+            "parameters": [
+              {"name": "n", "in": "query", "schema": {"type": "number", "exclusiveMinimum": 0}},
+              {"name": "u", "in": "query", "schema": {"type": "array", "maxItems": 100, "items": {"type": "number"}, "uniqueItems": true}}
+            ],
+            "responses": {"204": {"description": "none"}}
+          }
+        }
+      }
     }
   },
   "cases": [
@@ -379,6 +394,27 @@
           {"in": "body", "path": ""}
         ]
       }
+    },
+    {
+      "name": "a parameter that rounds to its exclusive minimum is refused",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/numbers?n=1e-400"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "n"}]}
+    },
+    {
+      "name": "items that round to the same number are duplicates",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/numbers?u=0.1&u=0.10000000000000000001"},
+      "expect": {"status": 400, "code": "bad_request", "errors": [{"in": "query", "path": "u"}]}
+    },
+    {
+      "name": "a parameter that its schema accepts as written and as rounded is served",
+      "documents": ["numbers"],
+      "catchAll": {"respond": {"status": 204}},
+      "request": {"method": "GET", "target": "/numbers?n=0.10000000000000000001"},
+      "expect": {"status": 204, "operation": "GET /numbers", "catchAll": true}
     }
   ]
 }

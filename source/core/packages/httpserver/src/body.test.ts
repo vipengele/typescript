@@ -346,6 +346,43 @@ describe("the body of a request", () => {
     },
   );
 
+  it.each<[string, Json, string, string]>([
+    ["exclusiveMinimum", { exclusiveMinimum: 0 }, "1e-400", ""],
+    ["exclusiveMaximum", { items: { exclusiveMaximum: 1 } }, "[0.5, 0.99999999999999999999]", "/1"],
+    ["not", { properties: { a: { not: { const: 1 } } } }, '{"a": 1.00000000000000000001}', "/a"],
+    ["oneOf", { oneOf: [{ type: "integer" }, { type: "number" }] }, "1.00000000000000000001", ""],
+    ["uniqueItems", { uniqueItems: true }, "[0.1, 0.10000000000000000001]", ""],
+  ])("fails a number whose rounded value no longer satisfies %s", async (keyword, schema, text, path) => {
+    await expect(sendText(planOf(json(schema)), text)).resolves.toEqual({
+      value: undefined,
+      failures: [{ in: "body", path, message: expect.stringContaining(keyword) }],
+    });
+  });
+
+  it("fails a number that satisfies its schema only as rounded", async () => {
+    await expect(paths(sendText(planOf(json({ const: 1 })), "1.00000000000000000001"))).resolves.toEqual([""]);
+  });
+
+  it("holds the rounded value of a number that satisfies its schema either way", async () => {
+    const plan = planOf(json({ type: ["number", "array", "object"], minimum: 0 }));
+
+    await expect(sendText(plan, "1e-400")).resolves.toEqual({ value: 0, failures: [] });
+    await expect(sendText(plan, '[1.00000000000000000001, {"a": 0.10000000000000000001}]')).resolves.toEqual({
+      value: [1, { a: 0.1 }],
+      failures: [],
+    });
+  });
+
+  it("is judged once when every number is held as written, and twice when one is rounded", async () => {
+    const { plan, matches } = countingMatches({ prefixItems: [{ type: "string", maxLength: 3, pattern: "a" }] });
+
+    // 2^60 is held exactly, although JavaScript prints it with other digits.
+    await expect(paths(sendText(plan, '["a", 1.50, 1e2, 0.1, -0, 1152921504606846976, 1152921504606846976.0]'))).resolves.toEqual([]);
+    expect(matches()).toBe(1);
+    await expect(paths(sendText(plan, '["a", 0.10000000000000000001]'))).resolves.toEqual([]);
+    expect(matches()).toBe(3);
+  });
+
   it("lists at most 100 inexact whole numbers", async () => {
     const text = `[${Array(150).fill("9007199254740993").join()}]`;
 

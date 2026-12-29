@@ -1,7 +1,8 @@
-import { type JsonArray, type JsonNode, judge, plainValue } from "@vipengele/ts-core-jsonschema";
+import { type JsonArray, type JsonNode, type Judgement, judge, plainValue, type Schema } from "@vipengele/ts-core-jsonschema";
 import { own } from "../document/json";
 import type { ParameterLocation } from "../document/walk";
 import type { FieldError } from "../errors";
+import { judgeRounded } from "../rounding";
 import type { ArrayPlan, ParameterPlan } from "./plan";
 import { readingsOf, type TextPlan } from "./readings";
 
@@ -127,7 +128,7 @@ function convert(plan: ParameterPlan, sent: readonly string[]): JsonNode | strin
 
   let refusal: string | undefined;
   for (const candidate of candidatesOf(value, arrays, texts)) {
-    const judgement = judge(value.schema, candidate);
+    const judgement = judgeReading(value.schema, candidate);
     if (judgement.valid) {
       return candidate;
     }
@@ -135,6 +136,12 @@ function convert(plan: ParameterPlan, sent: readonly string[]): JsonNode | strin
   }
   const crowded = arrays.some(({ maxItems }) => texts.length > maxItems);
   return refusal ?? (crowded ? 'does not satisfy "maxItems"' : "is a number out of the range that is read");
+}
+
+/** Judges a reading as written, then with the numbers a handler gets. */
+function judgeReading(schema: Schema, reading: JsonNode): Judgement {
+  const judgement = judge(schema, reading);
+  return judgement.valid ? judgeRounded(schema, reading) : judgement;
 }
 
 /** The values to judge, in their order: the arrays, then what a single text is by itself. */
@@ -159,7 +166,7 @@ function readArray({ prefix, rest }: ArrayPlan, texts: readonly string[]): JsonN
   for (const [token, text] of texts.entries()) {
     const plan = prefix[token] ?? rest;
     const readings = readingsOf(text, plan);
-    const item = readings.find((reading) => judge(plan.schema, reading).valid) ?? readings[0];
+    const item = readings.find((reading) => judgeReading(plan.schema, reading).valid) ?? readings[0];
     if (item === undefined) {
       return undefined;
     }

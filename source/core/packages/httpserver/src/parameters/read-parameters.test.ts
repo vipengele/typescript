@@ -153,6 +153,29 @@ describe("a number that rounds to an integer", () => {
   });
 });
 
+describe("a number with a fraction or an exponent that JavaScript rounds", () => {
+  it("is refused where its rounded value no longer satisfies the schema", () => {
+    expect(valueBy({ type: "number", exclusiveMinimum: 0 }, "1e-400")).toBe(REFUSED);
+    expect(valueBy({ type: "number", exclusiveMaximum: 1 }, "0.99999999999999999999")).toBe(REFUSED);
+    expect(valueBy({ exclusiveMinimum: 0 }, "1e-400")).toBe(REFUSED);
+  });
+
+  it("is the number where the schema accepts both", () => {
+    expect(valueBy({ type: "number", minimum: 0 }, "1e-400")).toBe(0);
+    expect(valueBy(arrayOf({ type: "number" }), "0.10000000000000000001", "2")).toEqual([0.1, 2]);
+  });
+
+  it("is the string where the schema refuses the rounded number and names a string", () => {
+    const schema = { type: ["number", "string"], exclusiveMinimum: 0 };
+    expect(valueBy(schema, "1e-400")).toBe("1e-400");
+    expect(valueBy(arrayOf(schema), "1e-400", "2")).toEqual(["1e-400", 2]);
+  });
+
+  it("is a duplicate of an item that rounds to the same number", () => {
+    expect(valueBy({ ...arrayOf({ type: "number" }), uniqueItems: true }, "0.1", "0.10000000000000000001")).toBe(REFUSED);
+  });
+});
+
 describe("a whole number that JavaScript would round", () => {
   const inexact = "9007199254740993";
 
