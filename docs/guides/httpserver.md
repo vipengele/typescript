@@ -23,7 +23,7 @@ export const document = {
       get: {
         operationId: "listPets",
         parameters: [
-          { name: "tag", in: "query", schema: { type: "array", items: { type: "string" } } },
+          { name: "tag", in: "query", schema: { type: "array", maxItems: 10, items: { type: "string", maxLength: 40 } } },
           { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100 } },
         ],
         responses: {
@@ -69,7 +69,7 @@ export const document = {
         required: ["name"],
         properties: {
           name: { type: "string", minLength: 1, maxLength: 80 },
-          tags: { type: "array", items: { type: "string", maxLength: 40, pattern: "^[a-z]+(-[a-z]+)*$" } },
+          tags: { type: "array", maxItems: 10, items: { type: "string", maxLength: 40, pattern: "^[a-z]+(-[a-z]+)*$" } },
         },
         additionalProperties: false,
       },
@@ -215,6 +215,35 @@ over 100 MB, close to the 128 MB of a Worker. Set a lower limit where the bodies
 HttpServer.builder().maxBodyBytes(5 * 1024 * 1024);
 ```
 
+### Bounds on strings and arrays
+
+`build()` refuses a document that lets a caller send a string or an array of any size, with an
+`unbounded_schema` problem at each such schema. In the parameters and the JSON request bodies:
+
+- a schema whose `type` is or lists `string` needs a `maxLength`;
+- one whose `type` is or lists `array` needs a `maxItems`, or `items: false`, which ends the array after its
+  `prefixItems`;
+- an `enum` or a `const` bounds the value by itself.
+
+Write the bound in the same schema as the `type`: one beside a `$ref`, or in another branch of an `allOf`, does
+not count. Every schema that these lead to is checked, `if` included. Give the `maxLength` in an `if` the value
+it has outside, or a longer string takes the `else`.
+
+Not checked, so nothing but the size of the body or the host's limits bounds them:
+
+- a schema without a `type`, such as `{}` or `{ minLength: 1 }`, which accepts strings and arrays too;
+- what is under `not`, where a bound would let longer values pass;
+- the names of an object's members: a `propertyNames` with a `maxLength` refuses the long ones;
+- a body that is not JSON, and the schema of a range such as `image/*` that states no rule, so that it takes
+  bytes: `type: string` with `format: binary`, for one.
+
+Responses are not checked: the caller does not write them. To start with a document you cannot change, turn the
+check off:
+
+```ts
+HttpServer.builder().allowUnboundedSchemas();
+```
+
 ## Refusing a request
 
 Throw `RequestRefusedError`, as `get` does above. The client gets problem details, whatever the operation
@@ -306,9 +335,11 @@ use. Start-up refuses:
 
 A counted repeat counts as if it were written out: `a{1000}` is a thousand times the size of `a`. For a
 string of 1 MiB, `a+b` takes about 45 ms, `[a-z]{1,64}@` about 1 s and `a{1000}b` about 13 s, in which the
-server answers nobody else. **Put a `maxLength` beside a pattern with a large counted repeat.** It is checked
-first, and a text over it is never matched. Nothing but `maxBodyBytes` bounds the member names that
-`patternProperties` matches, so keep large counted repeats out of those.
+server answers nobody else. **Keep the `maxLength` beside a pattern with a large counted repeat small.** It is
+checked first, and a text over it is never matched. [Start-up asks for one](#bounds-on-strings-and-arrays) only
+where the schema has `type: string`. Nothing but `maxBodyBytes` bounds the member names that `patternProperties`
+matches, since a `maxLength` in `propertyNames` is checked after them, so keep large counted repeats out of
+those.
 
 ## Health checks
 

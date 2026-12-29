@@ -21,7 +21,7 @@ let arrived = 0;
 const ok = { responses: { 200: { description: "ok" } } };
 const answering = (mediaType) => ({ responses: { 200: { description: "ok", content: { [mediaType]: {} } } } });
 const json = answering("application/json");
-const named = { ...json, parameters: [{ name: "name", in: "path", required: true, schema: { type: "string" } }] };
+const named = { ...json, parameters: [{ name: "name", in: "path", required: true, schema: { type: "string", maxLength: 100 } }] };
 
 const server = HttpServer.builder()
   .documents({
@@ -72,7 +72,7 @@ const server = HttpServer.builder()
 // check takes about 500 ms, and /runs says how often the check ran. The outcome is reused for a minute,
 // so a slow machine does not cause a second run.
 let runs = 0;
-const pet = { type: "object", required: ["name"], properties: { name: { type: "string", pattern: "^[A-Z][a-z]+$" }, age: { type: "integer" } } };
+const pet = { type: "object", required: ["name"], properties: { name: { type: "string", maxLength: 100, pattern: "^[A-Z][a-z]+$" }, age: { type: "integer" } } };
 const adding = { ...json, requestBody: { required: true, content: { "application/json": { schema: pet } } } };
 const open = HttpServer.builder()
   .documents({

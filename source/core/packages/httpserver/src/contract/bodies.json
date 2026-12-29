@@ -36,7 +36,7 @@
         },
         "/unique": {
           "post": {
-            "requestBody": {"content": {"application/json": {"schema": {"type": "array", "uniqueItems": true}}}},
+            "requestBody": {"content": {"application/json": {"schema": {"type": "array", "maxItems": 100, "uniqueItems": true}}}},
             "responses": {"204": {"description": "none"}}
           }
         }
@@ -57,7 +57,7 @@
                     "additionalProperties": false,
                     "required": ["name"],
                     "properties": {
-                      "name": {"type": "string"},
+                      "name": {"type": "string", "maxLength": 100},
                       "owner": {
                         "type": "object",
                         "required": ["id"],

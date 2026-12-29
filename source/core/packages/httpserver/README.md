@@ -33,7 +33,7 @@ const document = {
     "/pets/{id}": {
       get: {
         operationId: "getPet",
-        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", maxLength: 40 } }],
         responses: {
           200: {
             description: "The pet.",
@@ -81,6 +81,7 @@ export default toWorker(server);
 | `catchAll(fn)` | Serves every declared operation that has no handler of its own. |
 | `liveness(name, check, options?)`, `readiness(name, check, options?)` | Adds a health check. A name is used once across both. `options.reuseMs` is how long an outcome answers further probes, 1000 by default. |
 | `maxBodyBytes(bytes)` | The largest request body, in bytes: 1 MiB (1048576) by default. A positive safe integer. |
+| `allowUnboundedSchemas()` | Has `build()` accept strings without a `maxLength` and arrays without a `maxItems` in what a caller sends. They are an `unbounded_schema` problem by default. |
 | `logger(logger)` | The logger the records go to, in place of the category `vipengele.httpserver`. |
 | `tracing(tracing)` | What traces the requests, such as `serverTracing()`. |
 | `build()` | Returns the `HttpServer`. |
@@ -110,15 +111,16 @@ with the request that started it and delay other probes.
 | `dynamic_ref`, `external_ref` | A use of `$dynamicRef`, or a `$ref` that leaves its document. |
 | `reserved_path` | A document declares `/livez` or `/readyz`. |
 | `unsupported_style` | A parameter is written in a style other than `simple` (path, header) or `form` (query, cookie), is described by `content`, is an array in a cookie without `explode: false`, has a schema that allows only objects, or can be more than 16 arrays with different items. |
+| `unbounded_schema` | A schema of a parameter or of a JSON request body, or one it leads to, has the type `string` without a `maxLength`, or `array` without a `maxItems`. An `enum`, a `const` and, for an array, `items: false` bound a value too. The [guide](../../../../docs/guides/httpserver.md#bounds-on-strings-and-arrays) has the whole rule. |
 | `missing_handler` | A declared operation has no handler, and there is no `catchAll`. |
 | `unknown_operation`, `duplicate_handler` | A handler names no declared operation, or one that has a handler. |
 
 The schemas of a document are compiled only when it has no `invalid_document` or `external_ref` problem, so their
-`invalid_schema` problems can appear once those are fixed.
+`invalid_schema` and `unbounded_schema` problems can appear once those are fixed.
 
 A pattern is an ECMAScript regular expression with the flag `u`, which refuses an escape such as `\_`. The
 [schema validator's README](../jsonschema/README.md#patterns) lists what else is refused.
-Put a `maxLength` beside one with a large counted repeat
+Keep the `maxLength` beside one with a large counted repeat small
 ([guide](../../../../docs/guides/httpserver.md#patterns)).
 
 A misused builder method throws `HttpServerConfigError` (`code` `httpserver.config`, guard

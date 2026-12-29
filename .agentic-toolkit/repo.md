@@ -236,7 +236,9 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `HttpServer.builder()` takes already parsed `documents`, decorated `controllers` (`GET` through
     `OPTIONS`, both decorator dialects), `handler(method, path, fn)`, `catchAll`, `liveness` and
     `readiness` checks, `maxBodyBytes` (1 MiB by default), `logger` and `tracing`; `build()` throws `HttpServerStartupError`
-    (`httpserver.startup`) listing every problem of the documents and handlers, and builder misuse is
+    (`httpserver.startup`) listing every problem of the documents and handlers, among them an `unbounded_schema`
+    for each schema of a parameter or a JSON request body with the type `string` and no `maxLength`, or `array`
+    and no `maxItems`, unless `allowUnboundedSchemas()` is called, and builder misuse is
     `HttpServerConfigError` (`httpserver.config`). `handle({ method, target, headers, body, waitUntil })` is what
     a host adapter calls. A handler takes an `ExecutionContext` and the request, whose declared parameters
     are converted to their schemas' types and whose body is the value of a JSON one or the bytes of any

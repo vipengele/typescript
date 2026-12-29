@@ -8,8 +8,8 @@ import {
   type Schema,
   type SchemaObject,
 } from "@vipengele/ts-core-jsonschema";
-import { type ContentPlan, isJsonType, matchMedia, planContent, readJsonBytes } from "./content";
-import { type JsonObject, named } from "./document/json";
+import { type ContentPlan, isJsonType, matchMedia, planContent, readJsonBytes, statesRule } from "./content";
+import type { JsonObject } from "./document/json";
 import type { DeclaredOperation } from "./document/operations";
 import type { CompiledSchemas } from "./document/read-documents";
 import { mediaTypeOf } from "./document/walk";
@@ -18,24 +18,6 @@ import type { ServerRequest } from "./pipeline";
 
 const MAX_DEPTH = 100;
 const MAX_FAILURES = 100;
-
-/** The keywords of a schema that say nothing of the bytes of a body, `x-` extensions aside. */
-const ANNOTATIONS = new Set([
-  "$ref",
-  "contentMediaType",
-  "contentEncoding",
-  "title",
-  "description",
-  "example",
-  "examples",
-  "default",
-  "deprecated",
-  "readOnly",
-  "writeOnly",
-  "$comment",
-  "externalDocs",
-  "xml",
-]);
 
 /** How a body of the media type of one content key is taken. */
 type MediaPlan = ContentPlan & {
@@ -67,19 +49,19 @@ export type ReadBody = {
 export function createBodyPlanner(schemas: readonly CompiledSchemas[]): (operation: DeclaredOperation) => BodyPlan | undefined {
   const written = new Map<SchemaObject, JsonObject>(schemas.flatMap((compiled) => Array.from(compiled, ([from, to]) => [to, from])));
 
-  /** Whether the schema, or one its `$ref` leads to, restricts a body. No `$ref` chain of a served document is a cycle. */
-  const statesRule = (schema: Schema | undefined): boolean => {
-    for (let at = schema; at !== undefined && at !== true; at = at.$ref) {
-      if (at === false || !named(written.get(at)).every(isAnnotation)) {
-        return true;
-      }
-    }
-    return false;
-  };
-
   const planMedia = ([key, { schema }]: [string, ContentPlan]): [string, MediaPlan] => [
     key,
-    { schema, takesBytes: !(key.endsWith("/*") && statesRule(schema)) },
+    {
+      schema,
+      takesBytes: !(
+        key.endsWith("/*") &&
+        statesRule(
+          schema,
+          (at) => written.get(at),
+          (at) => at.$ref,
+        )
+      ),
+    },
   ];
 
   return ({ document, requestBody }) =>
@@ -87,16 +69,6 @@ export function createBodyPlanner(schemas: readonly CompiledSchemas[]): (operati
       required: requestBody.required,
       content: new Map(Array.from(planContent(schemas, document, requestBody.content), planMedia)),
     };
-}
-
-function isAnnotation([keyword, value]: [string, unknown]): boolean {
-  if (keyword === "type") {
-    return value === "string";
-  }
-  if (keyword === "format") {
-    return value === "binary";
-  }
-  return ANNOTATIONS.has(keyword) || keyword.startsWith("x-");
 }
 
 /**

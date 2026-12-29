@@ -71,6 +71,7 @@ export class HttpServerBuilder {
   #logger: Logger | undefined;
   #tracing: Tracing | undefined;
   #maxBodyBytes = DEFAULT_MAX_BODY_BYTES;
+  #requireBounds = true;
 
   /** Adds OpenAPI 3.1 documents, each an already parsed object. They are read by `build`. */
   documents(...parsed: unknown[]): this {
@@ -178,6 +179,15 @@ export class HttpServerBuilder {
     return this;
   }
 
+  /**
+   * Has `build` accept a string without a `maxLength` and an array without a `maxItems` in the parameters and
+   * JSON bodies a caller sends. Only `maxBodyBytes` and the host then bound them.
+   */
+  allowUnboundedSchemas(): this {
+    this.#requireBounds = false;
+    return this;
+  }
+
   /** Sets the logger the server writes its records to. */
   logger(logger: Logger): this {
     this.#logger = logger;
@@ -192,7 +202,7 @@ export class HttpServerBuilder {
 
   /** @throws HttpServerStartupError listing every problem of the documents and of the handlers. */
   build(): HttpServer {
-    const read = readDocuments(this.#documents);
+    const read = readDocuments(this.#documents, { requireBounds: this.#requireBounds });
     const problems = [...read.problems, ...checkHandlers(read, this.#handlers, this.#catchAll !== undefined)];
     if (problems.length > 0) {
       throw new HttpServerStartupError(problems);

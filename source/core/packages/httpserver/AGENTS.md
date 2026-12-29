@@ -24,7 +24,9 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 
 - `src/document/` reads and checks the documents; `src/errors/` holds the errors. `walk.ts` finds where a
   document holds schemas, and `@vipengele/ts-core-jsonschema` resolves and compiles them at start-up (ADR-0050).
-  Its `invalid_ref` is an `invalid_document` here.
+  Its `invalid_ref` is an `invalid_document` here. `check-bounds.ts` reports the strings and arrays a caller
+  sends that no `maxLength` or `maxItems` bounds, unless the builder's `allowUnboundedSchemas` is called;
+  `readDocuments` checks them only with `requireBounds`, which the builder passes.
 - `src/parameters/` plans at start-up how each parameter is converted, and converts and judges what a
   request sends. `src/body.ts` reads a request body within `maxBodyBytes`. `src/content.ts` is what both
   sides share of media types and JSON bodies.
@@ -42,7 +44,9 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 The case files and `README.md` in `src/contract/` are copies, byte for byte, of
 `source/httpserver/openapi/testdata/contract/` in the Go repository (`vipengele/go`) at commit
 `518c7935fe4e75252e0afb898df35ec953b0080c`. They are the contract both servers keep, so a case or the
-README is changed in both repositories together, never in one. Biome does not format the JSON files.
+README is changed in both repositories together, never in one. These copies differ from that commit in the
+`unbounded_schema` rule: its text in the README, its cases in `startup.json`, and the `maxLength` and
+`maxItems` in the documents. Biome does not format the JSON files.
 
 - `contract.test.ts` imports each case file by name, so a new one has to be added to its imports and
   its `files` list, or none of its cases runs.

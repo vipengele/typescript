@@ -178,9 +178,26 @@ duplicates.
 | `reserved_path` | A declaration of `/livez` or `/readyz`. |
 | `invalid_schema` | A schema that does not compile. |
 | `unsupported_style` | A parameter serialised in a way that is not converted, or with more than 16 arrays to try. |
+| `unbounded_schema` | A string without a `maxLength`, or an array without a `maxItems`, in what a request sends. |
 | `missing_handler` | A declared operation without a handler, with no `catchAll`. |
 | `unknown_operation` | A handler naming no declared operation. |
 | `duplicate_handler` | A second handler for one operation. |
+
+The bounds are those of the schemas a request is judged by: the schemas of the declared parameters and of the
+request bodies that are JSON, and those they lead to through `$ref`, `allOf`, `anyOf`, `oneOf`, `if`, `then`,
+`else`, `dependentSchemas`, `prefixItems`, `items`, `contains`, `unevaluatedItems`, `properties`,
+`patternProperties`, `additionalProperties`, `propertyNames` and `unevaluatedProperties`. The schemas of a
+response are not checked, nor is `not`, in which a bound would let longer values pass.
+
+- A schema whose `type` is or lists `string` needs a `maxLength`.
+- One whose `type` is or lists `array` needs a `maxItems`, or `"items": false`.
+- One with an `enum` or a `const` needs neither, and one without a `type` is not checked.
+- Only the keywords of the same schema object count: a bound beside a `$ref`, or in another branch of an
+  `allOf`, does not bound the schema that names the type.
+
+Under a media type range only JSON is judged, so its schema is checked where it states a rule. One that states
+none takes bytes, and a bound would be a rule. A server can be configured to start without the bounds; no case
+here does so.
 
 ## What these files leave to each language
 

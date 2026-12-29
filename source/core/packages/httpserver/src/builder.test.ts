@@ -83,6 +83,25 @@ describe("HttpServer.builder", () => {
     },
   );
 
+  it("refuses a string and an array of a request without a bound, unless they are allowed", () => {
+    const schema = { type: "array", items: { type: "string" } };
+    const paths = { "/a": { get: { parameters: [{ name: "q", in: "query", schema }] } } };
+    const builder = HttpServer.builder()
+      .documents({ ...document, paths })
+      .catchAll(respond);
+    const problem = { kind: "unbounded_schema", document: 0 };
+
+    expect(() => builder.build()).toThrow(
+      expect.objectContaining({
+        problems: [
+          expect.objectContaining({ ...problem, pointer: "/paths/~1a/get/parameters/0/schema" }),
+          expect.objectContaining({ ...problem, pointer: "/paths/~1a/get/parameters/0/schema/items" }),
+        ],
+      }),
+    );
+    expect(() => builder.allowUnboundedSchemas().build()).not.toThrow();
+  });
+
   it("leaves a built server as it is when the builder changes", () => {
     const builder = HttpServer.builder().documents(document).handler("GET", "/a", respond).handler("GET", "/b", respond);
     const { definition } = builder.build();

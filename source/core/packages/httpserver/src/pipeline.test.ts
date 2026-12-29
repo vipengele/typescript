@@ -610,17 +610,17 @@ describe("HttpServer.handle", () => {
 });
 
 describe("HttpServer.handle with a request to check", () => {
-  const text = { type: "string" };
+  const text = { type: "string", maxLength: 100 };
   const integer = { type: "integer" };
   const parameter = (place: string, name: string, schema: object) => ({ name, in: place, required: place === "path", schema });
   const operation = {
     parameters: [
-      parameter("path", "tags", { type: "array", items: text }),
+      parameter("path", "tags", { type: "array", maxItems: 100, items: text }),
       parameter("query", "limit", integer),
       parameter("header", "X-Trace", integer),
       parameter("cookie", "seen", { type: "boolean" }),
     ],
-    requestBody: { content: { "application/json": { schema: { type: "array", items: integer } } } },
+    requestBody: { content: { "application/json": { schema: { type: "array", maxItems: 1000, items: integer } } } },
     responses,
   };
   const checked = {

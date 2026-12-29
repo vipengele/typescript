@@ -1,12 +1,30 @@
 /** What the request and the response side share: the media types of a `content`, and a JSON body. */
 import { type ReadRefusal, type ReadResult, readJson, type Schema } from "@vipengele/ts-core-jsonschema";
-import { isObject } from "./document/json";
+import { isObject, type JsonObject, named } from "./document/json";
 import type { DeclaredMediaType } from "./document/operations";
 import type { CompiledSchemas } from "./document/read-documents";
 import { mediaTypeOf } from "./document/walk";
 
 /** A type and a subtype, each a token of RFC 9110, in lower case. */
 const MEDIA_TYPE = /^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+$/;
+
+/** The keywords of a schema that say nothing of the bytes of a body, `x-` extensions aside. */
+const ANNOTATIONS = new Set([
+  "$ref",
+  "contentMediaType",
+  "contentEncoding",
+  "title",
+  "description",
+  "example",
+  "examples",
+  "default",
+  "deprecated",
+  "readOnly",
+  "writeOnly",
+  "$comment",
+  "externalDocs",
+  "xml",
+]);
 
 /** What the body of the media type of one content key is judged by. */
 export type ContentPlan = { readonly schema: Schema | undefined };
@@ -37,6 +55,38 @@ export function matchMedia<T>(content: ReadonlyMap<string, T> | undefined, type:
 /** Whether a body of `type` is read as JSON and checked against its schema. */
 export function isJsonType(type: string): boolean {
   return type === "application/json" || type.endsWith("+json");
+}
+
+/**
+ * Whether a schema, or one its `$ref` leads to, restricts a body. `writtenAs` gives a schema as the document
+ * writes it, and `referred` what its `$ref` leads to.
+ */
+export function statesRule<T extends object>(
+  schema: T | boolean | undefined,
+  writtenAs: (schema: T) => JsonObject | undefined,
+  referred: (schema: T) => T | boolean | undefined,
+): boolean {
+  // The references of a document that is not served can be a cycle.
+  const seen = new Set<T>();
+  let at = schema;
+  while (typeof at === "object" && !seen.has(at)) {
+    seen.add(at);
+    if (!named(writtenAs(at)).every(isAnnotation)) {
+      return true;
+    }
+    at = referred(at);
+  }
+  return at === false;
+}
+
+function isAnnotation([keyword, value]: [string, unknown]): boolean {
+  if (keyword === "type") {
+    return value === "string";
+  }
+  if (keyword === "format") {
+    return value === "binary";
+  }
+  return ANNOTATIONS.has(keyword) || keyword.startsWith("x-");
 }
 
 export type ReadBytes = ReadResult | { readonly ok: false; readonly reason: ReadRefusal | "not-utf8" };
