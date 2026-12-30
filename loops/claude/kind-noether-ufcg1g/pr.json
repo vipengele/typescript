@@ -4398,17 +4398,474 @@
     }
   ],
   "created": "2026-12-30T04:29:37Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": {
+        "head": "8db5531e4bc8891a490dd402d9ea84aa883d0725",
+        "time": "2026-12-30T04:42:28Z"
+      },
+      "accepted_by": "Accept (Recommended)",
+      "category": "correctness:architecture-invariant",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:architecture-invariant",
+        "failure_scenario": "The next adapter or platform behaviour is judged against the new wording, which allows lifecycle and connection policy in each adapter. The drain rules in `source/core/packages/httpserver/src/fastify/hosted-service.ts` (which requests are answered, which are closed unanswered, which answer announces the close) then exist only in the Fastify adapter, and another Node adapter would have to repeat them or would differ, which the base invariant exists to prevent.",
+        "fingerprint": "429b89652abe",
+        "issue": "The change breaks a stated invariant and rewrites it to match. At the base, docs/ARCHITECTURE.md says \"every rule of the server is in the core of `httpserver`, and a host adapter only translates requests and responses\". `fastify/hosted-service.ts` now binds the port, tracks connections, decides which are closed, and sets `Connection: close` on answers. The invariant is loosened to rules \"about a request\", and ADRs 0044 and 0047 are edited the same way. review-notes/architecture.md makes such a rewrite a finding for the owner to confirm.",
+        "origin": "introduced",
+        "path": "docs/ARCHITECTURE.md",
+        "reviewed_head": "cdc000dc334c0555c3516be8db378d0f72fa7b74",
+        "roots": [
+          5094295154
+        ],
+        "severity": "AMBER",
+        "start_line": 85
+      },
+      "fingerprint": "429b89652abe",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": null,
+      "issue": null,
+      "line": 85,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 1,
+      "path": "docs/ARCHITECTURE.md",
+      "reachable_by": null,
+      "reason": "The owner accepts the loosened adapter invariant.",
+      "risk": "Lifecycle and connection policy may now live in each adapter and differ between them.",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:denial-of-service",
+      "commit": "9f2c0cfe11716b0514ca58bb6498e532b3e894ef",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:denial-of-service",
+        "failure_scenario": "Input: any network client of the hosted server (`server.on(\"request\")`, hosted-service.ts:31). 1) The client opens one connection and sends GET A to a path whose answer needs some I/O, for example a secured path whose authenticator awaits something. The answer may be a 401. 2) SIGTERM arrives. `drain()` finds the connection busy, keeps it, and sets `Connection: close` on A. 3) Before A's headers are sent, the client pipelines GET B. `announceClose` removes the header from A and sets it on B, so Node does not close after A. 4) Before B is answered the client sends C, and so on, always one request ahead. `exchanges.size === 0` is never reached, so `destroySoon` is never called and `app.close()` stays pending. 5) After 10 seconds (`DEFAULT_GRACE_PERIOD_MS`, host.ts:74) `#force` fails the run. `#stopAll` (service-run.ts:154-163) then calls `stop` on the services added before the HTTP server with `forced` already aborted and does not wait for them, so work they would have drained is cut. The client must get each request in before the last pending answer's headers are sent, so an answer computed without any I/O is hard to keep ahead of.",
+        "fingerprint": "afc37a51343b",
+        "issue": "Once the stop has begun, a request that arrives on a busy connection joins the open exchanges without limit and moves `Connection: close` from the earlier answer to its own. The connection closes only when the set becomes empty, so the client decides when, or whether, its connection drains. A caller who needs no credentials can hold the shutdown until the grace period ends, and the server keeps running handlers for them meanwhile. `run()` then rejects with `host.grace-expired`. The Host's other services, which stop after this one, are only told to close at once and are not waited for, so they lose their graceful drain. The attacker gains influence over another component's shutdown, which sending ordinary requests does not give. On a secured server the known stalled-body hold is not open to such a caller: the body is read only after authorization, and an unread one is discarded for at most 5 seconds. I could not run a reproduction; this is from reading the code.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "reviewed_head": "cdc000dc334c0555c3516be8db378d0f72fa7b74",
+        "roots": [
+          5094295161
+        ],
+        "severity": "AMBER",
+        "start_line": 37
+      },
+      "fingerprint": "afc37a51343b",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "source/core/packages/httpserver/src/fastify/hosted.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 37,
+      "loses": "A clean stop is denied.",
+      "needs": [
+        {
+          "condition": "A client keeps pipelining through the drain",
+          "line": "source/core/packages/httpserver/src/fastify/hosted-service.ts:35"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+      "reachable_by": "docs/guides/httpserver.md:291",
+      "reason": "Closed by admitting nothing after the stop, one entry per TCP connection, and draining on preClose.",
+      "redesign": true,
+      "redesigned_chain": "c3a899340dcc",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/hosted.node.test.ts",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "performance",
+      "commit": "9f2c0cfe11716b0514ca58bb6498e532b3e894ef",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "performance",
+        "failure_scenario": "A client has one request in flight on an operation that is slow to answer, so its connection survives the drain. After SIGTERM it writes 1 MiB of minimal pipelined GETs of about 27 bytes, some 39,000 requests. None can be answered before the first, so no answer is buffered that would make Node pause the parser, and all stay in `exchanges`. Each `request` event calls `announceClose(exchanges)`, which spreads the Set and visits every response: roughly 750 million visits in total. While they run, no other connection is served, and answers still in flight can be cut when the grace period ends. The count is derived from the code and was not measured.",
+        "fingerprint": "9eaeddebc830",
+        "issue": "Once the server has stopped listening, every new request copies and walks all open exchanges of its connection in `announceClose`. N requests pipelined on one connection behind an unanswered one therefore cost on the order of N squared steps, synchronously on the event loop, during the shutdown in which other clients' answers must still be sent within the grace period. Any remote client can write this input, and it delays or cuts the answers of others, which sending the same bytes before the stop does not do through this code.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "reviewed_head": "cdc000dc334c0555c3516be8db378d0f72fa7b74",
+        "roots": [
+          5094295173
+        ],
+        "severity": "AMBER",
+        "start_line": 37
+      },
+      "fingerprint": "9eaeddebc830",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "source/core/packages/httpserver/src/fastify/hosted.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 37,
+      "loses": "Other answers are delayed or cut.",
+      "needs": [
+        {
+          "condition": "Very many requests pipelined during the drain",
+          "line": "source/core/packages/httpserver/src/fastify/hosted-service.ts:35"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+      "reachable_by": "docs/guides/httpserver.md:291",
+      "reason": "Closed by admitting nothing after the stop, one entry per TCP connection, and draining on preClose.",
+      "redesign": true,
+      "redesigned_chain": "c3a899340dcc",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/hosted.node.test.ts",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "9f2c0cfe11716b0514ca58bb6498e532b3e894ef",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The server listens on `0.0.0.0`, as the guide's example does, on a machine with two addresses A and B. A client binds one source port with address reuse and connects from it to A:3000 and to B:3000, which TCP allows since the 4-tuples differ. It sends a request on the first and nothing on the second. On SIGTERM `busy` holds the shared `address port` string, so the loop skips the second socket. The first request is answered and its connection closes, but the silent one stays open, the server's `close` event never fires, and `stop` hangs until the grace period ends. I found no caller in the tree that does this; any remote client can. It applies to plain HTTP too, where the pairing is not needed.",
+        "fingerprint": "e6654f001c31",
+        "issue": "Busy connections are matched to the others by the remote address and port alone. That pair does not identify a TCP connection: one client address and port can be connected to two local addresses of the server at once. An idle connection that shares its peer with a busy one is taken for the TCP layer of a TLS connection and is not destroyed. Nothing closes it later, because only the end of an exchange on that socket does. The drain then lasts until the Host forces, and `run()` rejects with `host.grace-expired`.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "reviewed_head": "cdc000dc334c0555c3516be8db378d0f72fa7b74",
+        "roots": [
+          5094295178
+        ],
+        "severity": "AMBER",
+        "start_line": 72
+      },
+      "fingerprint": "e6654f001c31",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "source/core/packages/httpserver/src/fastify/hosted.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 72,
+      "loses": "A clean stop is lost.",
+      "needs": [
+        {
+          "condition": "One client address and port on two local addresses",
+          "line": "source/core/packages/httpserver/src/fastify/hosted-service.ts:133"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+      "reachable_by": "docs/guides/httpserver.md:291",
+      "reason": "Closed by admitting nothing after the stop, one entry per TCP connection, and draining on preClose.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/hosted.node.test.ts",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:denial-of-service",
+      "commit": "9f2c0cfe11716b0514ca58bb6498e532b3e894ef",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:denial-of-service",
+        "failure_scenario": "Input: a network client of a server hosted with `host: \"0.0.0.0\"` (the guide's own example, docs/guides/httpserver.md:291) on a machine reachable at two addresses, X and Y. 1) The client binds source port 45671 and connects to X, then connects from the same source port to Y. The two 4-tuples differ, so both connections are accepted. 2) On Y it sends `GET / HTTP/1.1\\r\\nHo` and stops. On X it sends a complete GET. 3) SIGTERM arrives while X's request is in flight. `busy` holds \"<client> 45671\", so the loop skips Y although it has no exchange. 4) X is answered and closed. Y has no exchange whose end could close it, and Node's header timeout no longer runs, so `server.close()` stays pending until the grace period expires and the Host forces. NAT that reuses a source port for two destinations can produce the same collision without an attacker.",
+        "fingerprint": "6dcb190710f3",
+        "issue": "A connection without an open exchange is spared at the stop when any busy connection has the same remote address and port. That pair does not identify a TCP connection: on a server bound to a wildcard address, two connections from one remote address and port to two different local addresses are both valid. The spared connection is never looked at again, because its close is tied only to its own exchanges. If its headers are incomplete, or its TLS handshake is unfinished, nothing closes it before the Host forces, since `headersTimeout` stops applying once the server closes. A caller without credentials can therefore hold the drain to the end of the grace period, which makes `run()` reject and cuts the graceful drain of the services stopped after this one. It also breaks the documented promise that such a connection is closed at the stop. I could not run a reproduction; this is from reading the code.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "reviewed_head": "cdc000dc334c0555c3516be8db378d0f72fa7b74",
+        "roots": [
+          5094295182
+        ],
+        "severity": "AMBER",
+        "start_line": 74
+      },
+      "fingerprint": "6dcb190710f3",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "source/core/packages/httpserver/src/fastify/hosted.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 74,
+      "loses": "A clean stop is lost.",
+      "needs": [
+        {
+          "condition": "One client address and port on two local addresses",
+          "line": "source/core/packages/httpserver/src/fastify/hosted-service.ts:133"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+      "reachable_by": "docs/guides/httpserver.md:291",
+      "reason": "Closed by admitting nothing after the stop, one entry per TCP connection, and draining on preClose.",
+      "redesign": true,
+      "redesigned_chain": "c3a899340dcc",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/hosted.node.test.ts",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "docs/guides/httpserver.md:204-210",
+        "source/core/packages/httpserver/src/fastify/to-fastify.ts:14-17"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "`fastifyBuilder(server, { serverFactory })` is hosted, which the option type permits since it omits only `rewriteUrl`, `return503OnClosing` and `handlerTimeout`. SIGTERM arrives while `start` is still in the DNS lookup or in an `onReady` hook. `stop` sets `stopping`, finds the server not listening, and `app.close()` resolves without closing the factory's server. `start` rejects with the AbortError, which the Host ignores because the service is already `stopping`. ServiceRun `#stopAll` then waits on `hosted.settled` (host/src/service-run.ts:160), which follows `done` and never settles, until the grace period ends and `run()` rejects with `host.grace-expired` instead of resolving. I found no caller in the tree that passes `serverFactory`.",
+        "fingerprint": "1eecfa1f8bdd",
+        "issue": "`done` resolves only on the `close` event of the server. `ToFastifyOptions` still accepts Fastify's `serverFactory`, and as I recall Fastify 5 does not call `server.close()` on a server from a factory that never listened. A stop before the port is bound would then never emit `close`, so `done` never settles and the Host waits out the whole grace period and rejects. I could not read Fastify's source here to confirm that condition.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "reviewed_head": "cdc000dc334c0555c3516be8db378d0f72fa7b74",
+        "roots": [
+          5094295187
+        ],
+        "severity": "AMBER",
+        "start_line": 88
+      },
+      "fingerprint": "1eecfa1f8bdd",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 88,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "A repository search for serverFactory finds no caller, test or document.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+      "reachable_by": null,
+      "reason": "No caller, test or document passes serverFactory.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:denial-of-service",
+      "commit": "9f2c0cfe11716b0514ca58bb6498e532b3e894ef",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:denial-of-service",
+        "failure_scenario": "1. A remote client opens a TCP connection to the hosted port and sends nothing, or only `GET / HTTP/1.1\\r\\nHo`. No credentials are needed.\n2. The application calls `app.close()` on the instance `build()` returned. No production caller exists in the tree; the public API returns the instance, and hosted.node.test.ts:558 covers this use, but with no connection open.\n3. Fastify calls `server.close()`, so `server.listening` becomes false. Node's idle sweep skips connections that have completed no request, and `headersTimeout` stops applying once the server closes. The change's own memory note states both facts.\n4. The connection stays in `connections`. The tracking code closes a socket only when an exchange ends, and this one has none, so the server's `close` event never fires, `done` stays pending and `host.run()` does not return.\n5. On SIGTERM, `stop()` sees `server.listening === false`, skips `drain()` and awaits `app.close()`, which waits on the same connection. Only the forced abort at the end of the grace period destroys it, and `run()` rejects.",
+        "fingerprint": "a4a23de78c9d",
+        "issue": "`stop` closes the connections without an open exchange only while `server.listening` is true. If the application has already closed the instance, a path `done` explicitly supports, `drain()` is skipped. An unauthenticated client holding a connection that has sent nothing, or only part of its headers, then keeps the server from closing. `done` never resolves, and a later SIGTERM waits the whole grace period and makes `run()` reject with `host.grace-expired`. Overlaps with correctness.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "reviewed_head": "cdc000dc334c0555c3516be8db378d0f72fa7b74",
+        "roots": [
+          5094295193
+        ],
+        "severity": "AMBER",
+        "start_line": 128
+      },
+      "fingerprint": "a4a23de78c9d",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "source/core/packages/httpserver/src/fastify/hosted.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 128,
+      "loses": "run() does not settle after the application closes the instance.",
+      "needs": [
+        {
+          "condition": "The application closes the instance itself",
+          "line": "source/core/packages/httpserver/src/fastify/hosted.node.test.ts:558"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+      "reachable_by": "source/core/packages/httpserver/src/fastify/hosted.node.test.ts:558",
+      "reason": "Closed by admitting nothing after the stop, one entry per TCP connection, and draining on preClose.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/hosted.node.test.ts",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "9f2c0cfe11716b0514ca58bb6498e532b3e894ef",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The application calls `app.close()` on the hosted instance, a use covered by hosted.node.test.ts, 'is done once the application closes the instance and its `onClose` hooks have run'. A remote client holds a TCP connection on which it has sent nothing, or only `GET / HTTP/1.1\\r\\nHost: l`. Fastify closes the server, so `server.listening` becomes false, but Node does not close that connection. The server's `close` event does not fire, so `done` stays pending and `run()` does not settle. On SIGTERM the Host calls `stop(forced)`, `server.listening` is false, `drain()` is skipped and `await app.close()` waits on the same connection. Only the end of the grace period (10 s by default) destroys it, and `run()` rejects. The guide promises that a connection without a request in flight is closed at the stop. Not run: the Node behaviour is taken from the change's own memory note.",
+        "fingerprint": "7a1240db6245",
+        "issue": "`stop` drains only while `server.listening` is true. If the application has already called `close()` on the instance `build()` returned, `listening` is false, so `drain()` is skipped and connections without a request in flight are never destroyed. Node's own close leaves connections that have sent nothing or only part of their headers (the memory note added by this change says so, and that `headersTimeout` stops applying). `done` then stays pending, a graceful stop cannot finish, and `run()` rejects with `host.grace-expired` although no request was in flight.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "reviewed_head": "cdc000dc334c0555c3516be8db378d0f72fa7b74",
+        "roots": [
+          5094295200
+        ],
+        "severity": "AMBER",
+        "start_line": 122
+      },
+      "fingerprint": "7a1240db6245",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "source/core/packages/httpserver/src/fastify/hosted.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 122,
+      "loses": "A clean stop is lost.",
+      "needs": [
+        {
+          "condition": "The application closes the instance itself",
+          "line": "source/core/packages/httpserver/src/fastify/hosted.node.test.ts:558"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+      "reachable_by": "source/core/packages/httpserver/src/fastify/hosted.node.test.ts:558",
+      "reason": "Closed by admitting nothing after the stop, one entry per TCP connection, and draining on preClose.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/hosted.node.test.ts",
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "cdc000dc334c0555c3516be8db378d0f72fa7b74",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-30T04:29:37Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "1249e9cfc88bd01454ddeee84df92e3aff0da1c5",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "9f2c0cfe11716b0514ca58bb6498e532b3e894ef",
+        "8db5531e4bc8891a490dd402d9ea84aa883d0725"
+      ],
+      "fingerprints": [
+        "1eecfa1f8bdd",
+        "429b89652abe",
+        "6dcb190710f3",
+        "7a1240db6245",
+        "9eaeddebc830",
+        "a4a23de78c9d",
+        "afc37a51343b",
+        "e6654f001c31"
+      ],
+      "head_after": "8db5531e4bc8891a490dd402d9ea84aa883d0725",
+      "head_before": "cdc000dc334c0555c3516be8db378d0f72fa7b74",
+      "other_commits": [
+        {
+          "commit": "8db5531e4bc8891a490dd402d9ea84aa883d0725",
+          "reason": "Fixes a lydite semgrep thread in a test."
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-30T04:42:46Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
