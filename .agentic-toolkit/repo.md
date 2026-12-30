@@ -267,8 +267,8 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `workerBuilder(server).hostedBy(workerHost).build()`, each with an optional `logger(l)`, run the server under a
     `@vipengele/ts-core-host` Host, an optional peer those two sub-paths import only types from. The logger given
     to the adapter builder wins over the server's, which wins over the Host's. A hosted Fastify server listens on
-    one address of `localhost` unless given a `host`, and when stopped answers every request that has begun to
-    arrive until the Host forces its connections closed (`forceCloseConnections: true` cuts them instead). A
+    one address of `localhost` unless given a `host`, and when stopped answers the requests in flight
+    until the Host forces its connections closed (`forceCloseConnections: true` cuts them instead). A
     hosted Worker answers every request through `host.handle`. `./otel`'s `serverTracing()` opens one server span per
     request, in a new trace linked to the caller's unless `continueTrace` is set, with
     `@opentelemetry/api` an optional peer. Its contract cases in `src/contract/` are

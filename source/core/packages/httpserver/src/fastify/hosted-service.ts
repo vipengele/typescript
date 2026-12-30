@@ -1,7 +1,8 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import type { Service } from "@vipengele/ts-core-host";
 import type { FastifyInstance } from "fastify";
 import { HttpServerConfigError } from "../errors";
-import { drainOnClose } from "./connections";
 
 /** Where a hosted server listens. */
 export type ListenAddress = {
@@ -18,7 +19,28 @@ export function hostedService(app: FastifyInstance, { port, host = "localhost" }
   app.listen = (() => {
     throw new HttpServerConfigError("a hosted server is started by its host: call the `run` of the host");
   }) as typeof app.listen;
-  const closeConnections = drainOnClose(server);
+
+  /** The open connections, over TLS both the TCP one and the TLS one on top, each with the bytes read when it opened. */
+  const connections = new Map<Socket, number>();
+  const track = (socket: Socket): void => {
+    connections.set(socket, socket.bytesRead);
+    socket.once("close", () => connections.delete(socket));
+  };
+  server.on("connection", track);
+  server.on("secureConnection", track);
+  // Node keeps a connection answered after the server has closed open until its keep-alive timeout.
+  server.on("request", ({ socket }: IncomingMessage, response: ServerResponse) => {
+    response.once("close", () => {
+      if (!server.listening) {
+        socket.destroySoon();
+      }
+    });
+  });
+  const destroyAll = (): void => {
+    for (const socket of connections.keys()) {
+      socket.destroy();
+    }
+  };
 
   let stopping = false;
   /** Settles once the port is bound or cannot be. */
@@ -63,11 +85,17 @@ export function hostedService(app: FastifyInstance, { port, host = "localhost" }
       if (server.listening) {
         // Fastify closes it only after the `preClose` hooks.
         server.close();
+        // Node does not count a connection that has sent nothing as idle.
+        for (const [socket, openedAt] of connections) {
+          if (socket.bytesRead === openedAt) {
+            socket.destroy();
+          }
+        }
       }
       if (forced.aborted) {
-        closeConnections();
+        destroyAll();
       } else {
-        forced.addEventListener("abort", closeConnections, { once: true });
+        forced.addEventListener("abort", destroyAll, { once: true });
       }
       await app.close();
     },

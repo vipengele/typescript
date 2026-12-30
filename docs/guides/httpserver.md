@@ -306,12 +306,11 @@ that one: `localhost` is `127.0.0.1` or `::1`, not both.
 On SIGINT, SIGTERM or the failure of a service, the Host drains the server:
 
 - no new connection is accepted, and one without a request is closed;
-- every request whose headers have arrived is answered. A pipelined request that arrives behind one still to be
-  answered can be dropped: the answer before it says `Connection: close`, which tells the client to send it again on
-  another connection;
-- a request whose headers have arrived only in part has 5 seconds from the start of the drain to send the rest, and is
-  then answered. After that its connection is closed, and so is one whose TLS handshake has not ended. The limit is
-  fixed: Node's `headersTimeout` and `requestTimeout` stop applying once the server closes;
+- a request in flight is answered, and its connection is then closed;
+- a request that is sent just as the stop begins, or pipelined behind another, can be dropped, and an answer that is finished but that a slow client has still
+  to read can be cut;
+- a request whose headers have arrived only in part, or a TLS handshake that has not ended, can hold the drain until
+  the end of the grace period: Node's `headersTimeout` and `requestTimeout` stop applying once the server closes;
 - a request body sent only in part holds the drain until the server's [`bodyTimeoutMs`](#body-size-and-time) or
   until the Host forces, whichever comes first;
 - at the end of the grace period, or on a second signal, every connection is closed and `run()` rejects.
