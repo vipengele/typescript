@@ -275,6 +275,9 @@ importers:
       '@types/node':
         specifier: 24.19.5
         version: 24.19.5
+      '@vipengele/ts-core-host':
+        specifier: workspace:*
+        version: link:../host
       '@vipengele/ts-core-http':
         specifier: workspace:*
         version: link:../http

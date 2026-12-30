@@ -4,7 +4,7 @@ A guide to serving an OpenAPI 3.1 document from a Cloudflare Worker or a Fastify
 declares and its two health paths, refuses every request the document does not allow, and turns every
 response the document does not allow into a 500. The
 [package README](../../source/core/packages/httpserver/README.md) is the reference for every option,
-start-up problem and record.
+start-up problem and record. [Under a Host](#under-a-host) runs the server under `@vipengele/ts-core-host`.
 
 **An application on a named host answers 421 to every request until that host is allowed**, its health probes
 included: `.allowedHosts("pets.example.com")`. Only `localhost` and IP literals are served without it. See
@@ -141,7 +141,7 @@ and nothing checks the claim against it.
 
 ## The server
 
-The server is the same on both hosts. `server.ts`:
+The server is the same on both platforms. `server.ts`:
 
 ```ts
 import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
@@ -254,6 +254,85 @@ Keep `requestTimeout` above the server's [`bodyTimeoutMs`](#body-size-and-time),
 server's 408, with problem details and a Request ID. Fastify's default `requestTimeout`, 0, sets no limit on the
 whole request. Node swaps the two limits when `requestTimeout` is below `headersTimeout`, 60 seconds by default:
 the headers then have `requestTimeout`, and the whole request `headersTimeout`.
+
+## Under a Host
+
+[`@vipengele/ts-core-host`](host.md) loads the configuration, sets up logging and starts the Root Context for a
+service. `fastifyBuilder` and `workerBuilder` run the same server under its Host. It is an optional peer:
+
+```sh
+pnpm add @vipengele/ts-core-host
+```
+
+The Host configures logging, so leave the `Logging.configure` line out of `server.ts`. The server's records go
+to the first of these:
+
+1. the logger given to the adapter builder's `logger(logger)`
+2. the logger given to `HttpServer.builder().logger(logger)`
+3. with `hostedBy`, the Host's logger for the category `vipengele.httpserver`
+4. the default provider's logger for that category
+
+### A Node process
+
+`main.ts`:
+
+```ts
+import { Host } from "@vipengele/ts-core-host";
+import { fastifyBuilder } from "@vipengele/ts-core-httpserver/fastify";
+import { server } from "./server";
+
+const host = Host.create({ defaults: { server: { port: 3000 } }, envPrefix: "APP" });
+
+fastifyBuilder(server, { keepAliveTimeout: 10_000 })
+  .hostedBy(host)
+  .listen({ port: host.configuration().server.port, host: "0.0.0.0" })
+  .build();
+
+await host.run();
+```
+
+`build()` returns the Fastify instance and adds it to the Host as the service `http`. `run()` binds the port, and
+the instance's own `listen` throws an `HttpServerConfigError`. `hostedBy` and `listen` go together: one without
+the other throws the same error. `build()` after `run()` throws a `HostError` with code `host.already-running`.
+A port that cannot be bound rejects `run()`.
+
+`listen` takes `{ port, host? }`, and port 0 takes a free one. **`host` is `localhost` unless given, which no
+other machine reaches, so set it in a container.** A name is bound on the first address it resolves to, and only
+that one: `localhost` is `127.0.0.1` or `::1`, not both.
+
+On SIGINT, SIGTERM or the failure of a service, the Host drains the server, and so does the application's own
+`close` of the instance:
+
+- no new connection is accepted, and one without a request in flight is closed;
+- a request whose headers have not fully arrived is closed unanswered, and so is a TLS handshake that has not ended;
+- a request in flight is answered, requests pipelined on one connection each in turn. The last answer says
+  `Connection: close`, unless its headers were already sent, and the connection is closed after it;
+- a request arriving after the stop on an open connection is dropped without being run, and its client sees the
+  connection close. A client that keeps sending may have the connection reset and lose the end of its last answer;
+- an answer that a client is slow to read is sent whole, and holds the drain until it is;
+- a request body sent only in part holds the drain until the server's [`bodyTimeoutMs`](#body-size-and-time) or
+  until the Host forces, whichever comes first. The rest of a body that was answered early is awaited for up to
+  5 seconds;
+- at the end of the Host's grace period, or on a second signal, every connection is closed and `run()` rejects.
+
+Fastify's option `forceCloseConnections: true` cuts the requests in flight instead of answering them.
+
+### A Worker
+
+`worker.ts`:
+
+```ts
+import { Host } from "@vipengele/ts-core-host";
+import { workerBuilder } from "@vipengele/ts-core-httpserver/cloudflare";
+import { server } from "./server";
+
+const host = Host.forWorker({ defaults: {}, envPrefix: "APP" });
+
+export default workerBuilder(server).hostedBy(host).build();
+```
+
+Every request, health probes included, goes through `host.handle` with the Worker's bindings. When set-up
+fails, each is answered 500 and the next one tries again.
 
 ## Hosts and origins
 

@@ -69,6 +69,45 @@ A SIGINT or SIGTERM within 500 ms of the first signal counts as the same signal 
 `npm run`, one Ctrl-C reaches the process twice: from the terminal, and forwarded by npm. The window
 does not extend the grace period: a `gracePeriodMs` below 500 still ends on time.
 
+## An HTTP server
+
+[`@vipengele/ts-core-httpserver`](httpserver.md#under-a-host) puts its server under a Host, so a service writes
+no `Service` of its own for it. `server` is an `HttpServer` the application builds in `server.ts`.
+
+In a Node process, with Fastify:
+
+```ts
+import { Host } from "@vipengele/ts-core-host";
+import { fastifyBuilder } from "@vipengele/ts-core-httpserver/fastify";
+import { server } from "./server";
+
+const host = Host.create({ defaults: { server: { port: 8080 } }, envPrefix: "APP" });
+
+fastifyBuilder(server)
+  .hostedBy(host)
+  .listen({ port: host.configuration().server.port, host: "0.0.0.0" })
+  .build();
+
+await host.run();
+```
+
+Without `host`, the server listens on `localhost`, which no other machine reaches.
+
+In a Cloudflare Worker:
+
+```ts
+import { Host } from "@vipengele/ts-core-host";
+import { workerBuilder } from "@vipengele/ts-core-httpserver/cloudflare";
+import { server } from "./server";
+
+const host = Host.forWorker({ defaults: {}, envPrefix: "APP" });
+
+export default workerBuilder(server).hostedBy(host).build();
+```
+
+The server writes its records to the Host's logger unless it is given one. The
+[server's guide](httpserver.md#under-a-host) has how it drains and what a failed set-up answers.
+
 ## Configuration
 
 A later source wins, key by key:

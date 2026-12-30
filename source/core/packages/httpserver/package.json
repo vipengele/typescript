@@ -62,10 +62,14 @@
   },
   "peerDependencies": {
     "@opentelemetry/api": "^1.9",
+    "@vipengele/ts-core-host": "workspace:^",
     "fastify": "^5"
   },
   "peerDependenciesMeta": {
     "@opentelemetry/api": {
+      "optional": true
+    },
+    "@vipengele/ts-core-host": {
       "optional": true
     },
     "fastify": {
@@ -75,6 +79,7 @@
   "devDependencies": {
     "@opentelemetry/api": "1.10.0",
     "@types/node": "24.19.5",
+    "@vipengele/ts-core-host": "workspace:*",
     "@vipengele/ts-core-http": "workspace:*",
     "fastify": "5.12.10"
   }
