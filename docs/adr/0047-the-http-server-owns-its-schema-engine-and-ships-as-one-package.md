@@ -25,4 +25,4 @@ A library that documents and passes the shared cases would be a reason to revisi
 
 ## One package
 
-The adapters only translate a host's request and response, so nothing third-party separates them any more. One package keeps the core and an adapter at one version and leaves the contract between them internal.
+The adapters hold no rule about a request: they translate a host's request and response and, under a Host, start, drain and stop the platform's server. So nothing third-party separates them any more. One package keeps the core and an adapter at one version and leaves the contract between them internal.
