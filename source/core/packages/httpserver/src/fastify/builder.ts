@@ -37,7 +37,8 @@ export class FastifyBuilder {
    *
    * The Host stops the server by draining it: no new connection is accepted, one without a request in flight is
    * closed, and the requests in flight are answered, the last on each connection with `Connection: close`, until the
-   * Host forces every connection closed. A request whose headers have not fully arrived is closed unanswered, and
+   * Host forces every connection closed. A request arriving after the stop on an open connection is dropped without
+   * being run. The instance's own `close` drains it too. A request whose headers have not fully arrived is closed unanswered, and
    * one whose body has not can hold the drain. A client that is slow to read still gets its whole answer.
    * Fastify's option `forceCloseConnections: true` cuts the requests in flight instead.
    */

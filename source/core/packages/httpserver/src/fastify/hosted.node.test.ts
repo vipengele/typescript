@@ -9,6 +9,7 @@ import { type FastifyBuilder, fastifyBuilder, type ToFastifyOptions } from "./in
 import { selfSigned } from "./tls.test-support";
 
 const { process } = globalThis;
+const { createServer } = process.getBuiltinModule("node:http");
 const net = process.getBuiltinModule("node:net");
 const tls = process.getBuiltinModule("node:tls");
 
@@ -70,9 +71,12 @@ function hostWith({ gracePeriodMs = 5_000 }: { gracePeriodMs?: number } = {}) {
 const portOf = (app: FastifyInstance) => (app.server.address() as { port: number }).port;
 
 /** Runs a hosted server until its port is bound. */
-async function run(answer?: Answer, setUp: { gracePeriodMs?: number; options?: ToFastifyOptions } = {}) {
+async function run(answer?: Answer, setUp: { gracePeriodMs?: number; options?: ToFastifyOptions; host?: string } = {}) {
   const hosting = hostWith(setUp);
-  const app = fastifyBuilder(serverOf(answer).build(), setUp.options).hostedBy(hosting.host).listen(LOCAL).build();
+  const app = fastifyBuilder(serverOf(answer).build(), setUp.options)
+    .hostedBy(hosting.host)
+    .listen({ ...LOCAL, host: setUp.host ?? LOCAL.host })
+    .build();
   const outcome = { settled: false };
   const running = hosting.host.run().finally(() => {
     outcome.settled = true;
@@ -99,6 +103,9 @@ function keep<T extends Socket>(socket: T) {
 }
 
 const connect = (port: number) => keep(net.connect(port, "127.0.0.1"));
+/** A connection to `host` from `localPort`, or from a free port that a second connection can share. */
+const connectFrom = (localPort: number, port: number, host: string) =>
+  keep(net.connect({ port, host, localAddress: "127.0.0.1", localPort }));
 const GET = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
 const answersIn = (received: string) => received.match(/HTTP\/1\.1 200 /g)?.length ?? 0;
 
@@ -201,22 +208,15 @@ describe("a hosted server that is told to stop", () => {
     expect(busy.received).not.toMatch(/keep-alive/i);
   });
 
-  test.each([
-    ["before the stop", true],
-    ["on either side of the stop", false],
-  ])("answers both of two requests pipelined %s, and only the last says `Connection: close`", async (_when, before) => {
+  test("answers both of two requests pipelined before the stop, and only the last says `Connection: close`", async () => {
     const { waiting, answer, release } = held();
     const { terminate, running, port } = await run(answer);
     const pipelined = connect(port);
-    pipelined.socket.write(before ? GET + GET : GET);
-    await expect.poll(() => waiting.length).toBe(before ? 2 : 1);
+    pipelined.socket.write(GET + GET);
+    await expect.poll(() => waiting.length).toBe(2);
 
     terminate();
     await arrive();
-    if (!before) {
-      pipelined.socket.write(GET);
-      await expect.poll(() => waiting.length).toBe(2);
-    }
     const [first] = waiting.splice(0, 1);
     first?.({ body: "first" });
     await expect.poll(() => pipelined.received).toContain("first");
@@ -229,6 +229,77 @@ describe("a hosted server that is told to stop", () => {
     await expect.poll(() => pipelined.closed).toBe(true);
     expect(answersIn(pipelined.received)).toBe(2);
     expect(pipelined.received).toMatch(/"first"[\s\S]*connection: close[\s\S]*"late"\r\n0\r\n\r\n$/i);
+  });
+
+  test("runs no request sent after the stop, and stops although the client keeps sending", async () => {
+    const { waiting, answer, release } = held();
+    const handler = vi.fn(answer);
+    const { terminate, running, port } = await run(handler);
+    const busy = connect(port);
+    busy.socket.write(GET);
+    await expect.poll(() => waiting.length).toBe(1);
+
+    terminate();
+    await arrive();
+    const sending = setInterval(() => busy.socket.write(GET), 5);
+    cleanups.push(() => clearInterval(sending));
+    await arrive();
+    release();
+    await running;
+
+    await expect.poll(() => busy.closed).toBe(true);
+    expect(handler).toHaveBeenCalledOnce();
+    expect(answersIn(busy.received)).toBe(1);
+    expect(busy.received).toMatch(/^connection: close\r$/im);
+  });
+
+  test("runs none of many requests pipelined after the stop behind an answer that has begun", async () => {
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        body = controller;
+      },
+    });
+    const handler = vi.fn(async () => new Response(stream, BYTES));
+    const { terminate, running, port } = await run(handler);
+    const streamed = connect(port);
+    streamed.socket.write(GET);
+    await expect.poll(() => streamed.received).toContain("200 OK");
+
+    terminate();
+    await arrive();
+    const upload = "POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\nbody";
+    streamed.socket.write(GET.repeat(500) + upload.repeat(500));
+    await arrive();
+    body.enqueue(new TextEncoder().encode("the rest"));
+    body.close();
+    await running;
+
+    await expect.poll(() => streamed.closed).toBe(true);
+    expect(handler).toHaveBeenCalledOnce();
+    expect(answersIn(streamed.received)).toBe(1);
+    expect(streamed.received).toMatch(/the rest\r\n0\r\n\r\n$/);
+  });
+
+  test("tells apart two connections from one port of the client to two addresses of the server", async () => {
+    const { waiting, answer, release } = held();
+    const { terminate, running, port } = await run(answer, { host: "0.0.0.0" });
+    const busy = connectFrom(0, port, "127.0.0.1");
+    busy.socket.write(GET);
+    await expect.poll(() => waiting.length).toBe(1);
+    const partial = connectFrom(busy.socket.localPort as number, port, "127.0.0.2");
+    partial.socket.write("GET / HTTP/1.1\r\nHost: local");
+    await expect.poll(() => partial.socket.readyState).toBe("open");
+    await arrive();
+
+    terminate();
+
+    await expect.poll(() => partial.closed).toBe(true);
+    expect([busy.closed, partial.received]).toEqual([false, ""]);
+    release();
+    await running;
+    await expect.poll(() => busy.closed).toBe(true);
+    expect(busy.received).toContain("late");
   });
 
   test("waits for the rest of a body that is still arriving after its early refusal", async () => {
@@ -352,6 +423,55 @@ describe("over TLS", () => {
     expect(busy.received).toContain("late");
   });
 
+  test("tells apart two connections from one port of the client to two addresses of the server", async () => {
+    const { waiting, answer, release } = held();
+    const { terminate, running, port } = await run(answer, { host: "0.0.0.0", options: { https: { key, cert } } });
+    const under = connectFrom(0, port, "127.0.0.1");
+    await expect.poll(() => under.socket.readyState).toBe("open");
+    await arrive();
+    const handshaking = connectFrom(under.socket.localPort as number, port, "127.0.0.2");
+    await expect.poll(() => handshaking.socket.readyState).toBe("open");
+    await arrive();
+    const busy = keep<TLSSocket>(tls.connect({ socket: under.socket, host: "127.0.0.1", ca: cert }));
+    busy.socket.write(GET);
+    await expect.poll(() => waiting.length).toBe(1);
+
+    terminate();
+
+    await expect.poll(() => handshaking.closed).toBe(true);
+    expect(busy.closed).toBe(false);
+    release();
+    await running;
+    await expect.poll(() => busy.closed).toBe(true);
+    expect(busy.received).toContain("late");
+  });
+
+  test("answers the request in flight of a client that reused its port before its old connection was seen to close", async () => {
+    const { waiting, answer, release } = held();
+    const { app, terminate, running, port } = await run(answer, { options: { https: { key, cert } } });
+    // Tracked under the addresses of the connection that follows it, and closed after that one is tracked.
+    const old = new net.Socket();
+    app.server.prependOnceListener("connection", ({ remoteAddress, remotePort, localAddress, localPort }: Socket) => {
+      for (const [name, value] of Object.entries({ remoteAddress, remotePort, localAddress, localPort })) {
+        Object.defineProperty(old, name, { value });
+      }
+      app.server.emit("connection", old);
+      process.nextTick(() => old.destroy());
+    });
+    const busy = secure(port);
+    busy.socket.write(GET);
+    await expect.poll(() => waiting.length).toBe(1);
+
+    terminate();
+    await arrive();
+    expect([old.destroyed, busy.closed]).toEqual([true, false]);
+    release();
+    await running;
+
+    await expect.poll(() => busy.closed).toBe(true);
+    expect(busy.received).toContain("late");
+  });
+
   test("closes a connection amid its handshake", async () => {
     const { terminate, running, port } = await run(undefined, { options: { https: { key, cert } } });
     const handshaking = connect(port);
@@ -383,10 +503,10 @@ describe("over TLS", () => {
 
 describe("the service", () => {
   /** The service `build` adds to a Host, for the test to call as a Host does. */
-  function service(prepare?: (app: FastifyInstance) => void, address = LOCAL) {
+  function service(prepare?: (app: FastifyInstance) => void, address = LOCAL, options?: ToFastifyOptions) {
     const { host } = hostWith();
     const add = vi.spyOn(host, "add");
-    const app = fastifyBuilder(serverOf().build()).hostedBy(host).listen(address).build();
+    const app = fastifyBuilder(serverOf().build(), options).hostedBy(host).listen(address).build();
     prepare?.(app);
     const [added] = add.mock.calls[0] ?? [];
     if (added === undefined) {
@@ -559,6 +679,44 @@ describe("the service", () => {
     await http.done;
 
     expect(closed).toHaveBeenCalledOnce();
+  });
+
+  test("closes the silent connections and those with partial headers when the application closes the instance", async () => {
+    const { app, service: http, root } = service();
+    await http.start(root);
+    const [silent, partial] = [connect(portOf(app)), connect(portOf(app))];
+    partial.socket.write("GET / HTTP/1.1\r\nHost: local");
+    await arrive();
+
+    await app.close();
+
+    await http.done;
+    await expect.poll(() => [silent.closed, partial.closed]).toEqual([true, true]);
+    await expect(http.stop(never)).resolves.toBeUndefined();
+  });
+
+  test("leaves the port closed when the application closes the instance while it is being bound", async () => {
+    const { app, service: http, root } = service();
+    let closed: Promise<void> | undefined;
+    const { listen } = app.server;
+    app.server.listen = ((...args: Parameters<typeof listen>) => {
+      closed = app.close();
+      return listen.apply(app.server, args);
+    }) as typeof listen;
+
+    await http.start(root);
+    await closed;
+
+    await http.done;
+    expect(app.server.listening).toBe(false);
+  });
+
+  test("is done when stopped before it has listened with a server of the application's own", async () => {
+    const { service: http } = service(undefined, LOCAL, { serverFactory: (handler) => createServer(handler) });
+
+    await http.stop(never);
+
+    await expect(http.done).resolves.toBeUndefined();
   });
 
   test("a port in use makes `run` reject and closes the instance", async () => {

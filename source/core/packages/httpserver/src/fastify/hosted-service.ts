@@ -12,6 +12,9 @@ export type ListenAddress = {
   readonly host?: string;
 };
 
+/** The exchanges of a connection that have not ended, by their count, and the answer of the last one admitted. */
+type Connection = { open: number; last: ServerResponse | undefined };
+
 /** The service that listens on `address` with `app`, whose own `listen` throws from here on. */
 export function hostedService(app: FastifyInstance, { port, host = "localhost" }: ListenAddress): Service {
   const { server } = app;
@@ -20,66 +23,93 @@ export function hostedService(app: FastifyInstance, { port, host = "localhost" }
     throw new HttpServerConfigError("a hosted server is started by its host: call the `run` of the host");
   }) as typeof app.listen;
 
-  /** The open connections, over TLS both the TCP one and the TLS one on top, each with its exchanges that have not ended, in order. */
-  const connections = new Map<Socket, Set<ServerResponse>>();
+  let stopping = false;
+  /** Settles once the port is bound or cannot be. */
+  let listening: Promise<unknown> | undefined;
+
+  /** The open connections, each once: over TLS by the TLS socket when its handshake has ended, and by the TCP one until then. */
+  const connections = new Map<Socket, Connection>();
+  /** The TCP sockets by their addresses, which are all that a TLS socket shares with the one under it. */
+  const tcpSockets = new Map<string, Socket>();
   const track = (socket: Socket): void => {
-    connections.set(socket, new Set());
+    connections.set(socket, { open: 0, last: undefined });
     socket.once("close", () => connections.delete(socket));
   };
-  server.on("connection", track);
-  server.on("secureConnection", track);
+  server.on("connection", (socket: Socket) => {
+    const addresses = addressesOf(socket);
+    track(socket);
+    tcpSockets.set(addresses, socket);
+    socket.once("close", () => {
+      // A client can reuse its port before the close of the connection it had is seen.
+      if (tcpSockets.get(addresses) === socket) {
+        tcpSockets.delete(addresses);
+      }
+    });
+  });
+  server.on("secureConnection", (socket: Socket) => {
+    connections.delete(tcpSockets.get(addressesOf(socket)) as Socket);
+    track(socket);
+  });
+
+  const answerers = server.listeners("request");
+  server.removeAllListeners("request");
+  // In place of Fastify's listener, since one beside it could not keep a request from the handler.
   server.on("request", (request: IncomingMessage, response: ServerResponse) => {
-    const { socket } = request;
-    const exchanges = connections.get(socket) as Set<ServerResponse>;
-    exchanges.add(response);
-    if (!server.listening) {
-      announceClose(exchanges);
+    // Left unanswered: its connection closes when the last exchange admitted on it ends.
+    if (stopping) {
+      return;
     }
+    const { socket } = request;
+    const connection = connections.get(socket) as Connection;
+    connection.open += 1;
+    connection.last = response;
     // An early answer closes before the rest of its request has arrived, and an answer can outlast its request.
-    let open = 2;
+    let parts = 2;
     const closed = (): void => {
-      open -= 1;
-      if (open > 0) {
+      parts -= 1;
+      if (parts > 0) {
         return;
       }
-      exchanges.delete(response);
-      // Node keeps a connection answered after the server has closed open until its keep-alive timeout.
-      if (!server.listening && exchanges.size === 0) {
+      connection.open -= 1;
+      // Node keeps a connection open whose answer did not say `Connection: close`.
+      if (stopping && connection.open === 0) {
         socket.destroySoon();
       }
     };
     request.once("close", closed);
     response.once("close", closed);
+    for (const answerer of answerers) {
+      answerer.call(server, request, response);
+    }
   });
-  /** Closes the server and every connection without an open exchange. The others close when their last one ends. */
-  const drain = (): void => {
+
+  /**
+   * Closes the server and every connection without an open exchange. The others close when their last one ends, and
+   * no request is admitted from the call on. A repeated call changes nothing.
+   */
+  const drain = async (): Promise<void> => {
+    stopping = true;
+    // Closing between the call to `listen` and its outcome would leave either undone.
+    await listening?.catch(() => undefined);
     // Node takes a connection for idle whose answer has ended but is not yet written, and would cut it.
     server.closeIdleConnections = () => undefined;
-    // Fastify closes it only after the `preClose` hooks.
     server.close();
-    const busy = new Set<string>();
-    for (const [socket, exchanges] of connections) {
-      if (exchanges.size > 0) {
-        busy.add(peerOf(socket));
-        announceClose(exchanges);
-      }
-    }
-    for (const socket of connections.keys()) {
-      // By peer, which the TCP connection under a TLS one shares with it.
-      if (!busy.has(peerOf(socket))) {
+    for (const [socket, { open, last }] of connections) {
+      if (open === 0) {
         socket.destroy();
+      } else if (!last?.headersSent) {
+        last?.setHeader("Connection", "close");
       }
     }
   };
+  // Runs on every close of the instance, the application's own too, and ahead of the application's hooks.
+  app.addHook("preClose", drain);
   const destroyAll = (): void => {
     for (const socket of connections.keys()) {
       socket.destroy();
     }
   };
 
-  let stopping = false;
-  /** Settles once the port is bound or cannot be. */
-  let listening: Promise<unknown> | undefined;
   let fail!: (error: Error) => void;
   const done = new Promise<void>((resolve, reject) => {
     fail = reject;
@@ -114,12 +144,8 @@ export function hostedService(app: FastifyInstance, { port, host = "localhost" }
       }
     },
     async stop(forced) {
-      stopping = true;
-      // Closing between the call to `listen` and its outcome would leave either undone.
-      await listening?.catch(() => undefined);
-      if (server.listening) {
-        drain();
-      }
+      // Ahead of `app.close`, which waits for the application to be ready before it runs the hook.
+      await drain();
       if (forced.aborted) {
         destroyAll();
       } else {
@@ -130,19 +156,5 @@ export function hostedService(app: FastifyInstance, { port, host = "localhost" }
   };
 }
 
-const peerOf = ({ remoteAddress, remotePort }: Socket): string => `${remoteAddress} ${remotePort}`;
-
-/** Has the last of the exchanges of a connection say `Connection: close`, and no other: Node closes after the one that does. */
-function announceClose(exchanges: ReadonlySet<ServerResponse>): void {
-  const last = [...exchanges].at(-1);
-  for (const response of exchanges) {
-    if (response.headersSent) {
-      continue;
-    }
-    if (response === last) {
-      response.setHeader("Connection", "close");
-    } else {
-      response.removeHeader("Connection");
-    }
-  }
-}
+const addressesOf = ({ remoteAddress, remotePort, localAddress, localPort }: Socket): string =>
+  `${remoteAddress} ${remotePort} ${localAddress} ${localPort}`;

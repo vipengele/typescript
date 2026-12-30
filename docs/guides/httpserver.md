@@ -303,18 +303,20 @@ A port that cannot be bound rejects `run()`.
 other machine reaches, so set it in a container.** A name is bound on the first address it resolves to, and only
 that one: `localhost` is `127.0.0.1` or `::1`, not both.
 
-On SIGINT, SIGTERM or the failure of a service, the Host drains the server:
+On SIGINT, SIGTERM or the failure of a service, the Host drains the server, and so does the application's own
+`close` of the instance:
 
 - no new connection is accepted, and one without a request in flight is closed;
 - a request whose headers have not fully arrived is closed unanswered, and so is a TLS handshake that has not ended;
 - a request in flight is answered, requests pipelined on one connection each in turn. The last answer says
   `Connection: close`, unless its headers were already sent, and the connection is closed after it;
-- a request sent on a connection whose last answer has begun can be dropped;
+- a request arriving after the stop on an open connection is dropped without being run, and its client sees the
+  connection close;
 - an answer that a client is slow to read is sent whole, and holds the drain until it is;
 - a request body sent only in part holds the drain until the server's [`bodyTimeoutMs`](#body-size-and-time) or
   until the Host forces, whichever comes first. The rest of a body that was answered early is awaited for up to
   5 seconds;
-- at the end of the grace period, or on a second signal, every connection is closed and `run()` rejects.
+- at the end of the Host's grace period, or on a second signal, every connection is closed and `run()` rejects.
 
 Fastify's option `forceCloseConnections: true` cuts the requests in flight instead of answering them.
 

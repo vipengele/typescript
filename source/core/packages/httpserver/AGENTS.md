@@ -50,10 +50,12 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
   `Authorizer`, `bearerAuthenticator` and the query keys of `apiKey` schemes. `src/routing/`, `src/health/`,
   `src/problem.ts`, `src/request-context.ts` and `src/access-log.ts` are the rest it calls.
 - `src/cloudflare/` and `src/fastify/` are the host adapters. Each has a `builder.ts` that can put the server
-  under a Host. `src/fastify/hosted-service.ts` is the Hosted Service. Its drain is Node's
-  `server.close()`, with `closeIdleConnections` replaced since it cuts an answer not yet written, and the open
-  exchanges of each connection: one without any is destroyed at the stop, and any other closes when its last
-  exchange ends, which is when both the request and the response have closed. When forced, all are destroyed.
+  under a Host. `src/fastify/hosted-service.ts` is the Hosted Service. The stop fixes what is served: its
+  `request` listener takes the place of Fastify's, which it calls, and admits nothing once the drain has begun.
+  The drain is Node's `server.close()`, with `closeIdleConnections` replaced since it cuts an answer not yet
+  written, and the count of open exchanges of each connection: one without any is destroyed at the stop, and any
+  other closes when its last exchange ends, which is when both the request and the response have closed. It runs
+  from `stop` and from a `preClose` hook, so an `app.close()` drains too. When forced, all are destroyed.
 - `tsup.config.ts` has one entry per export and `package-exports.test.ts` fails when an `exports` key
   and a tsup entry disagree.
 

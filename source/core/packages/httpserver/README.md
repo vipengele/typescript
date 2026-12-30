@@ -127,8 +127,10 @@ export default workerBuilder(server).hostedBy(host).build();
   and the other way round. `host` is `localhost` unless given, which no other machine reaches: set it in a
   container. The Host's `run` starts the server, and the instance's own `listen` throws.
 - A Fastify server that the Host stops answers the requests in flight, the last on each connection with
-  `Connection: close`, and closes every other connection, until the Host forces them all closed. A request whose
-  headers have not fully arrived is closed unanswered, and one whose body has not can hold the stop until then.
+  `Connection: close`, and closes every other connection, until the Host forces them all closed. A request arriving
+  after the stop on an open connection is dropped without being run. A request whose headers have not fully arrived
+  is closed unanswered, and one whose body has not can hold the stop until then. The instance's own `close` drains
+  it the same way.
   `forceCloseConnections: true` cuts the requests in flight instead.
 - A Worker answers every request through `host.handle`, so a failed set-up is a 500 for all of them.
 
