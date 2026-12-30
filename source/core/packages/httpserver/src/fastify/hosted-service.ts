@@ -1,0 +1,75 @@
+import type { Service } from "@vipengele/ts-core-host";
+import type { FastifyInstance } from "fastify";
+import { HttpServerConfigError } from "../errors";
+import { drainOnClose } from "./connections";
+
+/** Where a hosted server listens. */
+export type ListenAddress = {
+  /** The port, or 0 for a free one, which `app.server.address()` then tells. */
+  readonly port: number;
+  /** A name or an IP address: `localhost` unless given, which no other machine reaches. A name is bound on the first address it resolves to. */
+  readonly host?: string;
+};
+
+/** The service that listens on `address` with `app`, whose own `listen` throws from here on. */
+export function hostedService(app: FastifyInstance, { port, host = "localhost" }: ListenAddress): Service {
+  const { server } = app;
+  const listen = app.listen as (options: { port: number; host: string }) => Promise<string>;
+  app.listen = (() => {
+    throw new HttpServerConfigError("a hosted server is started by its host: call the `run` of the host");
+  }) as typeof app.listen;
+  const closeConnections = drainOnClose(server);
+
+  let stopping = false;
+  /** Settles once the port is bound or cannot be. */
+  let listening: Promise<unknown> | undefined;
+  let fail!: (error: Error) => void;
+  const done = new Promise<void>((resolve, reject) => {
+    fail = reject;
+    // The server closes before the `onClose` hooks run, for which a repeated `close` waits too.
+    server.once("close", () => resolve(app.close()));
+  });
+
+  async function bind(): Promise<void> {
+    const { process } = globalThis;
+    // Fastify binds every address of `localhost`, each on a server of its own that the instance does not give out,
+    // so that nothing could drain it.
+    const { address } = await process.getBuiltinModule("node:dns/promises").lookup(host);
+    await app.ready();
+    if (stopping) {
+      throw new DOMException("the server was stopped before its port was bound", "AbortError");
+    }
+    listening = listen.call(app, { port, host: address });
+    await listening;
+    server.on("error", fail);
+  }
+
+  return {
+    name: "http",
+    done,
+    async start() {
+      try {
+        await bind();
+      } catch (error) {
+        // Runs the `onClose` hooks, whose failure `done` has too. A host does not stop a service that failed to start.
+        app.close().catch(() => undefined);
+        throw error;
+      }
+    },
+    async stop(forced) {
+      stopping = true;
+      // Closing between the call to `listen` and its outcome would leave either undone.
+      await listening?.catch(() => undefined);
+      if (server.listening) {
+        // Fastify closes it only after the `preClose` hooks.
+        server.close();
+      }
+      if (forced.aborted) {
+        closeConnections();
+      } else {
+        forced.addEventListener("abort", closeConnections, { once: true });
+      }
+      await app.close();
+    },
+  };
+}

@@ -1,2 +1,4 @@
 // The `./fastify` entry point of the package.
-export { toFastify, type ToFastifyOptions } from "./to-fastify";
+export { type FastifyBuilder, fastifyBuilder } from "./builder";
+export type { ListenAddress } from "./hosted-service";
+export { type ToFastifyOptions, toFastify } from "./to-fastify";

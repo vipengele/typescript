@@ -15,6 +15,9 @@ export type ToFastifyOptions = Omit<FastifyServerOptions, "rewriteUrl" | "return
   readonly https?: HttpsServerOptions | null;
 };
 
+/** The category the server writes under without a logger of its own, here and in the pipeline. */
+export const LOGGER_CATEGORY = "vipengele.httpserver";
+
 /** How much of a request body left unread is discarded, and for how long, before the connection is closed. */
 const DISCARD_BYTES = 16 * 1024 * 1024;
 const DISCARD_MS = 5_000;
@@ -43,7 +46,7 @@ export function toFastify(
   server: Pick<HttpServer, "handle"> & { readonly definition?: Pick<ServerDefinition, "logger"> },
   options?: ToFastifyOptions,
 ): FastifyInstance {
-  const logger = server.definition?.logger ?? Logging.logger("vipengele.httpserver");
+  const logger = server.definition?.logger ?? Logging.logger(LOGGER_CATEGORY);
   const app = fastify({
     ...options,
     // Routing sees this, so no check of Fastify's on a URL applies; the hook reads `originalUrl`.
