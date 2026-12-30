@@ -36,7 +36,8 @@ export class FastifyBuilder {
    * the server writes its records to the Host's.
    *
    * The Host stops the server by draining it: no new connection is accepted, one without a request is closed, and
-   * every request that has begun to arrive is answered, until the Host forces every connection closed. Fastify's option
+   * every request whose headers have arrived, or arrive within 5 seconds, is answered, until the Host forces every
+   * connection closed. A connection whose headers are still in part after that is closed. Fastify's option
    * `forceCloseConnections: true` cuts those requests instead.
    */
   hostedBy(host: NodeHost<unknown>): this {

@@ -10,6 +10,8 @@ import { type FastifyBuilder, fastifyBuilder, type ToFastifyOptions } from "./in
 import { selfSigned } from "./tls.test-support";
 
 const { process } = globalThis;
+// `arrive` waits in real time in a test that holds the timers.
+const realSetTimeout = globalThis.setTimeout;
 const net = process.getBuiltinModule("node:net");
 const tls = process.getBuiltinModule("node:tls");
 
@@ -19,6 +21,7 @@ const BYTES = { headers: { "Content-Type": "application/octet-stream" } };
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   for (const cleanup of cleanups.splice(0).reverse()) {
     await cleanup();
@@ -119,7 +122,10 @@ function held() {
 }
 
 /** Lets the bytes sent to a connection be read by the server. */
-const arrive = () => new Promise((resolve) => setTimeout(resolve, 50));
+const arrive = () => new Promise((resolve) => realSetTimeout(resolve, 50));
+
+/** Has time stand still for the timers set from here on, those of the drain and of the Host, until it is advanced. */
+const holdTime = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
 const caught = (fn: () => unknown): unknown => {
   try {
@@ -213,6 +219,52 @@ describe("a hosted server that is told to stop", () => {
 
     await expect.poll(() => partial.closed).toBe(true);
     expect(partial.received).toMatch(/^HTTP\/1\.1 200 [\s\S]*connection: close/i);
+  });
+
+  test("closes a connection whose headers are still in part at the limit, and stops without being forced", async () => {
+    const { terminate, running, port, outcome } = await run(undefined, { gracePeriodMs: 10_000 });
+    const partial = connect(port);
+    partial.socket.write(GET.slice(0, 20));
+    await arrive();
+
+    holdTime();
+    terminate();
+    await arrive();
+    vi.advanceTimersByTime(4_999);
+    await arrive();
+    expect([partial.closed, outcome.settled]).toEqual([false, false]);
+    vi.advanceTimersByTime(1);
+    await running;
+
+    await expect.poll(() => partial.closed).toBe(true);
+    expect(partial.received).toBe("");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("answers a request in flight at the limit, and then closes without the rest of the one behind it", async () => {
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        body = controller;
+      },
+    });
+    const { terminate, running, port } = await run(async () => new Response(stream, BYTES), { gracePeriodMs: 10_000 });
+    const busy = connect(port);
+    busy.socket.write(GET + GET.slice(0, 20));
+    await expect.poll(() => busy.received).toContain("200 OK");
+
+    holdTime();
+    terminate();
+    await arrive();
+    vi.advanceTimersByTime(5_000);
+    await arrive();
+    expect(busy.closed).toBe(false);
+    body.enqueue(new TextEncoder().encode("the rest"));
+    body.close();
+    await running;
+
+    await expect.poll(() => busy.closed).toBe(true);
+    expect(busy.received).toMatch(/connection: keep-alive[\s\S]*the rest\r\n0\r\n\r\n$/i);
   });
 
   test("answers a request that arrived in part in one write with the whole one before it", async () => {
@@ -488,6 +540,30 @@ describe("over TLS", () => {
     await running;
 
     await expect.poll(() => late.closed).toBe(true);
+  });
+
+  test("answers a request in flight at the limit, and closes a connection still amid its handshake", async () => {
+    const { waiting, answer, release } = held();
+    const { terminate, running, port } = await run(answer, { gracePeriodMs: 10_000, options: { https: { key, cert } } });
+    const [busy, handshaking] = [secure(port), connect(port)];
+    busy.socket.write(GET);
+    handshaking.socket.write(Buffer.from([0x16, 0x03, 0x01, 0x01, 0x00]));
+    await expect.poll(() => waiting.length).toBe(1);
+    await arrive();
+
+    holdTime();
+    terminate();
+    await arrive();
+    expect(handshaking.closed).toBe(false);
+    vi.advanceTimersByTime(5_000);
+    await expect.poll(() => handshaking.closed).toBe(true);
+    await arrive();
+    expect(busy.closed).toBe(false);
+    release();
+    await running;
+
+    await expect.poll(() => busy.closed).toBe(true);
+    expect(busy.received).toContain("late");
   });
 
   test("closes every connection when the stop is forced, one amid its handshake too", async () => {
