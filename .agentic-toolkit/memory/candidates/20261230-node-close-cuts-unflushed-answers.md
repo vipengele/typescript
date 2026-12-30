@@ -1,6 +1,7 @@
 ---
 about: "http.Server close() calls closeIdleConnections, which cuts ended but unflushed answers and skips connections that sent nothing"
-saw: "Building the hosted Fastify drain in ts-core-httpserver on Node 24"
+saw:
+  - source/core/packages/httpserver/src/fastify/hosted-service.ts
 ---
 
 Node's `server.close()` calls the instance's `closeIdleConnections`, which treats a connection whose
