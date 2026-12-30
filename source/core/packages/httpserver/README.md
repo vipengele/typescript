@@ -5,6 +5,7 @@ the operation its document declares, authenticates and authorizes callers of the
 the request and the response against that operation, answers health probes, and refuses everything else.
 It refuses to build when the documents and the handlers disagree. The
 [guide](https://github.com/vipengele/typescript/blob/main/docs/guides/httpserver.md) goes from a document to a running Worker or Fastify instance.
+[`@vipengele/ts-core-host`](https://github.com/vipengele/typescript/blob/main/docs/guides/host.md) can run either.
 
 **An application on a named host answers 421 until that host is given to `allowedHosts`.** Only
 `localhost` and IP literals are served without it.
@@ -18,8 +19,8 @@ ESM only, side-effect free. It runs in Node 24+, the browser and workerd (withou
 | Entry point | What it holds |
 |-------------|---------------|
 | `@vipengele/ts-core-httpserver` | `HttpServer`, the decorators, the request, response and tracing types, the errors and their guards |
-| `@vipengele/ts-core-httpserver/cloudflare` | `toWorker`, for Cloudflare Workers |
-| `@vipengele/ts-core-httpserver/fastify` | `toFastify` and `ToFastifyOptions`, for Node with Fastify, which needs the optional peer `fastify` 5 |
+| `@vipengele/ts-core-httpserver/cloudflare` | `toWorker` and `workerBuilder`, for Cloudflare Workers |
+| `@vipengele/ts-core-httpserver/fastify` | `toFastify`, `fastifyBuilder` and `ToFastifyOptions`, for Node with Fastify, which needs the optional peer `fastify` 5 |
 | `@vipengele/ts-core-httpserver/otel` | `serverTracing`, which needs the optional peer `@opentelemetry/api` |
 
 ## Usage
@@ -95,6 +96,43 @@ Every request goes to the server, its URL as sent, so routes, body parsers and t
 handler (from `onRequest` on) added to the instance never run. `onResponse` and `onRequestAbort` run, and see the
 URL `/`, and so do the application hooks `onReady`, `onListen`, `preClose` and `onClose`. The [guide](https://github.com/vipengele/typescript/blob/main/docs/guides/httpserver.md#fastify)
 has the options, and what Node and Fastify answer before the server sees a request.
+
+## Under a Host
+
+`fastifyBuilder` and `workerBuilder` run the server under a
+[`@vipengele/ts-core-host`](https://github.com/vipengele/typescript/blob/main/docs/guides/host.md) Host, an
+optional peer. The declarations of `./cloudflare` and `./fastify` name its types, so an application that
+type-checks with `skipLibCheck: false` needs it installed even if it calls only `toWorker` or `toFastify`.
+
+```ts
+import { Host } from "@vipengele/ts-core-host";
+import { fastifyBuilder } from "@vipengele/ts-core-httpserver/fastify";
+
+const host = Host.create({ defaults: {}, envPrefix: "APP" });
+fastifyBuilder(server).hostedBy(host).listen({ port: 3000, host: "0.0.0.0" }).build();
+await host.run();
+```
+
+```ts
+import { Host } from "@vipengele/ts-core-host";
+import { workerBuilder } from "@vipengele/ts-core-httpserver/cloudflare";
+
+const host = Host.forWorker({ defaults: {}, envPrefix: "APP" });
+export default workerBuilder(server).hostedBy(host).build();
+```
+
+- Both builders take `logger(logger)`. It wins over the server's `logger`, which wins over the Host's logger for
+  `vipengele.httpserver`. The Host configures logging, so do not call `Logging.configure` beside it.
+- `fastifyBuilder(server, options?)` takes the options of `toFastify`. `hostedBy` needs `listen({ port, host? })`
+  and the other way round. `host` is `localhost` unless given, which no other machine reaches: set it in a
+  container. The Host's `run` starts the server, and the instance's own `listen` throws.
+- A Fastify server that the Host stops answers every request that has begun to arrive, until the Host forces
+  every connection closed. A request sent only in part holds the drain. `forceCloseConnections: true` cuts
+  requests instead.
+- A Worker answers every request through `host.handle`, so a failed set-up is a 500 for all of them.
+
+The [guide](https://github.com/vipengele/typescript/blob/main/docs/guides/httpserver.md#under-a-host) has the
+whole behaviour.
 
 ## The builder
 

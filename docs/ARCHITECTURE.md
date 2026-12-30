@@ -18,6 +18,7 @@ flowchart LR
   ts["ts (umbrella)"] --> openapi["openapi-client"] & http & resilience & redaction & common
   openapi --> http & common
   httpserver --> jsonschema & observability & redaction & common
+  httpserver -. "./cloudflare and ./fastify types only" .-> host
   jsonschema --> common
   http --> resilience & redaction & common
   http -. "./logging only" .-> observability
@@ -40,11 +41,11 @@ flowchart LR
 | `source/core/packages/host` | the **Host**: configuration, logging, the Root Context and **Hosted Service**s, for a Node process or a Worker | `common`, `config`, `observability` |
 | `source/core/packages/openapi-client` | the **OpenAPI Client**: the **API Shape** types, their openapi-typescript adapter and the request builder over an application's `HttpClient` | `common`, `http` |
 | `source/core/packages/jsonschema` | the **Schema Validator**: reading JSON text, compiling JSON Schema 2020-12 and judging by it | `common` |
-| `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, routing, refusals, health, `./cloudflare`, `./fastify` and `./otel` | `common`, `jsonschema`, `redaction`, `observability` |
+| `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, routing, refusals, health, `./cloudflare`, `./fastify` and `./otel` | `common`, `jsonschema`, `redaction`, `observability`; `host` as an optional peer of `./cloudflare` and `./fastify` |
 | `source/core/packages/ts` | re-exports, and no code of its own | `common`, `redaction`, `resilience`, `http`, `openapi-client` |
 
-`@opentelemetry/api` is an optional peer of `http`, `httpserver` and `observability`, and `fastify` of
-`httpserver`. `yaml` is a
+`@opentelemetry/api` is an optional peer of `http`, `httpserver` and `observability`, and `fastify` and
+`host` of `httpserver`. `yaml` is a
 dependency of `config`, and the first third-party runtime dependency in `source/core`. No package has
 another. (ADR 0047)
 

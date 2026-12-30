@@ -262,7 +262,14 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     that hands every request, its URL as sent, to the server, so a route, a body parser or a hook that runs before a
     handler (from `onRequest` on) added to it never runs, while `onResponse` and `onRequestAbort` (which see the URL
     `/`) and the application hooks (`onReady`, `onListen`, `preClose`, `onClose`) do, and the application calls
-    `listen` and `close`; `fastify` (^5) is an optional peer; `./otel`'s `serverTracing()` opens one server span per
+    `listen` and `close`; `fastify` (^5) is an optional peer. `fastifyBuilder(server,
+    options?).hostedBy(nodeHost).listen({ port, host? }).build()` and
+    `workerBuilder(server).hostedBy(workerHost).build()`, each with an optional `logger(l)`, run the server under a
+    `@vipengele/ts-core-host` Host, an optional peer those two sub-paths import only types from. The logger given
+    to the adapter builder wins over the server's, which wins over the Host's. A hosted Fastify server listens on
+    one address of `localhost` unless given a `host`, and when stopped answers every request that has begun to
+    arrive until the Host forces its connections closed (`forceCloseConnections: true` cuts them instead). A
+    hosted Worker answers every request through `host.handle`. `./otel`'s `serverTracing()` opens one server span per
     request, in a new trace linked to the caller's unless `continueTrace` is set, with
     `@opentelemetry/api` an optional peer. Its contract cases in `src/contract/` are
     copied from the Go server and changed in both repositories together. The copies currently differ from the Go
