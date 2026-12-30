@@ -4,7 +4,7 @@ An HTTP server that binds OpenAPI 3.1 documents to handlers. It routes each requ
 the operation its document declares, authenticates and authorizes callers of the secured ones, checks
 the request and the response against that operation, answers health probes, and refuses everything else.
 It refuses to build when the documents and the handlers disagree. The
-[guide](https://github.com/vipengele/typescript/blob/main/docs/guides/httpserver.md) goes from a document to a running Worker.
+[guide](https://github.com/vipengele/typescript/blob/main/docs/guides/httpserver.md) goes from a document to a running Worker or Fastify instance.
 
 **An application on a named host answers 421 until that host is given to `allowedHosts`.** Only
 `localhost` and IP literals are served without it.
@@ -19,6 +19,7 @@ ESM only, side-effect free. It runs in Node 24+, the browser and workerd (withou
 |-------------|---------------|
 | `@vipengele/ts-core-httpserver` | `HttpServer`, the decorators, the request, response and tracing types, the errors and their guards |
 | `@vipengele/ts-core-httpserver/cloudflare` | `toWorker`, for Cloudflare Workers |
+| `@vipengele/ts-core-httpserver/fastify` | `toFastify` and `ToFastifyOptions`, for Node with Fastify, which needs the optional peer `fastify` 5 |
 | `@vipengele/ts-core-httpserver/otel` | `serverTracing`, which needs the optional peer `@opentelemetry/api` |
 
 ## Usage
@@ -78,6 +79,23 @@ const server = HttpServer.builder()
 export default toWorker(server);
 ```
 
+## Fastify
+
+`toFastify(server, options?)` returns a Fastify instance that serves the server a Worker would get from
+`toWorker`. The application calls `listen` and `close`:
+
+```ts
+import { toFastify } from "@vipengele/ts-core-httpserver/fastify";
+
+const app = toFastify(server);
+await app.listen({ port: 3000, host: "0.0.0.0" });
+```
+
+Every request goes to the server, its URL as sent, so routes, body parsers and the hooks that run before a
+handler (from `onRequest` on) added to the instance never run. `onResponse` and `onRequestAbort` run, and see the
+URL `/`, and so do the application hooks `onReady`, `onListen`, `preClose` and `onClose`. The [guide](https://github.com/vipengele/typescript/blob/main/docs/guides/httpserver.md#fastify)
+has the options, and what Node and Fastify answer before the server sees a request.
+
 ## The builder
 
 | Method | Meaning |
@@ -105,7 +123,7 @@ decorator goes outermost, above any decorator that replaces the method: it marks
 receives, so a wrapper made outside it hides the mark, and the operation silently goes to `catchAll`,
 or is a `missing_handler` problem without one.
 
-`server.handle({ method, target, headers, body, waitUntil })` answers one request, as `toWorker` does
+`server.handle({ method, target, headers, body, waitUntil })` answers one request, as `toWorker` and `toFastify` do
 with each. `target` is the request target as the host received it. `waitUntil(work)` keeps `work` alive
 after the request ends: a host that can end a request early must pass it, or a health check run can stop
 with the request that started it and delay other probes.

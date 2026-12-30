@@ -40,10 +40,11 @@ flowchart LR
 | `source/core/packages/host` | the **Host**: configuration, logging, the Root Context and **Hosted Service**s, for a Node process or a Worker | `common`, `config`, `observability` |
 | `source/core/packages/openapi-client` | the **OpenAPI Client**: the **API Shape** types, their openapi-typescript adapter and the request builder over an application's `HttpClient` | `common`, `http` |
 | `source/core/packages/jsonschema` | the **Schema Validator**: reading JSON text, compiling JSON Schema 2020-12 and judging by it | `common` |
-| `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, routing, refusals, health, `./cloudflare` and `./otel` | `common`, `jsonschema`, `redaction`, `observability` |
+| `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, routing, refusals, health, `./cloudflare`, `./fastify` and `./otel` | `common`, `jsonschema`, `redaction`, `observability` |
 | `source/core/packages/ts` | re-exports, and no code of its own | `common`, `redaction`, `resilience`, `http`, `openapi-client` |
 
-`@opentelemetry/api` is an optional peer of `http`, `httpserver` and `observability`. `yaml` is a
+`@opentelemetry/api` is an optional peer of `http`, `httpserver` and `observability`, and `fastify` of
+`httpserver`. `yaml` is a
 dependency of `config`, and the first third-party runtime dependency in `source/core`. No package has
 another. (ADR 0047)
 
@@ -51,8 +52,8 @@ A log call goes from `observability/src/logger/logger.ts` (level, sinks, samplin
 `emit.ts`, which builds, redacts and freezes the **Log Record** and hands it to each **Sink**. A captured
 error goes through the stages of `observability/src/errors/pipeline.ts` to a **Transport**. A request
 goes from `http/src/request-builder.ts` through the sorted filters of `chain.ts` to `dispatch.ts`, the
-only place that sends it. A request to a server goes from a host adapter (`httpserver/src/cloudflare`)
-through the stages of `httpserver/src/pipeline.ts`: context and Request ID, host, origin, CORS preflight,
+only place that sends it. A request to a server goes from a host adapter (`httpserver/src/cloudflare`,
+`httpserver/src/fastify`) through the stages of `httpserver/src/pipeline.ts`: context and Request ID, host, origin, CORS preflight,
 hardening, health, authentication, routing, authorization, request shape, handler, response shape, then the
 access record. The host, origin and CORS stages are in `httpserver/src/boundary`, and authentication and
 authorization in `httpserver/src/security`, which ask the application's **Authenticator** and
