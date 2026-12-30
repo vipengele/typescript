@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.1 - 2026-12-30
+
+### Other changes
+
+- **deps-dev:** bump @opentelemetry/context-async-hooks from 2.12.2 to 3.2.0 in /source/core (#294) (e160626)
+
 ## v0.3.0 - 2026-12-28
 
 ### Breaking changes

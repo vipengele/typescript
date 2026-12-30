@@ -4,6 +4,7 @@ import type { Transform } from "node:stream";
 import { ExecutionContext, REQUEST_ID_HEADER, requestIdKey } from "@vipengele/ts-core-common/execution-context";
 import { type Logger, Logging } from "@vipengele/ts-core-observability/logger";
 import { type FastifyInstance, type FastifyServerOptions, fastify } from "fastify";
+import { LOGGER_CATEGORY } from "../pipeline";
 import type { HttpServer, ServerDefinition } from "../server";
 
 /**
@@ -43,7 +44,7 @@ export function toFastify(
   server: Pick<HttpServer, "handle"> & { readonly definition?: Pick<ServerDefinition, "logger"> },
   options?: ToFastifyOptions,
 ): FastifyInstance {
-  const logger = server.definition?.logger ?? Logging.logger("vipengele.httpserver");
+  const logger = server.definition?.logger ?? Logging.logger(LOGGER_CATEGORY);
   const app = fastify({
     ...options,
     // Routing sees this, so no check of Fastify's on a URL applies; the hook reads `originalUrl`.

@@ -18,6 +18,7 @@ flowchart LR
   ts["ts (umbrella)"] --> openapi["openapi-client"] & http & resilience & redaction & common
   openapi --> http & common
   httpserver --> jsonschema & observability & redaction & common
+  httpserver -. "./cloudflare and ./fastify, by shape only" .-> host
   jsonschema --> common
   http --> resilience & redaction & common
   http -. "./logging only" .-> observability
@@ -40,11 +41,11 @@ flowchart LR
 | `source/core/packages/host` | the **Host**: configuration, logging, the Root Context and **Hosted Service**s, for a Node process or a Worker | `common`, `config`, `observability` |
 | `source/core/packages/openapi-client` | the **OpenAPI Client**: the **API Shape** types, their openapi-typescript adapter and the request builder over an application's `HttpClient` | `common`, `http` |
 | `source/core/packages/jsonschema` | the **Schema Validator**: reading JSON text, compiling JSON Schema 2020-12 and judging by it | `common` |
-| `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, routing, refusals, health, `./cloudflare`, `./fastify` and `./otel` | `common`, `jsonschema`, `redaction`, `observability` |
+| `source/core/packages/httpserver` | the **HTTP server** of OpenAPI **Operation**s: document reading, routing, refusals, health, `./cloudflare`, `./fastify` and `./otel` | `common`, `jsonschema`, `redaction`, `observability`; `host` as an optional peer of `./cloudflare` and `./fastify` |
 | `source/core/packages/ts` | re-exports, and no code of its own | `common`, `redaction`, `resilience`, `http`, `openapi-client` |
 
-`@opentelemetry/api` is an optional peer of `http`, `httpserver` and `observability`, and `fastify` of
-`httpserver`. `yaml` is a
+`@opentelemetry/api` is an optional peer of `http`, `httpserver` and `observability`, and `fastify` and
+`host` of `httpserver`. `yaml` is a
 dependency of `config`, and the first third-party runtime dependency in `source/core`. No package has
 another. (ADR 0047)
 
@@ -79,8 +80,9 @@ authorization in `httpserver/src/security`, which ask the application's **Authen
   `./logger`. (`no-errors-import.node.test.ts` holds the first half)
 - **Invariant:** an HTTP server exposes the Operations of its documents and its health endpoints, and
   nothing else. (ADR 0044)
-- **Invariant:** every rule of the server is in the core of `httpserver`, and a host adapter only
-  translates requests and responses. (ADRs 0044, 0047)
+- **Invariant:** every rule about a request is in the core of `httpserver`. A host adapter translates
+  requests and responses and, under a Host, also starts, drains and stops the platform's server.
+  (ADRs 0044, 0047)
 - **Invariant:** an HTTP server instance starts another run of a health check only when the last one
   settled at least the reuse time ago, or had not settled 3 seconds after it started, whatever the
   number of probes; at most one run is inside its time limit. (ADR 0048)
@@ -96,7 +98,8 @@ authorization in `httpserver/src/security`, which ask the application's **Authen
 - **Invariant:** `config` never reads `process.env` or `process.argv`, and only its `./file` imports
   `yaml`. (ADR 0047, `config/src/file/isolation.node.test.ts` holds the second half)
 - **Invariant:** `host` depends on no server and no **Server Adapter**. An adapter that runs a server
-  under a Host depends on `host`, never the reverse, and the core of `httpserver` depends on neither.
+  under a Host depends on `host`, by the shape of its types alone, never the reverse, and the core of
+  `httpserver` depends on neither.
   (ADR 0047, `adr/0047-a-host-runs-a-service-and-a-worker-host-sets-up-on-its-first-request.md`)
 - **Invariant:** the umbrella lists each name it re-exports, never `export *`. (ADR 0036)
 - **Invariant:** state every copy of a package must share is behind a `Symbol.for` slot on

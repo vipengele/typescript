@@ -1,6 +1,6 @@
 {
   "name": "@vipengele/ts-core-host",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "One host per service that loads its configuration, sets up logging and starts the root context, on Node and on Workers.",
   "keywords": [
     "vipengele",

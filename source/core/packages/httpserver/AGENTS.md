@@ -1,15 +1,16 @@
 # @vipengele/ts-core-httpserver
 
 An HTTP server that binds OpenAPI 3.1 documents to handlers. Entry points: `.` (`HttpServer`, the
-decorators, types and errors), `./cloudflare` (`toWorker`), `./fastify` (`toFastify`) and `./otel`
-(`serverTracing`). The package is published to npm. Run commands from `source/core`
+decorators, types and errors), `./cloudflare` (`toWorker`, `workerBuilder`), `./fastify` (`toFastify`,
+`fastifyBuilder`) and `./otel` (`serverTracing`). The package is published to npm. Run commands from `source/core`
 (`pnpm build`, `pnpm type-check`, `pnpm test`, `pnpm lint`, `pnpm format:check`). ADR-0044,
 ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 
 ## Invariants
 
 - Nothing but the declared operations and the health endpoints is served.
-- Every rule lives in the core; a host adapter only translates a request and a response.
+- Every rule about a request lives in the core. A host adapter translates requests and responses and,
+  under a Host, also starts, drains and stops the platform's server.
 - A host adapter writes its own failures through the server's logger, never the host framework's, which
   would copy an error's properties unredacted.
 - Nothing at module scope or in `build()` draws a random value, starts a timer or calls
@@ -24,8 +25,11 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
   authorizer answers `true`.
 - `@opentelemetry/api` is imported only under `src/otel/`, and the root does not re-export it.
 - `fastify` is an optional peer, imported only under `src/fastify/`, and the root does not re-export it.
+- `@vipengele/ts-core-host` is an optional peer: no shipped source imports it, not even with
+  `import type`, which would stay in the declarations. `src/cloudflare/builder.ts`, `src/fastify/builder.ts` and
+  `src/fastify/hosted-service.ts` declare the part of its types they need, and tests check that the real ones fit.
 - The only dependencies are `@vipengele/ts-core-common`, `-jsonschema`, `-observability` and `-redaction`,
-  resolved through their built `dist/`. Tests also use `-http`.
+  resolved through their built `dist/`. Tests also use `-http` and `-host`.
 
 ## Layout
 
@@ -46,7 +50,13 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
   origin checks and CORS; `src/security/` the authentication and authorization stages, `Authenticator`,
   `Authorizer`, `bearerAuthenticator` and the query keys of `apiKey` schemes. `src/routing/`, `src/health/`,
   `src/problem.ts`, `src/request-context.ts` and `src/access-log.ts` are the rest it calls.
-- `src/cloudflare/` and `src/fastify/` are the host adapters.
+- `src/cloudflare/` and `src/fastify/` are the host adapters. Each has a `builder.ts` that can put the server
+  under a Host. `src/fastify/hosted-service.ts` is the Hosted Service. The stop fixes what is served: its
+  `request` listener takes the place of Fastify's, which it calls, and admits nothing once the drain has begun.
+  The drain is Node's `server.close()`, with `closeIdleConnections` replaced since it cuts an answer not yet
+  written, and the count of open exchanges of each connection: one without any is destroyed at the stop, and any
+  other closes when its last exchange ends, which is when both the request and the response have closed. It runs
+  from `stop` and from a `preClose` hook, so an `app.close()` drains too. When forced, all are destroyed.
 - `tsup.config.ts` has one entry per export and `package-exports.test.ts` fails when an `exports` key
   and a tsup entry disagree.
 
@@ -81,6 +91,8 @@ and the documents `numbers` and their cases in `bodies.json` and `parameters.jso
   untouched.
 - `src/cloudflare/workerd.node.test.ts` runs the built package in the `workerd` binary without
   compatibility flags, and `src/otel/isolation.node.test.ts` bundles the built entry points without
-  `@opentelemetry/api`, as `src/fastify/isolation.node.test.ts` does without `fastify`. All three need `dist/`: `turbo.json` makes `test` depend on `build`.
+  `@opentelemetry/api`, as `src/fastify/isolation.node.test.ts` does without `fastify` and without the Host.
+  `src/cloudflare/hosted.workerd.node.test.ts` runs a hosted Worker in `workerd`. All of these need `dist/`:
+  `turbo.json` makes `test` depend on `build`.
   `src/workerd.test-support.ts` starts `workerd`, and sends it a request with its target and `Host` as
   written, which `fetch` does not.
