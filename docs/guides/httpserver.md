@@ -305,14 +305,15 @@ that one: `localhost` is `127.0.0.1` or `::1`, not both.
 
 On SIGINT, SIGTERM or the failure of a service, the Host drains the server:
 
-- no new connection is accepted, and one without a request is closed;
-- a request in flight is answered, and its connection is then closed;
-- a request that is sent just as the stop begins, or pipelined behind another, can be dropped, and an answer that is finished but that a slow client has still
-  to read can be cut;
-- a request whose headers have arrived only in part, or a TLS handshake that has not ended, can hold the drain until
-  the end of the grace period: Node's `headersTimeout` and `requestTimeout` stop applying once the server closes;
+- no new connection is accepted, and one without a request in flight is closed;
+- a request whose headers have not fully arrived is closed unanswered, and so is a TLS handshake that has not ended;
+- a request in flight is answered, requests pipelined on one connection each in turn. The last answer says
+  `Connection: close`, unless its headers were already sent, and the connection is closed after it;
+- a request sent on a connection whose last answer has begun can be dropped;
+- an answer that a client is slow to read is sent whole, and holds the drain until it is;
 - a request body sent only in part holds the drain until the server's [`bodyTimeoutMs`](#body-size-and-time) or
-  until the Host forces, whichever comes first;
+  until the Host forces, whichever comes first. The rest of a body that was answered early is awaited for up to
+  5 seconds;
 - at the end of the grace period, or on a second signal, every connection is closed and `run()` rejects.
 
 Fastify's option `forceCloseConnections: true` cuts the requests in flight instead of answering them.

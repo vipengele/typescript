@@ -35,9 +35,10 @@ export class FastifyBuilder {
    * Has `host` run the server, as its service `http`. Without a logger given to this builder or to the server's own,
    * the server writes its records to the Host's.
    *
-   * The Host stops the server by draining it: no new connection is accepted, one without a request is closed, and
-   * the requests in flight are answered, until the Host forces every connection closed. A half-sent request can hold
-   * the drain until then. An answer that a slow client has still to read can be cut, and a pipelined request dropped.
+   * The Host stops the server by draining it: no new connection is accepted, one without a request in flight is
+   * closed, and the requests in flight are answered, the last on each connection with `Connection: close`, until the
+   * Host forces every connection closed. A request whose headers have not fully arrived is closed unanswered, and
+   * one whose body has not can hold the drain. A client that is slow to read still gets its whole answer.
    * Fastify's option `forceCloseConnections: true` cuts the requests in flight instead.
    */
   hostedBy(host: NodeHost<unknown>): this {

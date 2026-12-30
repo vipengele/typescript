@@ -20,22 +20,57 @@ export function hostedService(app: FastifyInstance, { port, host = "localhost" }
     throw new HttpServerConfigError("a hosted server is started by its host: call the `run` of the host");
   }) as typeof app.listen;
 
-  /** The open connections, over TLS both the TCP one and the TLS one on top, each with the bytes read when it opened. */
-  const connections = new Map<Socket, number>();
+  /** The open connections, over TLS both the TCP one and the TLS one on top, each with its exchanges that have not ended, in order. */
+  const connections = new Map<Socket, Set<ServerResponse>>();
   const track = (socket: Socket): void => {
-    connections.set(socket, socket.bytesRead);
+    connections.set(socket, new Set());
     socket.once("close", () => connections.delete(socket));
   };
   server.on("connection", track);
   server.on("secureConnection", track);
-  // Node keeps a connection answered after the server has closed open until its keep-alive timeout.
-  server.on("request", ({ socket }: IncomingMessage, response: ServerResponse) => {
-    response.once("close", () => {
-      if (!server.listening) {
+  server.on("request", (request: IncomingMessage, response: ServerResponse) => {
+    const { socket } = request;
+    const exchanges = connections.get(socket) as Set<ServerResponse>;
+    exchanges.add(response);
+    if (!server.listening) {
+      announceClose(exchanges);
+    }
+    // An early answer closes before the rest of its request has arrived, and an answer can outlast its request.
+    let open = 2;
+    const closed = (): void => {
+      open -= 1;
+      if (open > 0) {
+        return;
+      }
+      exchanges.delete(response);
+      // Node keeps a connection answered after the server has closed open until its keep-alive timeout.
+      if (!server.listening && exchanges.size === 0) {
         socket.destroySoon();
       }
-    });
+    };
+    request.once("close", closed);
+    response.once("close", closed);
   });
+  /** Closes the server and every connection without an open exchange. The others close when their last one ends. */
+  const drain = (): void => {
+    // Node takes a connection for idle whose answer has ended but is not yet written, and would cut it.
+    server.closeIdleConnections = () => undefined;
+    // Fastify closes it only after the `preClose` hooks.
+    server.close();
+    const busy = new Set<string>();
+    for (const [socket, exchanges] of connections) {
+      if (exchanges.size > 0) {
+        busy.add(peerOf(socket));
+        announceClose(exchanges);
+      }
+    }
+    for (const socket of connections.keys()) {
+      // By peer, which the TCP connection under a TLS one shares with it.
+      if (!busy.has(peerOf(socket))) {
+        socket.destroy();
+      }
+    }
+  };
   const destroyAll = (): void => {
     for (const socket of connections.keys()) {
       socket.destroy();
@@ -83,14 +118,7 @@ export function hostedService(app: FastifyInstance, { port, host = "localhost" }
       // Closing between the call to `listen` and its outcome would leave either undone.
       await listening?.catch(() => undefined);
       if (server.listening) {
-        // Fastify closes it only after the `preClose` hooks.
-        server.close();
-        // Node does not count a connection that has sent nothing as idle.
-        for (const [socket, openedAt] of connections) {
-          if (socket.bytesRead === openedAt) {
-            socket.destroy();
-          }
-        }
+        drain();
       }
       if (forced.aborted) {
         destroyAll();
@@ -100,4 +128,21 @@ export function hostedService(app: FastifyInstance, { port, host = "localhost" }
       await app.close();
     },
   };
+}
+
+const peerOf = ({ remoteAddress, remotePort }: Socket): string => `${remoteAddress} ${remotePort}`;
+
+/** Has the last of the exchanges of a connection say `Connection: close`, and no other: Node closes after the one that does. */
+function announceClose(exchanges: ReadonlySet<ServerResponse>): void {
+  const last = [...exchanges].at(-1);
+  for (const response of exchanges) {
+    if (response.headersSent) {
+      continue;
+    }
+    if (response === last) {
+      response.setHeader("Connection", "close");
+    } else {
+      response.removeHeader("Connection");
+    }
+  }
 }

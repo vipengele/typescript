@@ -126,9 +126,10 @@ export default workerBuilder(server).hostedBy(host).build();
 - `fastifyBuilder(server, options?)` takes the options of `toFastify`. `hostedBy` needs `listen({ port, host? })`
   and the other way round. `host` is `localhost` unless given, which no other machine reaches: set it in a
   container. The Host's `run` starts the server, and the instance's own `listen` throws.
-- A Fastify server that the Host stops answers the requests in flight, until the Host forces every connection
-  closed. A half-sent request can hold it until then, an answer that a slow client has still to read can be cut, and
-  a pipelined request can be dropped. `forceCloseConnections: true` cuts the requests in flight instead.
+- A Fastify server that the Host stops answers the requests in flight, the last on each connection with
+  `Connection: close`, and closes every other connection, until the Host forces them all closed. A request whose
+  headers have not fully arrived is closed unanswered, and one whose body has not can hold the stop until then.
+  `forceCloseConnections: true` cuts the requests in flight instead.
 - A Worker answers every request through `host.handle`, so a failed set-up is a 500 for all of them.
 
 The [guide](https://github.com/vipengele/typescript/blob/main/docs/guides/httpserver.md#under-a-host) has the

@@ -38,9 +38,17 @@ const serverOf = (answer: Answer = async () => ({ body: "answer" })) =>
             responses: { default: { description: "any", content: { "application/json": {}, "application/octet-stream": {} } } },
           },
         },
+        "/upload": {
+          post: {
+            operationId: "upload",
+            requestBody: { content: { "application/octet-stream": {} } },
+            responses: { default: { description: "any", content: { "application/json": {} } } },
+          },
+        },
       },
     })
-    .handler("GET", "/", answer);
+    .handler("GET", "/", answer)
+    .handler("POST", "/upload", answer);
 
 /** A Host whose signals are sent by hand and whose records are kept. */
 function hostWith({ gracePeriodMs = 5_000 }: { gracePeriodMs?: number } = {}) {
@@ -176,6 +184,133 @@ describe("a hosted server that is told to stop", () => {
     expect(streamed.received).toMatch(/connection: keep-alive[\s\S]*the rest\r\n0\r\n\r\n$/i);
   });
 
+  test("says `Connection: close` in an answer held over the stop", async () => {
+    const { waiting, answer, release } = held();
+    const { terminate, running, port } = await run(answer);
+    const busy = connect(port);
+    busy.socket.write(GET);
+    await expect.poll(() => waiting.length).toBe(1);
+
+    terminate();
+    await arrive();
+    release();
+    await running;
+
+    await expect.poll(() => busy.closed).toBe(true);
+    expect(busy.received).toMatch(/^connection: close\r$/im);
+    expect(busy.received).not.toMatch(/keep-alive/i);
+  });
+
+  test.each([
+    ["before the stop", true],
+    ["on either side of the stop", false],
+  ])("answers both of two requests pipelined %s, and only the last says `Connection: close`", async (_when, before) => {
+    const { waiting, answer, release } = held();
+    const { terminate, running, port } = await run(answer);
+    const pipelined = connect(port);
+    pipelined.socket.write(before ? GET + GET : GET);
+    await expect.poll(() => waiting.length).toBe(before ? 2 : 1);
+
+    terminate();
+    await arrive();
+    if (!before) {
+      pipelined.socket.write(GET);
+      await expect.poll(() => waiting.length).toBe(2);
+    }
+    const [first] = waiting.splice(0, 1);
+    first?.({ body: "first" });
+    await expect.poll(() => pipelined.received).toContain("first");
+    expect(pipelined.received).not.toMatch(/connection: close/i);
+    await arrive();
+    expect(pipelined.closed).toBe(false);
+    release();
+    await running;
+
+    await expect.poll(() => pipelined.closed).toBe(true);
+    expect(answersIn(pipelined.received)).toBe(2);
+    expect(pipelined.received).toMatch(/"first"[\s\S]*connection: close[\s\S]*"late"\r\n0\r\n\r\n$/i);
+  });
+
+  test("waits for the rest of a body that is still arriving after its early refusal", async () => {
+    const { app, terminate, running, outcome, port } = await run();
+    const refusedEarly = connect(port);
+    const size = 2 * 1024 * 1024;
+    refusedEarly.socket.write(
+      `POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/octet-stream\r\nContent-Length: ${size}\r\n\r\n`,
+    );
+    await expect.poll(() => refusedEarly.received).toContain("HTTP/1.1 413 ");
+    refusedEarly.socket.write(Buffer.alloc(size / 2));
+    await arrive();
+
+    terminate();
+    await expect.poll(() => app.server.listening).toBe(false);
+    await arrive();
+    expect([refusedEarly.closed, outcome.settled]).toEqual([false, false]);
+    refusedEarly.socket.write(Buffer.alloc(size / 2));
+    await running;
+
+    await expect.poll(() => refusedEarly.closed).toBe(true);
+  });
+
+  test("closes a request whose headers have arrived only in part, unanswered", async () => {
+    const { terminate, running, port } = await run();
+    const partial = connect(port);
+    partial.socket.write("GET / HTTP/1.1\r\nHost: local");
+    await arrive();
+
+    terminate();
+    await running;
+
+    await expect.poll(() => partial.closed).toBe(true);
+    expect(partial.received).toBe("");
+  });
+
+  test("sends a large answer whole to a client that reads only after the stop", async () => {
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        body = controller;
+      },
+    });
+    const { app, terminate, running, outcome, port } = await run(async () => new Response(stream, BYTES));
+    let serving: Socket | undefined;
+    app.server.once("connection", (socket: Socket) => {
+      serving = socket;
+    });
+    const slow = net.connect(port, "127.0.0.1");
+    cleanups.push(() => slow.destroy());
+    slow.pause();
+    slow.write(GET);
+    // Until the system takes no more: the answer has then ended with its last chunk still to be written.
+    let size = 0;
+    while (!serving?.writableLength) {
+      body.enqueue(new Uint8Array(16 * 1024));
+      size += 16 * 1024;
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    body.close();
+    await arrive();
+    expect(serving.writableLength).toBeGreaterThan(0);
+
+    terminate();
+    await expect.poll(() => app.server.listening).toBe(false);
+    await arrive();
+    expect(outcome.settled).toBe(false);
+    let received = 0;
+    let tail = "";
+    slow.on("data", (chunk) => {
+      received += chunk.length;
+      tail = (tail + chunk.toString("latin1")).slice(-5);
+    });
+    const ended = new Promise((resolve, reject) => slow.on("end", resolve).on("error", reject));
+    slow.resume();
+    await running;
+    await ended;
+
+    expect(received).toBeGreaterThan(size);
+    expect(tail).toBe("0\r\n\r\n");
+  });
+
   test("ends an endless request when the grace period is over", async () => {
     const { app, terminate, running, port } = await run(() => new Promise(() => undefined), { gracePeriodMs: 200 });
     const endless = connect(port);
@@ -215,6 +350,18 @@ describe("over TLS", () => {
     await running;
     await expect.poll(() => busy.closed).toBe(true);
     expect(busy.received).toContain("late");
+  });
+
+  test("closes a connection amid its handshake", async () => {
+    const { terminate, running, port } = await run(undefined, { options: { https: { key, cert } } });
+    const handshaking = connect(port);
+    handshaking.socket.write(Buffer.from([0x16, 0x03, 0x01, 0x01, 0x00]));
+    await arrive();
+
+    terminate();
+    await running;
+
+    await expect.poll(() => handshaking.closed).toBe(true);
   });
 
   test("closes every connection when the stop is forced, one amid its handshake too", async () => {
