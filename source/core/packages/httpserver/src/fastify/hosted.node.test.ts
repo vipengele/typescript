@@ -207,6 +207,51 @@ describe("a hosted server that is told to stop", () => {
     expect(pipelined.received.match(/connection: close/gi)).toHaveLength(1);
   });
 
+  test("answers every pipelined request when a later answer is ready before the stop and an earlier one is not", async () => {
+    const { waiting, answer, release } = held();
+    const { terminate, running, port } = await run(answer);
+    const pipelined = connect(port);
+    pipelined.socket.write(GET + GET);
+    await expect.poll(() => waiting.length).toBe(2);
+    waiting.pop()?.({ body: "early" });
+    await arrive();
+
+    terminate();
+    await arrive();
+    release();
+    await running;
+
+    await expect.poll(() => pipelined.closed).toBe(true);
+    expect(answersIn(pipelined.received)).toBe(2);
+    expect(pipelined.received).toMatch(/late[\s\S]*early/);
+  });
+
+  test("says the connection closes in a pipelined answer behind one whose headers were sent before the stop", async () => {
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        body = controller;
+      },
+    });
+    const { waiting, answer, release } = held();
+    let requests = 0;
+    const { terminate, running, port } = await run(async () => (requests++ === 0 ? new Response(stream, BYTES) : answer()));
+    const pipelined = connect(port);
+    pipelined.socket.write(GET + GET);
+    await expect.poll(() => pipelined.received).toContain("200 OK");
+    await expect.poll(() => waiting.length).toBe(1);
+
+    terminate();
+    await arrive();
+    body.close();
+    release();
+    await running;
+
+    await expect.poll(() => pipelined.closed).toBe(true);
+    expect(answersIn(pipelined.received)).toBe(2);
+    expect(pipelined.received).toMatch(/connection: keep-alive[\s\S]*connection: close[\s\S]*late/i);
+  });
+
   test("closes a keep-alive connection once the answer whose headers were sent before the stop has ended", async () => {
     let body!: ReadableStreamDefaultController<Uint8Array>;
     const stream = new ReadableStream<Uint8Array>({

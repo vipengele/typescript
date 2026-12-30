@@ -84,15 +84,20 @@ export function drainOnClose(server: Server): () => void {
 
 /**
  * Says in the last answer of `connection`, unless its headers are sent, that the connection closes, so that the client
- * sends no further request on it. Said in an earlier one, it would leave the pipelined requests behind it unanswered.
+ * sends no further request on it. Said in an earlier one, it would leave the pipelined requests behind it unanswered,
+ * so no other says it, and with the last one's headers sent none does: the connection is closed once it is idle.
  */
 function announceClose({ responses }: Connection): void {
-  const unsent = [...responses].filter(({ headersSent }) => !headersSent);
-  const last = unsent.pop();
-  for (const response of unsent) {
-    response.removeHeader("Connection");
+  const earlier = [...responses];
+  const last = earlier.pop();
+  for (const response of earlier) {
+    if (!response.headersSent) {
+      response.removeHeader("Connection");
+    }
   }
-  last?.setHeader("Connection", "close");
+  if (last?.headersSent === false) {
+    last.setHeader("Connection", "close");
+  }
 }
 
 /** Calls `fn` once what has already arrived on the sockets is read: the first turn of the event loop may be past its reads. */
