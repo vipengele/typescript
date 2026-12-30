@@ -281,6 +281,40 @@ describe("a hosted server that is told to stop", () => {
     expect(streamed.received).toMatch(/the rest\r\n0\r\n\r\n$/);
   });
 
+  test("stops reading a connection whose client keeps sending after the stop, and still answers what it held", async () => {
+    const { waiting, answer, release } = held();
+    const { app, terminate, running, port } = await run(answer);
+    const serving: Socket[] = [];
+    app.server.on("connection", (socket: Socket) => serving.push(socket));
+    const flooding = connect(port);
+    flooding.socket.write(GET);
+    await expect.poll(() => waiting.length).toBe(1);
+    const quiet = connect(port);
+    // Its body ends in the same bytes as the late request behind it.
+    const size = 256 * 1024;
+    quiet.socket.write(
+      `POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/octet-stream\r\nContent-Length: ${size}\r\n\r\n`,
+    );
+    quiet.socket.write(Buffer.alloc(size - 1));
+    await arrive();
+
+    terminate();
+    await arrive();
+    quiet.socket.write(`x${GET}`);
+    const flood = GET.repeat(Math.ceil((32 * 1024 * 1024) / GET.length));
+    flooding.socket.write(flood);
+    await expect.poll(() => waiting.length).toBe(2);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(serving[0]?.bytesRead).toBeLessThan(1024 * 1024);
+    expect([flooding.closed, quiet.closed]).toEqual([false, false]);
+    release();
+    await running;
+    await expect.poll(() => [flooding.closed, quiet.closed]).toEqual([true, true]);
+    expect(answersIn(quiet.received)).toBe(1);
+    expect(quiet.received).toMatch(/connection: close[\s\S]*"late"\r\n0\r\n\r\n$/i);
+  });
+
   test("tells apart two connections from one port of the client to two addresses of the server", async () => {
     const { waiting, answer, release } = held();
     const { terminate, running, port } = await run(answer, { host: "0.0.0.0" });

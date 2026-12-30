@@ -57,6 +57,7 @@ export function hostedService(app: FastifyInstance, { port, host = "localhost" }
   server.on("request", (request: IncomingMessage, response: ServerResponse) => {
     // Left unanswered: its connection closes when the last exchange admitted on it ends.
     if (stopping) {
+      stopReading(request.socket);
       return;
     }
     const { socket } = request;
@@ -154,6 +155,18 @@ export function hostedService(app: FastifyInstance, { port, host = "localhost" }
       await app.close();
     },
   };
+}
+
+/**
+ * Keeps a client that goes on sending from filling the memory with requests that are never answered. What was
+ * admitted on the connection has arrived in full before a request that is dropped.
+ */
+function stopReading(socket: Socket): void {
+  const { process } = globalThis;
+  // Node resumes a socket at the end of every message, and when an answer has been written.
+  socket.resume = () => socket;
+  // After a resumption that is already scheduled, which would undo the pause.
+  process.nextTick(() => socket.pause());
 }
 
 const addressesOf = ({ remoteAddress, remotePort, localAddress, localPort }: Socket): string =>

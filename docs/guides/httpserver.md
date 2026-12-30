@@ -311,7 +311,7 @@ On SIGINT, SIGTERM or the failure of a service, the Host drains the server, and 
 - a request in flight is answered, requests pipelined on one connection each in turn. The last answer says
   `Connection: close`, unless its headers were already sent, and the connection is closed after it;
 - a request arriving after the stop on an open connection is dropped without being run, and its client sees the
-  connection close;
+  connection close. A client that keeps sending may have the connection reset and lose the end of its last answer;
 - an answer that a client is slow to read is sent whole, and holds the drain until it is;
 - a request body sent only in part holds the drain until the server's [`bodyTimeoutMs`](#body-size-and-time) or
   until the Host forces, whichever comes first. The rest of a body that was answered early is awaited for up to
