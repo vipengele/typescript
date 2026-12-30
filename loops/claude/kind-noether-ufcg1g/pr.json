@@ -1,4 +1,13 @@
 {
+  "acceptances": [
+    {
+      "fingerprint": "429b89652abe",
+      "head": "8db5531e4bc8891a490dd402d9ea84aa883d0725",
+      "pass": 1,
+      "step": "pass",
+      "time": "2026-12-30T04:42:28Z"
+    }
+  ],
   "branch": "claude/kind-noether-ufcg1g",
   "carried_in": [
     {
