@@ -416,6 +416,20 @@ describe("a hosted server that is told to stop", () => {
     expect(tail).toBe("0\r\n\r\n");
   });
 
+  test("cuts the request in flight with `forceCloseConnections`", async () => {
+    const { waiting, answer } = held();
+    const { terminate, running, port } = await run(answer, { options: { forceCloseConnections: true } });
+    const busy = connect(port);
+    busy.socket.write(GET);
+    await expect.poll(() => waiting.length).toBe(1);
+
+    terminate();
+    await running;
+
+    await expect.poll(() => busy.closed).toBe(true);
+    expect(busy.received).toBe("");
+  });
+
   test("ends an endless request when the grace period is over", async () => {
     const { app, terminate, running, port } = await run(() => new Promise(() => undefined), { gracePeriodMs: 200 });
     const endless = connect(port);
