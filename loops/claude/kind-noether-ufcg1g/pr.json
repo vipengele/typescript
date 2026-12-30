@@ -4843,16 +4843,353 @@
       "severity": "AMBER",
       "test": "source/core/packages/httpserver/src/fastify/hosted.node.test.ts",
       "tracked": null
+    },
+    {
+      "acceptance": {
+        "head": "fdecf1bb7f8201a8dcf07c629bb8c3894a2b2d88",
+        "time": "2026-12-30T04:56:48Z"
+      },
+      "accepted_by": "Small fix, then stop (Recommended)",
+      "category": "correctness:architecture-invariant",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:architecture-invariant",
+        "failure_scenario": "A request arriving on an open connection after the stop is refused by `src/fastify/hosted-service.ts` before `HttpServer.handle` sees it, so it has no access record, no Request ID and no problem response. The base invariant forbids an adapter from making that decision. If the owner does not confirm the loosened wording, later adapters can cite it to add more admission policy outside the core, and platforms then diverge.",
+        "fingerprint": "429b89652abe",
+        "issue": "The change rewrites an architecture invariant to match its own code. The base document says \"every rule of the server is in the core of `httpserver`, and a host adapter only translates requests and responses\". The new text narrows this to rules about a request and lets an adapter start, drain and stop the server. review-notes/architecture.md says such a rewrite is itself the finding, for the owner to confirm. The Fastify adapter now also decides which requests are admitted (`if (stopping) return` in hosted-service.ts), which is arguably a rule about a request even under the new wording.",
+        "origin": "introduced",
+        "path": "docs/ARCHITECTURE.md",
+        "reviewed_head": "8db5531e4bc8891a490dd402d9ea84aa883d0725",
+        "roots": [
+          5094399978
+        ],
+        "severity": "AMBER",
+        "start_line": 85
+      },
+      "fingerprint": "429b89652abe",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": null,
+      "issue": null,
+      "line": 85,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 2,
+      "path": "docs/ARCHITECTURE.md",
+      "reachable_by": null,
+      "reason": "The owner accepts the loosened adapter invariant.",
+      "risk": "Lifecycle and connection policy may differ between adapters.",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:compatibility",
+      "commit": "fdecf1bb7f8201a8dcf07c629bb8c3894a2b2d88",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:compatibility",
+        "failure_scenario": "An application on the current release imports `toWorker` from `@vipengele/ts-core-httpserver/cloudflare`, has `skipLibCheck: false` and does not have `@vipengele/ts-core-host`. It upgrades. `dist/cloudflare/index.d.ts` now leads to `builder.d.ts`, which contains `import type { WorkerHost } from \"@vipengele/ts-core-host\"`, and `tsc` fails because the module cannot be found, although the application's own code did not change.",
+        "fingerprint": "136e0f8646d1",
+        "issue": "The existing `./cloudflare` and `./fastify` entry points now export declarations that import types from the optional peer `@vipengele/ts-core-host`. Existing consumers that call only `toWorker` or `toFastify` and type-check with `skipLibCheck: false` stop compiling after an upgrade unless they install a peer they do not use. The guide and README document this, but it still breaks existing consumers of a peer marked optional.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/cloudflare/index.ts",
+        "reviewed_head": "8db5531e4bc8891a490dd402d9ea84aa883d0725",
+        "roots": [
+          5094399985
+        ],
+        "severity": "AMBER",
+        "start_line": 2
+      },
+      "fingerprint": "136e0f8646d1",
+      "fix_files": [
+        "source/core/packages/httpserver/src/cloudflare/builder.ts",
+        "source/core/packages/httpserver/src/fastify/builder.ts",
+        "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "source/core/packages/httpserver/src/fastify/isolation.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 2,
+      "loses": "An application using toWorker or toFastify without the Host fails to compile.",
+      "needs": [
+        {
+          "condition": "skipLibCheck is off and the Host package is not installed",
+          "line": "source/core/packages/httpserver/src/cloudflare/index.ts:2"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/core/packages/httpserver/src/cloudflare/index.ts",
+      "reachable_by": "docs/guides/httpserver.md:250",
+      "reason": "Declare the Host members the builders need inside the package",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/isolation.node.test.ts",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:test-coverage",
+      "commit": "e8a56964f8b1a0fb45cb7df5939ba642f0894a1d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:test-coverage",
+        "failure_scenario": "An operator passes `fastifyBuilder(server, { forceCloseConnections: true })` for a fast shutdown. A later change to `drain`, for example neutralising `closeAllConnections` the way `closeIdleConnections` is neutralised, or a Fastify update that skips the call once the server is no longer listening, makes the stop wait for in-flight requests until the grace period ends, and `run()` then rejects with `host.grace-expired`. The suite stays green: a search for `forceCloseConnections` finds only documentation and this comment.",
+        "fingerprint": "412cd8a3d3f2",
+        "issue": "The behaviour of `forceCloseConnections: true` under a Host is promised in this doc comment, the README, the guide and repo.md, but no test in the tree sets the option. The hosted service replaces `closeIdleConnections`, calls `server.close()` ahead of Fastify and swaps the `request` listener, so the promise depends on Fastify still reaching `closeAllConnections()` after that. Every test would pass if it stopped doing so.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/builder.ts",
+        "reviewed_head": "8db5531e4bc8891a490dd402d9ea84aa883d0725",
+        "roots": [
+          5094399996
+        ],
+        "severity": "AMBER",
+        "start_line": 43
+      },
+      "fingerprint": "412cd8a3d3f2",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/hosted.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 43,
+      "loses": "A regression of forceCloseConnections would go unseen.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/core/packages/httpserver/src/fastify/builder.ts",
+      "reachable_by": "source/core/packages/httpserver/src/fastify/builder.ts:48",
+      "reason": "Test forceCloseConnections under a Host",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "source/core/packages/httpserver/src/fastify/hosted.node.test.ts",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:denial-of-service",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:denial-of-service",
+        "failure_scenario": "A remote client opens a keep-alive connection to a server built with `fastifyBuilder(server).hostedBy(host).listen(...)`, and sends a GET whose handler takes seconds or streams small chunks slowly. SIGTERM arrives, `ServiceRun.#stopAll` calls `stop` (host/src/service-run.ts:158), and `drain` sets `stopping = true`. The connection has `open === 1`, so it is kept. The client can detect the stop because new connections are refused. It then writes minimal pipelined requests (`GET / HTTP/1.1\\r\\nHost: a\\r\\n\\r\\n`, about 30 bytes) as fast as the link allows. Each one is parsed into request and response objects far larger than its bytes, reaches this listener, returns, and stays queued behind the pending answer. Nothing pauses the socket, since the buffered output stays at zero. Several such connections over the grace period can exhaust the heap. While the server is running, the same flood gets answered, the finished answers buffer up, and Node pauses the socket at the high-water mark.",
+        "fingerprint": "95762ddad34f",
+        "issue": "Once the drain has begun, a request arriving on a connection with an open exchange is dropped by a bare `return`, but the socket keeps being read. Node has already created an IncomingMessage and a ServerResponse for it and queued both on the connection until that connection closes. Node pauses a pipelining client only when the socket needs a drain or the buffered output of queued answers passes the high-water mark. A dropped request never produces output, so that backpressure does not engage while the admitted answer is still pending. One unauthenticated client can therefore grow the heap without a bound of its own for the rest of the grace period (10 s by default), or for as long as the exchange lasts when the application calls `app.close()` itself. If memory runs out, the process dies mid-drain. That cuts the other clients' in-flight answers, which the drain exists to protect, and skips the other services' stop and the log flush. The access needed is only that of any network client. I read this from the code and from Node's HTTP server behaviour and did not run it. Overlaps the performance axis.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "reviewed_head": "8db5531e4bc8891a490dd402d9ea84aa883d0725",
+        "roots": [
+          5094400007
+        ],
+        "severity": "AMBER",
+        "start_line": 59
+      },
+      "fingerprint": "95762ddad34f",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "source/core/packages/httpserver/src/fastify/hosted.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "9f2c0cfe11716b0514ca58bb6498e532b3e894ef",
+        "fingerprints": [
+          "afc37a51343b",
+          "9eaeddebc830",
+          "e6654f001c31",
+          "6dcb190710f3",
+          "a4a23de78c9d",
+          "7a1240db6245"
+        ]
+      },
+      "line": 59,
+      "loses": "Memory grows during the drain and other answers can be lost.",
+      "needs": [
+        {
+          "condition": "A client floods requests on a busy connection after the stop",
+          "line": "source/core/packages/httpserver/src/fastify/hosted-service.ts:70"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 2,
+      "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+      "reachable_by": "docs/guides/httpserver.md:291",
+      "reason": "Lands on a chain already redesigned. The owner chose a small fix in the session, landed in 0f87090.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "performance",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "performance",
+        "failure_scenario": "Any remote client opens a connection, requests an answer and reads it slowly, which holds its exchange open during the drain. After SIGTERM it streams minimal pipelined requests (`GET / HTTP/1.1\\r\\nHost:\\r\\n\\r\\n`, under 30 bytes each) on that connection. Each reaches this listener, returns, and stays queued as a request/response pair that costs far more memory than its bytes. This lasts until the grace period ends (10 s by default). When the application itself called `app.close()`, no forced deadline applies unless a signal follows.",
+        "fingerprint": "b578b463c614",
+        "issue": "Requests dropped during the drain are retained without a bound. Node has already created an IncomingMessage and a ServerResponse for each and queued them on the connection behind the answer in flight. A dropped request never produces outgoing data, so Node's pipelining backpressure, which pauses the socket on queued answer bytes, never applies. A remote client can grow the heap for the whole drain, and running out of memory loses the answers of every other client being drained.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "reviewed_head": "8db5531e4bc8891a490dd402d9ea84aa883d0725",
+        "roots": [
+          5094400021
+        ],
+        "severity": "AMBER",
+        "start_line": 88
+      },
+      "fingerprint": "b578b463c614",
+      "fix_files": [
+        "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "source/core/packages/httpserver/src/fastify/hosted.node.test.ts"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "lands_on": {
+        "commit": "9f2c0cfe11716b0514ca58bb6498e532b3e894ef",
+        "fingerprints": [
+          "afc37a51343b",
+          "9eaeddebc830",
+          "e6654f001c31",
+          "6dcb190710f3",
+          "a4a23de78c9d",
+          "7a1240db6245"
+        ]
+      },
+      "line": 88,
+      "loses": "Memory grows during the drain.",
+      "needs": [
+        {
+          "condition": "A client floods requests on a busy connection after the stop",
+          "line": "source/core/packages/httpserver/src/fastify/hosted-service.ts:70"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 2,
+      "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+      "reachable_by": "docs/guides/httpserver.md:291",
+      "reason": "Lands on a chain already redesigned. The owner chose a small fix in the session, landed in 0f87090.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": {
+        "head": "fdecf1bb7f8201a8dcf07c629bb8c3894a2b2d88",
+        "time": "2026-12-30T04:56:50Z"
+      },
+      "accepted_by": "Small fix, then stop (Recommended)",
+      "category": "correctness",
+      "commit": null,
+      "decision": "accept",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A remote client on one keep-alive connection sends `GET /` with a large or slow-to-read answer. SIGTERM arrives, `stop` calls `drain`, and `stopping` becomes true. The client then pipelines `POST /upload` with a body of a few hundred KB. The listener returns without reading it, the IncomingMessage buffer fills, and Node stops reading the socket, which leaves bytes in the kernel receive queue. The GET answer ends and is handed to the kernel, both parts close, `connection.open` reaches 0 and `destroySoon()` ends and then closes the socket. Closing with unread data resets the connection, and the unsent part of the GET answer is lost (ECONNRESET, truncated body). The existing test pipelines only 4-byte bodies, which are read in full, so it does not show this. I traced this by reading and did not run it.",
+        "fingerprint": "92213f020c67",
+        "issue": "A request dropped after the stop is never read, so its body stays unread in the socket. When the last admitted exchange ends, `socket.destroySoon()` closes a socket that still has unread received data. Linux then sends RST and discards whatever is left in the send buffer, so the client loses the tail of the answer in flight. The documentation promises that this answer is sent whole. The adapter already handles this case for admitted requests with `discardBeforeClose` in to-fastify.ts, and the drop path bypasses it.",
+        "origin": "introduced",
+        "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+        "reviewed_head": "8db5531e4bc8891a490dd402d9ea84aa883d0725",
+        "roots": [
+          5094400028
+        ],
+        "severity": "AMBER",
+        "start_line": 88
+      },
+      "fingerprint": "92213f020c67",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": null,
+      "issue": null,
+      "lands_on": {
+        "commit": "9f2c0cfe11716b0514ca58bb6498e532b3e894ef",
+        "fingerprints": [
+          "afc37a51343b",
+          "9eaeddebc830",
+          "e6654f001c31",
+          "6dcb190710f3",
+          "a4a23de78c9d",
+          "7a1240db6245"
+        ]
+      },
+      "line": 88,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "accepted",
+      "pass": 2,
+      "path": "source/core/packages/httpserver/src/fastify/hosted-service.ts",
+      "reachable_by": null,
+      "reason": "The owner accepts that a client still sending after the stop can lose the end of its last answer.",
+      "risk": "A client that sends a request with a body after the stop can have the connection reset and lose the end of its own answer.",
+      "severity": "AMBER",
+      "test": null,
+      "tracked": "none"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "8db5531e4bc8891a490dd402d9ea84aa883d0725",
-    "pass": 2,
-    "review_base": "cdc000dc334c0555c3516be8db378d0f72fa7b74",
-    "started": "2026-12-30T04:47:19Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "1249e9cfc88bd01454ddeee84df92e3aff0da1c5",
   "phase": "pr",
   "steps": [
@@ -4881,6 +5218,34 @@
       ],
       "pass": 1,
       "recorded": "2026-12-30T04:42:46Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "0f87090b3cbf8abbbf23fe8a23e428a37c949c45",
+        "e8a56964f8b1a0fb45cb7df5939ba642f0894a1d",
+        "fdecf1bb7f8201a8dcf07c629bb8c3894a2b2d88"
+      ],
+      "fingerprints": [
+        "136e0f8646d1",
+        "412cd8a3d3f2",
+        "429b89652abe",
+        "92213f020c67",
+        "95762ddad34f",
+        "b578b463c614"
+      ],
+      "head_after": "fdecf1bb7f8201a8dcf07c629bb8c3894a2b2d88",
+      "head_before": "8db5531e4bc8891a490dd402d9ea84aa883d0725",
+      "other_commits": [
+        {
+          "commit": "0f87090b3cbf8abbbf23fe8a23e428a37c949c45",
+          "reason": "The small fix the owner chose for 95762ddad34f and b578b463c614."
+        }
+      ],
+      "pass": 2,
+      "recorded": "2026-12-30T04:57:15Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
