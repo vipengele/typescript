@@ -136,6 +136,12 @@ function held() {
 /** Lets the bytes sent to a connection be read by the server. */
 const arrive = () => new Promise((resolve) => setTimeout(resolve, 50));
 
+/**
+ * For the close of a connection after requests were dropped by the hundreds. Node aborts them all in one turn, each with
+ * an error whose stack Vitest maps, and under load that turn outlasts the second a poll has by default.
+ */
+const MANY_DROPPED = { timeout: 10_000 };
+
 const caught = (fn: () => unknown): unknown => {
   try {
     fn();
@@ -276,7 +282,7 @@ describe("a hosted server that is told to stop", () => {
     body.close();
     await running;
 
-    await expect.poll(() => streamed.closed).toBe(true);
+    await expect.poll(() => streamed.closed, MANY_DROPPED).toBe(true);
     expect(handler).toHaveBeenCalledOnce();
     expect(answersIn(streamed.received)).toBe(1);
     expect(streamed.received).toMatch(/the rest\r\n0\r\n\r\n$/);
@@ -297,7 +303,8 @@ describe("a hosted server that is told to stop", () => {
       `POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/octet-stream\r\nContent-Length: ${size}\r\n\r\n`,
     );
     quiet.socket.write(Buffer.alloc(size - 1));
-    await arrive();
+    // The stop closes a connection of which nothing has been read. The headers take the count over `size`.
+    await expect.poll(() => serving[1]?.bytesRead).toBeGreaterThan(size);
 
     terminate();
     await arrive();
@@ -311,7 +318,7 @@ describe("a hosted server that is told to stop", () => {
     expect([flooding.closed, quiet.closed]).toEqual([false, false]);
     release();
     await running;
-    await expect.poll(() => [flooding.closed, quiet.closed]).toEqual([true, true]);
+    await expect.poll(() => [flooding.closed, quiet.closed], MANY_DROPPED).toEqual([true, true]);
     expect(answersIn(quiet.received)).toBe(1);
     expect(quiet.received).toMatch(/connection: close[\s\S]*"late"\r\n0\r\n\r\n$/i);
   });
