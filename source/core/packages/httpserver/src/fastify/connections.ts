@@ -5,34 +5,58 @@ type Connection = {
   readonly socket: Socket;
   /** The responses still to be sent, or whose request is still arriving, in the order they are sent in. */
   readonly responses: Set<ServerResponse>;
-  /** The bytes read when the connection last fell idle. More of them are the beginning of a request. */
-  idleAt: number;
+  /** The bytes read when the connection was opened, those of the handshake over TLS. */
+  readonly openedAt: number;
 };
 
 /**
  * Has `server.close()` drain: a request it has begun to read is answered, and every connection without one is
  * closed. Returns what closes every connection at once.
  *
- * Node's own choice of idle connections, which this replaces, destroys one whose answer has ended and is not
+ * Node's own `closeIdleConnections`, which this replaces, destroys a connection whose answer has ended and is not
  * flushed, which cuts that answer short, and leaves out one that has sent nothing, which then holds the server open.
+ * It still tells which of the others are idle: only its parser knows whether the bytes read last begin a request.
  */
 export function drainOnClose(server: Server): () => void {
   // Over TLS, both the TCP connection and the TLS one on top of it, which is the one that carries the requests.
   const connections = new Map<Socket, Connection>();
 
-  const closeIfIdle = ({ socket, responses, idleAt }: Connection): void => {
-    if (responses.size === 0 && socket.bytesRead === idleAt) {
-      socket.destroySoon();
+  const { closeIdleConnections } = server;
+
+  /** The connections Node would close as idle. It destroys them at once, so `destroy` is covered for that call. */
+  const idleToNode = (): Set<Socket> => {
+    const idle = new Set<Socket>();
+    for (const socket of connections.keys()) {
+      socket.destroy = () => {
+        idle.add(socket);
+        return socket;
+      };
+    }
+    closeIdleConnections.call(server);
+    for (const socket of connections.keys()) {
+      // Uncovers the method of the class.
+      Reflect.deleteProperty(socket, "destroy");
+    }
+    return idle;
+  };
+
+  /** Closes those of `judged` that are idle: another connection can have bytes that have arrived and are not read. */
+  const closeIdle = (judged: Iterable<Connection>): void => {
+    const idle = idleToNode();
+    for (const { socket, responses, openedAt } of judged) {
+      if (responses.size === 0 && (socket.bytesRead === openedAt || idle.has(socket))) {
+        socket.destroySoon();
+      }
     }
   };
 
   const track = (socket: Socket): void => {
-    const connection: Connection = { socket, responses: new Set(), idleAt: socket.bytesRead };
+    const connection: Connection = { socket, responses: new Set(), openedAt: socket.bytesRead };
     connections.set(socket, connection);
     socket.once("close", () => connections.delete(socket));
     // A TLS handshake can end after the server has closed.
     if (!server.listening) {
-      afterNextRead(() => closeIfIdle(connection));
+      afterNextRead(() => closeIdle([connection]));
     }
   };
   server.on("connection", track);
@@ -53,9 +77,9 @@ export function drainOnClose(server: Server): () => void {
         return;
       }
       responses.delete(response);
-      connection.idleAt = request.socket.bytesRead;
-      if (!server.listening) {
-        closeIfIdle(connection);
+      // An answer that says the connection closes has had Node end it.
+      if (!server.listening && request.socket.writable) {
+        closeIdle([connection]);
       }
     };
     // Closing with a request body still arriving resets the connection, and the client can lose the answer.
@@ -68,11 +92,7 @@ export function drainOnClose(server: Server): () => void {
     for (const connection of connections.values()) {
       announceClose(connection);
     }
-    afterNextRead(() => {
-      for (const connection of connections.values()) {
-        closeIfIdle(connection);
-      }
-    });
+    afterNextRead(() => closeIdle(connections.values()));
   };
 
   return () => {

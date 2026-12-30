@@ -188,6 +188,70 @@ describe("a hosted server that is told to stop", () => {
     expect(partial.received).toMatch(/^HTTP\/1\.1 200 [\s\S]*connection: close/i);
   });
 
+  test("answers a request that arrived in part in one write with the whole one before it", async () => {
+    const { terminate, running, port, outcome } = await run();
+    const partial = connect(port);
+    partial.socket.write(GET + GET.slice(0, 20));
+    await expect.poll(() => answersIn(partial.received)).toBe(1);
+    await arrive();
+
+    terminate();
+    await arrive();
+    expect([partial.closed, outcome.settled]).toEqual([false, false]);
+    partial.socket.write(GET.slice(20));
+    await running;
+
+    await expect.poll(() => partial.closed).toBe(true);
+    expect(answersIn(partial.received)).toBe(2);
+  });
+
+  test("answers a request that arrived in part while the one before it was being answered", async () => {
+    const { waiting, answer, release } = held();
+    const { terminate, running, port } = await run(answer);
+    const partial = connect(port);
+    partial.socket.write(GET);
+    await expect.poll(() => waiting.length).toBe(1);
+    partial.socket.write(GET.slice(0, 20));
+    await arrive();
+    release();
+    await expect.poll(() => answersIn(partial.received)).toBe(1);
+    await arrive();
+
+    terminate();
+    await arrive();
+    partial.socket.write(GET.slice(20));
+    await expect.poll(() => waiting.length).toBe(1);
+    release();
+    await running;
+
+    await expect.poll(() => partial.closed).toBe(true);
+    expect(answersIn(partial.received)).toBe(2);
+  });
+
+  test("answers a request that arrived in part behind an answer whose headers were sent before the stop", async () => {
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        body = controller;
+      },
+    });
+    let requests = 0;
+    const { terminate, running, port } = await run(async () => (requests++ === 0 ? new Response(stream, BYTES) : { body: "answer" }));
+    const partial = connect(port);
+    partial.socket.write(GET + GET.slice(0, 20));
+    await expect.poll(() => partial.received).toContain("200 OK");
+
+    terminate();
+    await arrive();
+    body.close();
+    await arrive();
+    partial.socket.write(GET.slice(20));
+    await running;
+
+    await expect.poll(() => partial.closed).toBe(true);
+    expect(answersIn(partial.received)).toBe(2);
+  });
+
   test("answers every pipelined request, one that arrives after the stop included", async () => {
     const { waiting, answer, release } = held();
     const { terminate, running, port } = await run(answer);
@@ -346,6 +410,24 @@ describe("over TLS", () => {
     await running;
     await expect.poll(() => busy.closed).toBe(true);
     expect(busy.received).toContain("late");
+  });
+
+  test("closes an idle connection that was used and answers a request that has arrived in part", async () => {
+    const { terminate, running, port } = await run(undefined, { options: { https: { key, cert } } });
+    const [used, partial] = [secure(port), secure(port)];
+    used.socket.write(GET);
+    partial.socket.write(GET + GET.slice(0, 20));
+    await expect.poll(() => [answersIn(used.received), answersIn(partial.received)]).toEqual([1, 1]);
+    await arrive();
+
+    terminate();
+
+    await expect.poll(() => used.closed).toBe(true);
+    expect(partial.closed).toBe(false);
+    partial.socket.write(GET.slice(20));
+    await running;
+    await expect.poll(() => partial.closed).toBe(true);
+    expect(answersIn(partial.received)).toBe(2);
   });
 
   test("closes a connection whose handshake ends after the stop", async () => {
