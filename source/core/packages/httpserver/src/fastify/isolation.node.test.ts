@@ -11,9 +11,9 @@ const { fileURLToPath } = (
 const without = (peer: string): Plugin => ({
   name: `without-${peer}`,
   setup(builder) {
-    builder.onResolve({ filter: new RegExp(`^${peer}(/|$)`) }, (args) => ({
-      errors: [{ text: `${args.path} is not installed` }],
-    }));
+    builder.onResolve({ filter: /.*/ }, ({ path }) =>
+      path === peer || path.startsWith(`${peer}/`) ? { errors: [{ text: `${path} is not installed` }] } : undefined,
+    );
   },
 });
 
