@@ -15,6 +15,9 @@ import { decodePath, isEscapedWell, pathOfTarget, queryOfTarget } from "./routin
 import { createAccess } from "./security";
 import type { ServerDefinition } from "./server";
 
+/** The category the server writes under without a logger of its own. */
+export const LOGGER_CATEGORY = "vipengele.httpserver";
+
 /** A request as a host received it. */
 export type ServerRequest = {
   readonly method: string;
@@ -39,7 +42,7 @@ export function createPipeline(definition: ServerDefinition): (request: ServerRe
   const match = createMatcher(definition.operations);
   const checkRequest = createRequestCheck(definition);
   const checkResponse = createResponseCheck(definition);
-  const logger = definition.logger ?? Logging.logger("vipengele.httpserver");
+  const logger = definition.logger ?? Logging.logger(LOGGER_CATEGORY);
   const health = createHealthStage({ liveness: definition.liveness, readiness: definition.readiness, logger });
   const access = createAccess(definition, logger);
   const checkHost = createHostCheck(definition.allowedHosts);

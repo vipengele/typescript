@@ -38,7 +38,7 @@ type Builtins = {
   (id: "node:url"): { fileURLToPath(url: URL): string };
 };
 
-const CONFIG = `
+const config = (bindings: Readonly<Record<string, string>>) => `
 using Workerd = import "/workerd/workerd.capnp";
 
 const config :Workerd.Config = (
@@ -46,6 +46,9 @@ const config :Workerd.Config = (
     (name = "main", worker = (
       modules = [(name = "worker.js", esModule = embed "worker.js")],
       compatibilityDate = "2026-12-01",
+      bindings = [${Object.entries(bindings)
+        .map(([name, text]) => `(name = ${JSON.stringify(name)}, text = ${JSON.stringify(text)})`)
+        .join(", ")}],
     )),
   ],
   sockets = [(name = "http", address = "127.0.0.1:0", http = (), service = "main")],
@@ -54,9 +57,10 @@ const config :Workerd.Config = (
 
 /**
  * Bundles the module `source`, whose imports are resolved from the directory `from`, and serves it in real
- * workerd, without compatibility flags, for the tests of the calling file. `url` is set once they run.
+ * workerd, without compatibility flags, with `bindings` as its text bindings, for the tests of the calling
+ * file. `url` is set once they run.
  */
-export function useWorker(source: string, from: URL): { readonly url: string } {
+export function useWorker(source: string, from: URL, bindings: Readonly<Record<string, string>> = {}): { readonly url: string } {
   const worker = { url: "" };
   const builtin = (globalThis as unknown as { process: { getBuiltinModule: Builtins } }).process.getBuiltinModule;
   const { mkdtemp, rm, writeFile } = builtin("node:fs/promises");
@@ -91,7 +95,7 @@ export function useWorker(source: string, from: URL): { readonly url: string } {
       platform: "neutral",
       outfile: `${directory}/worker.js`,
     });
-    await writeFile(`${directory}/config.capnp`, CONFIG);
+    await writeFile(`${directory}/config.capnp`, config(bindings));
     worker.url = `http://127.0.0.1:${await serve(`${directory}/config.capnp`)}`;
   }, 30_000);
 

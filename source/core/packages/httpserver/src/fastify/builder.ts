@@ -2,9 +2,10 @@ import type { NodeHost } from "@vipengele/ts-core-host";
 import type { Logger } from "@vipengele/ts-core-observability/logger";
 import type { FastifyInstance } from "fastify";
 import { HttpServerConfigError } from "../errors";
+import { LOGGER_CATEGORY } from "../pipeline";
 import { HttpServer } from "../server";
 import { hostedService, type ListenAddress } from "./hosted-service";
-import { LOGGER_CATEGORY, type ToFastifyOptions, toFastify } from "./to-fastify";
+import { type ToFastifyOptions, toFastify } from "./to-fastify";
 
 /**
  * Collects how a server is served with Fastify; `build` turns it into a Fastify instance.

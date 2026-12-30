@@ -56,10 +56,10 @@ const sources = (import.meta as ImportMeta & GlobMeta).glob(["../**/*.ts", "!../
   eager: true,
 });
 
-test("only the sources of ./fastify name the Host", () => {
+test("only the sources of ./cloudflare and ./fastify name the Host", () => {
   const naming = Object.entries(sources).flatMap(([path, source]) => (source.includes(HOST) ? [path] : []));
 
   expect(Object.keys(sources)).toContain("../index.ts");
   expect(naming.length).toBeGreaterThan(0);
-  expect(naming.filter((path) => !path.startsWith("./"))).toEqual([]);
+  expect(naming.filter((path) => !path.startsWith("./") && !path.startsWith("../cloudflare/"))).toEqual([]);
 });

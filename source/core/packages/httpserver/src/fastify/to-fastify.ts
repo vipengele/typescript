@@ -4,6 +4,7 @@ import type { Transform } from "node:stream";
 import { ExecutionContext, REQUEST_ID_HEADER, requestIdKey } from "@vipengele/ts-core-common/execution-context";
 import { type Logger, Logging } from "@vipengele/ts-core-observability/logger";
 import { type FastifyInstance, type FastifyServerOptions, fastify } from "fastify";
+import { LOGGER_CATEGORY } from "../pipeline";
 import type { HttpServer, ServerDefinition } from "../server";
 
 /**
@@ -14,9 +15,6 @@ export type ToFastifyOptions = Omit<FastifyServerOptions, "rewriteUrl" | "return
   /** Serves HTTP/1.1 over TLS. */
   readonly https?: HttpsServerOptions | null;
 };
-
-/** The category the server writes under without a logger of its own, here and in the pipeline. */
-export const LOGGER_CATEGORY = "vipengele.httpserver";
 
 /** How much of a request body left unread is discarded, and for how long, before the connection is closed. */
 const DISCARD_BYTES = 16 * 1024 * 1024;
