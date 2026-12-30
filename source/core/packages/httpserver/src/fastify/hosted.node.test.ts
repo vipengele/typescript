@@ -131,6 +131,33 @@ const caught = (fn: () => unknown): unknown => {
 };
 
 describe("a hosted server that is told to stop", () => {
+  test("closes a connection whose `Expect` header was refused with a 417", async () => {
+    const { terminate, running, port } = await run();
+    const connection = connect(port);
+    connection.socket.write("GET / HTTP/1.1\r\nHost: localhost\r\nExpect: something\r\n\r\n");
+    await expect.poll(() => connection.received).toContain("HTTP/1.1 417 ");
+
+    terminate();
+
+    await running;
+    await expect.poll(() => connection.closed).toBe(true);
+  });
+
+  test("closes a connection whose refused `Expect` header arrives after the stop", async () => {
+    const { terminate, running, port } = await run();
+    const connection = connect(port);
+    connection.socket.write("GET / HTTP/1.1\r\nHost: localhost\r\n");
+    await arrive();
+
+    terminate();
+    await arrive();
+    connection.socket.write("Expect: something\r\n\r\n");
+
+    await running;
+    await expect.poll(() => connection.closed).toBe(true);
+    expect(connection.received).toContain("HTTP/1.1 417 ");
+  });
+
   test("answers the request in flight, closes the idle connections and refuses new ones", async () => {
     const { waiting, answer, release } = held();
     const { terminate, running, port, outcome } = await run(answer);

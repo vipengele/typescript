@@ -62,8 +62,7 @@ export function drainOnClose(server: Server): () => void {
   server.on("connection", track);
   server.on("secureConnection", track);
 
-  // Ahead of the listener that answers.
-  server.prependListener("request", (request: IncomingMessage, response: ServerResponse) => {
+  const onRequest = (request: IncomingMessage, response: ServerResponse): void => {
     const connection = connections.get(request.socket) as Connection;
     const { responses } = connection;
     responses.add(response);
@@ -85,6 +84,13 @@ export function drainOnClose(server: Server): () => void {
     // Closing with a request body still arriving resets the connection, and the client can lose the answer.
     request.once("close", onClose);
     response.once("close", onClose);
+  };
+  // Ahead of the listener that answers.
+  server.prependListener("request", onRequest);
+  // An `Expect` other than 100-continue has Node emit this in place of `request`, and answer 417 only without a listener.
+  server.on("checkExpectation", (request: IncomingMessage, response: ServerResponse) => {
+    onRequest(request, response);
+    response.writeHead(417).end();
   });
 
   // `close` calls this, just before it stops listening.
