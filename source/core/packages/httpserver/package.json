@@ -35,6 +35,10 @@
       "types": "./dist/cloudflare/index.d.ts",
       "default": "./dist/cloudflare/index.js"
     },
+    "./fastify": {
+      "types": "./dist/fastify/index.d.ts",
+      "default": "./dist/fastify/index.js"
+    },
     "./otel": {
       "types": "./dist/otel/index.d.ts",
       "default": "./dist/otel/index.js"
@@ -57,15 +61,21 @@
     "@vipengele/ts-core-redaction": "workspace:*"
   },
   "peerDependencies": {
-    "@opentelemetry/api": "^1.9"
+    "@opentelemetry/api": "^1.9",
+    "fastify": "^5"
   },
   "peerDependenciesMeta": {
     "@opentelemetry/api": {
+      "optional": true
+    },
+    "fastify": {
       "optional": true
     }
   },
   "devDependencies": {
     "@opentelemetry/api": "1.10.0",
-    "@vipengele/ts-core-http": "workspace:*"
+    "@types/node": "24.19.5",
+    "@vipengele/ts-core-http": "workspace:*",
+    "fastify": "5.12.10"
   }
 }

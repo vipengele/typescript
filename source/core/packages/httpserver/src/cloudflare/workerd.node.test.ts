@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { CaseFile, CaseRequest, ContractCase } from "../contract/cases.test-support";
 import { FILES } from "../contract/files.test-support";
 import { type Came, runCase } from "../contract/runner.test-support";
+import { WIRE } from "../contract/wire.test-support";
 import { sendVerbatim, useWorker } from "../workerd.test-support";
 
 // The built package in real workerd, without `nodejs_compat`. The Worker builds its server and
@@ -241,7 +242,9 @@ import { toWorker } from "@vipengele/ts-core-httpserver/cloudflare";
 import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
 import { FILES } from "./src/contract/files.test-support";
 import { buildCaseServer, problemsOf } from "./src/contract/server.test-support";
+import { WIRE } from "./src/contract/wire.test-support";
 
+const ALL = { ...FILES, wire: WIRE };
 const sink = createTestSink();
 Logging.configure((logging) => logging.addSink(sink));
 Logging.override("vipengele.httpserver", "info");
@@ -249,7 +252,7 @@ Logging.override("vipengele.httpserver", "info");
 export default {
   async fetch(request, env, ctx) {
     const [file, index] = request.headers.get("X-Contract-Case").split("/");
-    const { documents, cases } = FILES[file];
+    const { documents, cases } = ALL[file];
     const observed = { calls: [], asked: [] };
     const build = () => buildCaseServer(api, documents, cases[index], observed);
     if (cases[index].startup !== undefined) {
@@ -269,9 +272,11 @@ export default {
 
 const contract = useWorker(CONTRACT_WORKER, new URL("../..", import.meta.url));
 
+const ALL: Readonly<Record<string, CaseFile>> = { ...FILES, wire: WIRE };
+
 /** Has the Worker build the server of a case and answer `request`, and gives the principal its record names. */
 async function sendToWorker(file: CaseFile, testCase: ContractCase, request: CaseRequest | undefined) {
-  const name = Object.keys(FILES).find((key) => FILES[key] === file);
+  const name = Object.keys(ALL).find((key) => ALL[key] === file);
   const headers = { ...request?.headers, "X-Contract-Case": `${name}/${file.cases.indexOf(testCase)}` };
   const response = await sendVerbatim(contract.url, { method: "GET", target: "/", ...request, headers });
   if (request === undefined) {
@@ -283,7 +288,7 @@ async function sendToWorker(file: CaseFile, testCase: ContractCase, request: Cas
   return { came: { response, calls, asked }, principal: principal as unknown };
 }
 
-describe.each(Object.entries(FILES))("contract in workerd: %s", (_, content) => {
+describe.each(Object.entries(ALL))("contract in workerd: %s", (_, content) => {
   test.each(content.cases.map((testCase) => [testCase.name, testCase] as const))("%s", async (_name, testCase) => {
     await runCase(content, testCase, async (...sent) => (await sendToWorker(...sent)).came);
   });

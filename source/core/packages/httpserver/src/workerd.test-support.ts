@@ -1,7 +1,7 @@
 import { build } from "esbuild";
 import { afterAll, beforeAll } from "vitest";
 
-// The package compiles without Node's types, so the parts of the built-ins used here are typed by hand.
+// The parts of the built-ins used here are typed by hand.
 type Output = { on(event: "data", listener: (chunk: unknown) => void): void };
 type Workerd = {
   readonly stderr: Output;

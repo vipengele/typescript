@@ -1,6 +1,6 @@
 # Using `@vipengele/ts-core-httpserver`
 
-A guide to serving an OpenAPI 3.1 document from a Worker. The server answers the operations the document
+A guide to serving an OpenAPI 3.1 document from a Cloudflare Worker or a Fastify instance. The server answers the operations the document
 declares and its two health paths, refuses every request the document does not allow, and turns every
 response the document does not allow into a 500. The
 [package README](../../source/core/packages/httpserver/README.md) is the reference for every option,
@@ -139,14 +139,13 @@ and nothing checks the claim against it.
 
 `GET` also answers `HEAD` where the path declares no `HEAD`.
 
-## The Worker
+## The server
 
-`worker.ts` is the entry point of the Worker:
+The server is the same on both hosts. `server.ts`:
 
 ```ts
 import type { ExecutionContext } from "@vipengele/ts-core-common/execution-context";
 import { type HttpRequest, HttpServer } from "@vipengele/ts-core-httpserver";
-import { toWorker } from "@vipengele/ts-core-httpserver/cloudflare";
 import { createConsoleSink, Logging } from "@vipengele/ts-core-observability/logger";
 import { document } from "./document";
 import { Pets } from "./pets";
@@ -160,22 +159,105 @@ async function storePhoto(_ctx: ExecutionContext, { path, body }: HttpRequest<{ 
   return { status: 204 };
 }
 
-const server = HttpServer.builder()
+export const server = HttpServer.builder()
   .documents(document)
   .controllers(new Pets())
   .handler("PUT", "/pets/{id}/photo", storePhoto)
   .allowedHosts("pets.example.com")
   .build();
-
-export default toWorker(server);
 ```
 
 `build()` throws an `HttpServerStartupError` that lists every problem of the documents and handlers, such as
 an operation without a handler. With several documents, `documents(a, b)` serves the operations of all.
 
+## The Worker
+
+`worker.ts` is the entry point of the Worker:
+
+```ts
+import { toWorker } from "@vipengele/ts-core-httpserver/cloudflare";
+import { server } from "./server";
+
+export default toWorker(server);
+```
+
+## Fastify
+
+`toFastify` needs the optional peer `fastify`, version 5:
+
+```sh
+pnpm add fastify
+```
+
+`main.ts` is the entry point of the process. The application calls `listen` and `close`:
+
+```ts
+import { toFastify } from "@vipengele/ts-core-httpserver/fastify";
+import { server } from "./server";
+
+const app = toFastify(server, { requestTimeout: 60_000, keepAliveTimeout: 10_000 });
+
+process.once("SIGTERM", () => void app.close());
+await app.listen({ port: 3000, host: "0.0.0.0" });
+```
+
+The second argument holds Fastify's options, without `rewriteUrl` and `return503OnClosing`, which the adapter
+sets. The timeouts that apply are `requestTimeout`, `connectionTimeout` and `keepAliveTimeout`. `handlerTimeout`
+is not accepted, because the server, not Fastify, answers. `https` serves HTTP/1.1 over TLS. The adapter does
+not serve HTTP/2.
+
+```ts
+const app = toFastify(server, { https: { key, cert } });
+```
+
+- Every request goes to the server. Routes, body parsers and the hooks that run before a handler (from
+  `onRequest` on) added to the instance never run, so `maxBodyBytes` limits a body, not Fastify's `bodyLimit`.
+  `onResponse` and `onRequestAbort` run, and see the URL `/`. So do the application hooks `onReady`, `onListen`,
+  `preClose` and `onClose`.
+- With Fastify's logger on (`logger: true`), its request log shows every URL as `/`. The server's own
+  [`http request` record](#logs-and-traces) has the path. A failure to send an answer goes to the server's
+  logger too, not Fastify's.
+- The URL reaches the server as sent: a path is matched as written, not normalized, so `/a/../b` names no path
+  of a document that declares `/b`. Where a Cloudflare zone's URL normalization applies before a Worker runs,
+  the Worker may see another URL (not verified).
+- What is left of a request body after the answer, as when a body is refused as too large, is read and discarded
+  so that the client gets the answer. A connection that is to close closes only then, and any other closes when
+  that takes over 16 MiB or 5 seconds. A client whose answer ends with the close of the connection, over
+  HTTP/1.0 without a length, waits for that.
+- The adapter frames the answer itself. A body goes out chunked, and a handler's `Content-Length` is not sent, so
+  the client of a streamed download is not told its size. The length is sent in an answer to `HEAD`, in a 304 and
+  to an HTTP/1.0 client, which takes no chunks. A body to HTTP/1.0 that is longer or shorter than its
+  `Content-Length` is cut off, with the connection closed and an error record. With a `Content-Encoding`, or
+  without a `Content-Length`, the close of the connection ends it, and that client cannot tell a body that failed
+  part way from a whole one. The connection-level headers `Connection`, `Keep-Alive`, `Proxy-Connection`,
+  `Transfer-Encoding`, `Trailer` and `Upgrade` of a response are left out.
+
+### What the host answers itself
+
+Node and Fastify answer some requests themselves. Such an answer is not problem details and carries no Request
+ID. It leaves no access record, except for one sent after the headers have arrived, a 408 or the 400 for a
+malformed chunk of the body, where the server has the request already:
+
+| Request | Status | Body |
+|---|---|---|
+| A method the parser does not know, or one in lower case | 400 | `{"error":"Bad Request","message":"Client Error","statusCode":400}` |
+| A space in the target | 400 | The same. |
+| Both `Content-Length` and `Transfer-Encoding: chunked` | 400 | The same. |
+| A malformed chunk in a chunked body | 400 | The same. |
+| Headers over 16 KiB | 431 | `{"error":"Request Header Fields Too Large","message":"Exceeded maximum allowed HTTP header size","statusCode":431}` |
+| No `Host` | 400 | Empty. |
+| An `Expect` other than `100-continue` | 417 | Empty. |
+| `CONNECT` | none | The connection closes with no answer. |
+| Headers slower than Node's `headersTimeout`, or a request slower than `requestTimeout` | 408 | `{"error":"Request Timeout","message":"Client Timeout","statusCode":408}` |
+
+Keep `requestTimeout` above the server's [`bodyTimeoutMs`](#body-size-and-time), so that a slow body gets the
+server's 408, with problem details and a Request ID. Fastify's default `requestTimeout`, 0, sets no limit on the
+whole request. Node swaps the two limits when `requestTimeout` is below `headersTimeout`, 60 seconds by default:
+the headers then have `requestTimeout`, and the whole request `headersTimeout`.
+
 ## Hosts and origins
 
-`allowedHosts` names the hosts the Worker is reached by, its `workers.dev` name included:
+`allowedHosts` names the hosts the server is reached by, a Worker's `workers.dev` name included:
 
 ```ts
 HttpServer.builder().allowedHosts("pets.example.com", "pets.example.workers.dev");
@@ -471,6 +553,10 @@ The server decodes no response, so a JSON body has to be uncompressed: one the h
 instance, is a 500 whose record has the keyword `utf-8`, whatever its `Content-Encoding`. Leave compression to the
 host.
 
+`fetch` decodes a compressed body but keeps the headers that describe the compressed one. A handler that passes
+such a `Response` on has to remove `Content-Encoding` and `Content-Length`, in a copy of its headers: a
+`Content-Length` left in is [sent over HTTP/1.0](#fastify), and the body is cut off at it.
+
 A JSON body is held in memory to be checked, a `Response` that streams one included. Other media types stream
 through unread.
 
@@ -532,8 +618,13 @@ the logger given to `logger(logger)`:
 | `http request unauthenticated` | `warn` | The authenticator threw, gave an invalid principal or ran out of its 15 seconds. It holds the error. |
 | `http handler error` | `error` | A handler threw something other than a refusal, or refused with a 5xx that has a `cause`. |
 | `http response refused` | `error` | A response did not match its operation. |
+| `response body not sent whole` | `error` | Fastify only. The body of a response failed part way. It holds the error. |
+| `response body not sent whole` | `info` | Fastify only. The connection closed before the body was sent, as when a client disconnects. |
+| `request not answered` | `error` | Fastify only. `handle` rejected, or its response could not be sent. It holds the error. |
 
-The last one says what to fix:
+The Fastify records are written under the Root Context, with the answer's `request_id` when there is one.
+
+`http response refused` says what to fix:
 
 ```json
 { "method": "GET", "path": "/pets/1", "operation_id": "getPet", "keyword": "type", "location": "/name" }
