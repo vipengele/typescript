@@ -9,7 +9,8 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
 ## Invariants
 
 - Nothing but the declared operations and the health endpoints is served.
-- Every rule lives in the core; a host adapter only translates a request and a response.
+- Every rule about a request lives in the core. A host adapter translates requests and responses and,
+  under a Host, also starts, drains and stops the platform's server.
 - A host adapter writes its own failures through the server's logger, never the host framework's, which
   would copy an error's properties unredacted.
 - Nothing at module scope or in `build()` draws a random value, starts a timer or calls

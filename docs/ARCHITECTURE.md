@@ -80,8 +80,9 @@ authorization in `httpserver/src/security`, which ask the application's **Authen
   `./logger`. (`no-errors-import.node.test.ts` holds the first half)
 - **Invariant:** an HTTP server exposes the Operations of its documents and its health endpoints, and
   nothing else. (ADR 0044)
-- **Invariant:** every rule of the server is in the core of `httpserver`, and a host adapter only
-  translates requests and responses. (ADRs 0044, 0047)
+- **Invariant:** every rule about a request is in the core of `httpserver`. A host adapter translates
+  requests and responses and, under a Host, also starts, drains and stops the platform's server.
+  (ADRs 0044, 0047)
 - **Invariant:** an HTTP server instance starts another run of a health check only when the last one
   settled at least the reuse time ago, or had not settled 3 seconds after it started, whatever the
   number of probes; at most one run is inside its time limit. (ADR 0048)
