@@ -18,7 +18,7 @@ flowchart LR
   ts["ts (umbrella)"] --> openapi["openapi-client"] & http & resilience & redaction & common
   openapi --> http & common
   httpserver --> jsonschema & observability & redaction & common
-  httpserver -. "./cloudflare and ./fastify types only" .-> host
+  httpserver -. "./cloudflare and ./fastify, by shape only" .-> host
   jsonschema --> common
   http --> resilience & redaction & common
   http -. "./logging only" .-> observability
@@ -98,7 +98,8 @@ authorization in `httpserver/src/security`, which ask the application's **Authen
 - **Invariant:** `config` never reads `process.env` or `process.argv`, and only its `./file` imports
   `yaml`. (ADR 0047, `config/src/file/isolation.node.test.ts` holds the second half)
 - **Invariant:** `host` depends on no server and no **Server Adapter**. An adapter that runs a server
-  under a Host depends on `host`, never the reverse, and the core of `httpserver` depends on neither.
+  under a Host depends on `host`, by the shape of its types alone, never the reverse, and the core of
+  `httpserver` depends on neither.
   (ADR 0047, `adr/0047-a-host-runs-a-service-and-a-worker-host-sets-up-on-its-first-request.md`)
 - **Invariant:** the umbrella lists each name it re-exports, never `export *`. (ADR 0036)
 - **Invariant:** state every copy of a package must share is behind a `Symbol.for` slot on

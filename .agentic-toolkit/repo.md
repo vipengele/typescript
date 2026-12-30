@@ -265,7 +265,7 @@ Error Event, Scope, Breadcrumb, Transport) before naming things.
     `listen` and `close`; `fastify` (^5) is an optional peer. `fastifyBuilder(server,
     options?).hostedBy(nodeHost).listen({ port, host? }).build()` and
     `workerBuilder(server).hostedBy(workerHost).build()`, each with an optional `logger(l)`, run the server under a
-    `@vipengele/ts-core-host` Host, an optional peer those two sub-paths import only types from. The logger given
+    `@vipengele/ts-core-host` Host, an optional peer those two sub-paths never import, declaring the types they need of it. The logger given
     to the adapter builder wins over the server's, which wins over the Host's. A hosted Fastify server listens on
     one address of `localhost` unless given a `host`, and when stopped answers the requests in flight and
     runs none that arrives later, until the Host forces its connections closed (`forceCloseConnections: true` cuts them instead). A

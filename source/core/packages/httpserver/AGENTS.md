@@ -25,8 +25,9 @@ ADR-0047, ADR-0048 and ADR-0050 record the decisions.
   authorizer answers `true`.
 - `@opentelemetry/api` is imported only under `src/otel/`, and the root does not re-export it.
 - `fastify` is an optional peer, imported only under `src/fastify/`, and the root does not re-export it.
-- `@vipengele/ts-core-host` is an optional peer: only `src/cloudflare/` and `src/fastify/` name it, with
-  `import type`, and the core does not depend on it.
+- `@vipengele/ts-core-host` is an optional peer: no shipped source imports it, not even with
+  `import type`, which would stay in the declarations. `src/cloudflare/builder.ts`, `src/fastify/builder.ts` and
+  `src/fastify/hosted-service.ts` declare the part of its types they need, and tests check that the real ones fit.
 - The only dependencies are `@vipengele/ts-core-common`, `-jsonschema`, `-observability` and `-redaction`,
   resolved through their built `dist/`. Tests also use `-http` and `-host`.
 

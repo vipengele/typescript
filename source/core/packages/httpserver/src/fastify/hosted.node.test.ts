@@ -1,10 +1,11 @@
 import type { Socket } from "node:net";
 import type { TLSSocket } from "node:tls";
-import { Host, type ShutdownSignal } from "@vipengele/ts-core-host";
+import { Host, type NodeHost, type Service, type ShutdownSignal } from "@vipengele/ts-core-host";
 import { createTestSink, Logging } from "@vipengele/ts-core-observability/logger";
 import type { FastifyInstance } from "fastify";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 import { type HttpResponse, HttpServer, isHttpServerConfigError } from "../index";
+import type { HostedService } from "./hosted-service";
 import { type FastifyBuilder, fastifyBuilder, type ToFastifyOptions } from "./index";
 import { selfSigned } from "./tls.test-support";
 
@@ -867,4 +868,9 @@ describe("the builder", () => {
     expect(app.server.keepAliveTimeout).toBe(1234);
     await expect.poll(() => connection.closed).toBe(true);
   });
+});
+
+test("the types declared here fit those of the Host", () => {
+  expectTypeOf<NodeHost<unknown>>().toExtend<Parameters<FastifyBuilder["hostedBy"]>[0]>();
+  expectTypeOf<HostedService>().toExtend<Service>();
 });

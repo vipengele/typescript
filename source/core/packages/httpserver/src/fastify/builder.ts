@@ -1,11 +1,16 @@
-import type { NodeHost } from "@vipengele/ts-core-host";
 import type { Logger } from "@vipengele/ts-core-observability/logger";
 import type { FastifyInstance } from "fastify";
 import { HttpServerConfigError } from "../errors";
 import { LOGGER_CATEGORY } from "../pipeline";
 import { HttpServer } from "../server";
-import { hostedService, type ListenAddress } from "./hosted-service";
+import { type HostedService, hostedService, type ListenAddress } from "./hosted-service";
 import { type ToFastifyOptions, toFastify } from "./to-fastify";
+
+/** What this builder calls of a process's Host, declared here so that the types need no optional peer installed. */
+interface HostOfProcess {
+  logger(category: string): Logger;
+  add(service: HostedService): void;
+}
 
 /**
  * Collects how a server is served with Fastify; `build` turns it into a Fastify instance.
@@ -16,7 +21,7 @@ export class FastifyBuilder {
   readonly #server: HttpServer;
   readonly #options: ToFastifyOptions | undefined;
   #logger: Logger | undefined;
-  #host: NodeHost<unknown> | undefined;
+  #host: HostOfProcess | undefined;
   #address: ListenAddress | undefined;
 
   /** Framework-internal: a builder comes from {@link fastifyBuilder}. */
@@ -42,7 +47,7 @@ export class FastifyBuilder {
    * one whose body has not can hold the drain. A client that is slow to read still gets its whole answer.
    * Fastify's option `forceCloseConnections: true` cuts the requests in flight instead.
    */
-  hostedBy(host: NodeHost<unknown>): this {
+  hostedBy(host: HostOfProcess): this {
     this.#host = host;
     return this;
   }

@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
-import type { Service } from "@vipengele/ts-core-host";
 import type { FastifyInstance } from "fastify";
 import { HttpServerConfigError } from "../errors";
 
@@ -12,11 +11,19 @@ export type ListenAddress = {
   readonly host?: string;
 };
 
+/** The service a Host starts, waits on and stops, in the shape the Host takes. */
+export interface HostedService {
+  readonly name: string;
+  readonly done: Promise<void>;
+  start(): Promise<void>;
+  stop(forced: AbortSignal): Promise<void>;
+}
+
 /** The exchanges of a connection that have not ended, by their count, and the answer of the last one admitted. */
 type Connection = { open: number; last: ServerResponse | undefined };
 
 /** The service that listens on `address` with `app`, whose own `listen` throws from here on. */
-export function hostedService(app: FastifyInstance, { port, host = "localhost" }: ListenAddress): Service {
+export function hostedService(app: FastifyInstance, { port, host = "localhost" }: ListenAddress): HostedService {
   const { server } = app;
   const listen = app.listen as (options: { port: number; host: string }) => Promise<string>;
   app.listen = (() => {

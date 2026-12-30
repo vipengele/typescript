@@ -1,8 +1,13 @@
-import type { WorkerHost } from "@vipengele/ts-core-host";
 import type { Logger } from "@vipengele/ts-core-observability/logger";
 import { LOGGER_CATEGORY } from "../pipeline";
 import { HttpServer } from "../server";
 import { toWorker, type Worker } from "./to-worker";
+
+/** What this builder calls of a Worker's Host, declared here so that the types need no optional peer installed. */
+interface HostOfWorker {
+  logger(category: string): Logger;
+  handle(bindings: object, next: () => Response | Promise<Response>): Promise<Response>;
+}
 
 /**
  * Collects how a server is served as a Worker; `build` turns it into one.
@@ -12,7 +17,7 @@ import { toWorker, type Worker } from "./to-worker";
 export class WorkerBuilder {
   readonly #server: HttpServer;
   #logger: Logger | undefined;
-  #host: WorkerHost<unknown> | undefined;
+  #host: HostOfWorker | undefined;
 
   /** Framework-internal: a builder comes from {@link workerBuilder}. */
   constructor(server: HttpServer) {
@@ -30,7 +35,7 @@ export class WorkerBuilder {
    * failed set-up answers 500 to all of them, the health endpoints' included. Without a logger given to this builder
    * or to the server's own, the server writes its records to the Host's.
    */
-  hostedBy(host: WorkerHost<unknown>): this {
+  hostedBy(host: HostOfWorker): this {
     this.#host = host;
     return this;
   }

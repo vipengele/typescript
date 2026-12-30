@@ -101,8 +101,7 @@ has the options, and what Node and Fastify answer before the server sees a reque
 
 `fastifyBuilder` and `workerBuilder` run the server under a
 [`@vipengele/ts-core-host`](https://github.com/vipengele/typescript/blob/main/docs/guides/host.md) Host, an
-optional peer. The declarations of `./cloudflare` and `./fastify` name its types, so an application that
-type-checks with `skipLibCheck: false` needs it installed even if it calls only `toWorker` or `toFastify`.
+optional peer that only an application using `hostedBy` needs.
 
 ```ts
 import { Host } from "@vipengele/ts-core-host";

@@ -48,18 +48,17 @@ test.for(["index.js", "cloudflare/index.js", "otel/index.js", "fastify/index.js"
 // An `import type` leaves the bundle and stays in the declarations, which then need the peer to be installed.
 // `vite` is not a direct dependency, so `import.meta.glob` is typed by the one call shape this file uses.
 type GlobMeta = {
-  glob(patterns: string[], options: { query: string; import: string; eager: true }): Record<string, string>;
+  glob(pattern: string, options: { query: string; import: string; eager: true }): Record<string, string>;
 };
-const sources = (import.meta as ImportMeta & GlobMeta).glob(["../**/*.ts", "!../**/*.test.ts"], {
+const declarations = (import.meta as ImportMeta & GlobMeta).glob("../../dist/**/*.d.ts", {
   query: "?raw",
   import: "default",
   eager: true,
 });
 
-test("only the sources of ./cloudflare and ./fastify name the Host", () => {
-  const naming = Object.entries(sources).flatMap(([path, source]) => (source.includes(HOST) ? [path] : []));
-
-  expect(Object.keys(sources)).toContain("../index.ts");
-  expect(naming.length).toBeGreaterThan(0);
-  expect(naming.filter((path) => !path.startsWith("./") && !path.startsWith("../cloudflare/"))).toEqual([]);
+test("no built declaration names the Host", () => {
+  expect(Object.keys(declarations)).toEqual(
+    expect.arrayContaining(["../../dist/cloudflare/builder.d.ts", "../../dist/fastify/hosted-service.d.ts"]),
+  );
+  expect(Object.entries(declarations).flatMap(([path, text]) => (text.includes(HOST) ? [path] : []))).toEqual([]);
 });

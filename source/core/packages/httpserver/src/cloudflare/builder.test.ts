@@ -110,8 +110,8 @@ test("the answer of a Host that does not go on is returned, and the server is no
   expect(ran).toBe(0);
 });
 
-test("only a Worker's Host can run a Worker", () => {
-  expectTypeOf<WorkerBuilder["hostedBy"]>().parameter(0).toEqualTypeOf<WorkerHost<unknown>>();
+test("a Worker's Host, and no other, can run a Worker", () => {
+  expectTypeOf<WorkerHost<unknown>>().toExtend<Parameters<WorkerBuilder["hostedBy"]>[0]>();
   // @ts-expect-error a `NodeHost` has no `handle`
   const refused = (builder: WorkerBuilder, host: NodeHost<unknown>) => builder.hostedBy(host);
   expect(refused).toBeTypeOf("function");

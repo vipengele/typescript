@@ -264,9 +264,6 @@ service. `fastifyBuilder` and `workerBuilder` run the same server under its Host
 pnpm add @vipengele/ts-core-host
 ```
 
-The declarations of `./cloudflare` and `./fastify` name its types, so an application that type-checks with
-`skipLibCheck: false` needs it installed even if it calls only `toWorker` or `toFastify`.
-
 The Host configures logging, so leave the `Logging.configure` line out of `server.ts`. The server's records go
 to the first of these:
 
