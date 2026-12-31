@@ -550,3 +550,17 @@ _Avoid_: options (arguments given in code), settings
 One place Configuration values come from: the defaults, a file, the environment or the command line.
 A later layer wins over an earlier one, key by key.
 _Avoid_: provider, Level Source (that is for logging alone)
+
+**App credential**:
+What a GitHub App authenticates with: its private key, exchanged for an Installation Token. Code
+that only uses a token never needs it.
+_Avoid_: App token, machine token
+
+**Installation**:
+One GitHub account's install of a GitHub App, which the App acts on with an Installation Token.
+_Avoid_: tenant, connection
+
+**Installation Token**:
+The short-lived token GitHub gives for one Installation, narrowed, when asked, to named
+repositories and permissions.
+_Avoid_: App token, session token
